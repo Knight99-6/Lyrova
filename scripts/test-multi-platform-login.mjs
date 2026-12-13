@@ -1,0 +1,180 @@
+// 多平台登录断言：七个平台药丸、官方注册链接与主进程白名单逐字一致、
+// 酷我内嵌官方网页登录、波点私有接口扫码补播、QQ 扫码用 image_url。
+import { readFileSync } from 'node:fs';
+
+const modal = readFileSync('src/components/LoginModal.tsx', 'utf8');
+const api = readFileSync('src/lib/api.ts', 'utf8');
+const main = readFileSync('src-tauri/src/main.rs', 'utf8');
+const multi = readFileSync('sidecar/multi.go', 'utf8');
+const css = readFileSync('src/index.css', 'utf8');
+
+let failures = 0;
+function check(cond, msg) {
+  if (!cond) { failures++; console.error('FAIL:', msg); }
+}
+
+const platforms = [
+  ['kugou', '酷狗', 'https://www.kugou.com/'],
+  ['netease', '网易云', 'https://music.163.com/'],
+  ['qq', 'QQ音乐', 'https://y.qq.com/'],
+  ['bilibili', 'B站', 'https://www.bilibili.com/'],
+  ['soda', '汽水', 'https://qishui.douyin.com/'],
+  ['kuwo', '酷我', 'https://www.kuwo.cn/'],
+  ['bodian', '波点', 'https://bodian.kuwo.cn/'],
+];
+for (const [id, label, url] of platforms) {
+  check(modal.includes(`id: '${id}', label: '${label}', registerUrl: '${url}'`), `药丸 ${label} + 官方链接`);
+  check(main.includes(`"${url}"`), `主进程放行 ${url}`);
+}
+check(modal.includes('没账号？去'), '有官方注册入口');
+check(modal.includes("invoke('open_font_download'"), '注册入口走主进程白名单开系统浏览器');
+check(main.includes('ALLOWED.contains'), '主进程只放行固定链接，不开放任意 URL');
+
+// 扫码平台含波点不含酷我；酷我走内嵌网页登录，波点私有接口扫码。
+check(modal.includes("QR_PLATFORMS: PlatformId[] = ['kugou', 'netease', 'qq', 'bilibili', 'soda', 'bodian']"), '扫码平台清单含波点');
+check(modal.includes('网页登录（自动抓取）'), '酷我网页登录自动抓取按钮');
+check(!modal.includes('暂时不能登录波点'), '波点不再报未接通');
+check(modal.includes('去波点官网下载 App'), '波点入口如实标下载 App，不冒充注册/登录');
+check(main.includes('open_platform_web_login'), '主进程内嵌网页登录命令');
+check(main.includes('https://www.kuwo.cn/'), '酷我官方站内嵌');
+check(main.includes('波点请扫码登录，官网只是 App 下载页'), '主进程拒绝拿波点下载页冒充登录');
+check(!main.includes('"bodian-login"'), '主进程不再开波点下载页登录窗');
+check(multi.includes('"bodian": true'), '后端波点已接通');
+// 二维码尺寸回归：平台直回原图（汽水很大）必须限宽，不撑满弹窗。
+check(css.includes('.qr-box img') && css.includes('width: 220px') && css.includes('height: 220px'), '二维码显示限 220px');
+// 登录框尺寸回归：九平台药丸不能被截——框加宽、药丸可换行、
+// 限高且右栏滚动，矮窗口/长表单看全所有内容。
+check(css.includes('.modal.login131') && css.includes('width:980px') && css.includes('max-height:calc(100vh - 32px)'), '登录框加宽 980px 并限高');
+check(css.includes('.login131-pills.platforms') && css.includes('flex-wrap:wrap'), '平台药丸可换行不截断');
+check(css.includes('.login131-main') && css.includes('overflow-y:auto'), '登录右栏可滚动看全');
+check(css.includes('@media (max-width: 560px)') && css.includes('.login131-side { display:none; }'), '窄窗口藏品牌栏保登录区');
+// QQ 扫码根因回归：接口回 image_url 图片、url 为空，前端必须优先用图片。
+check(api.includes('image_url?: string'), 'api platformQR 带 image_url');
+check(modal.includes('imageUrl || await QRCode.toDataURL'), '前端优先 image_url 再生成二维码');
+// QQ 扫码跳下载回归：这张是 ptlogin 二维码只能手机 QQ 扫，
+// 提示不能写 QQ音乐 App 扫（captain 用 QQ音乐扫跳下载实报）。
+check(modal.includes('用手机 QQ 扫一扫登录（不要用 QQ音乐/微信扫，会跳下载）'), 'QQ 提示用手机 QQ 扫');
+check(modal.includes("platform === 'qq' ? '已扫码，请在手机 QQ 上确认'"), 'QQ 已扫码提示手机 QQ 确认');
+
+// 酷我 Cookie 导入：说明去 kuwo.cn、别发聊天，接口对上。
+check(modal.includes('www.kuwo.cn'), '酷我说明去 kuwo.cn 登录');
+check(modal.includes('kw_token'), '酷我说明需要 kw_token 字段');
+check(modal.includes('别发到聊天里'), '酷我 Cookie 别发聊天提醒');
+check(api.includes("platformCookie"), 'api 有 platformCookie');
+check(api.includes("'/api/platforms/cookie'"), 'api 指向 /api/platforms/cookie');
+check(multi.includes('validateKuwoCookie'), '后端校验酷我 Cookie');
+check(multi.includes('fallbackOrder = []string{"netease", "qq", "soda", "bilibili", "kuwo", "bodian"}'), '补播顺序 网易→QQ→汽水→B站→酷我→波点');
+
+// 汽水扫码没打勾回归：扫码确认后常还要短信验证（MFA），后端必须
+// 把 need_sms 等 Extra 透传前端，前端停轮询显示短信区并续流程；
+// success 没凭据不能算成功（关弹窗却没打勾）。
+check(multi.includes('platformQRCheckPayload'), '后端组扫码响应透传短信验证字段');
+check(multi.includes('"need_sms", "need_sms_code", "need_user_sms", "can_up_sms"'), 'Extra 放行短信验证字段');
+check(!multi.includes('"encrypt_uid", "verify_params"') || multi.includes('encrypt_uid/verify_params 留在 sidecar'), '验证参数不回传前端');
+check(multi.includes('登录未完成：平台没下发凭据'), 'success 没凭据不算登录成功');
+check(api.includes('extra?: Record<string, string>'), 'api platformQRCheck 带 extra');
+check(modal.includes("extra?.need_sms === 'true'"), '前端识别汽水短信验证');
+check(modal.includes('汽水还要短信验证，验证完才算登录成功'), '界面如实说明只扫码不算成功');
+check(modal.includes('`${token}|send_code||`') && modal.includes('`${token}|validate|||${smsCode.trim()}`') && modal.includes('`${token}|up_sms||`'), '短信三动作 key 续流程');
+check(modal.includes('验证并登录') && modal.includes('我已发送短信，确认登录'), '短信验证码与上行短信入口都在');
+check(modal.includes("res.status === 'success' && res.logged_in"), '成功且真登录才关弹窗打勾');
+
+// QQ 微信登录回归：两种扫码（手机QQ/微信）+ 网页登录真入口，
+// 不能只有提示去扫码、微信走不通（captain 实报）。
+check(modal.includes('手机 QQ 扫码') && modal.includes('微信扫码'), 'QQ 两种扫码切换');
+check(modal.includes('用微信扫一扫登录 QQ音乐'), '微信扫码提示');
+check(modal.includes('已扫码，请在微信中确认'), '微信已扫码提示');
+check(api.includes('login_type: loginType'), 'api platformQR 带 login_type');
+check(multi.includes('CreateWXQRLogin') && multi.includes('CheckWXQRLogin'), '后端微信扫码生成/轮询');
+check(multi.includes('isQQWXQRKey'), '后端按 key 分发微信轮询');
+check(main.includes('"qq-login"') && main.includes('https://y.qq.com/'), '主进程 QQ 内嵌网页登录');
+check(main.includes('&["qm_keyst"]'), 'QQ 网页登录判定 qm_keyst');
+check(multi.includes('validateQQCookie'), '后端校验 QQ 网页 Cookie');
+check(modal.includes('在应用内打开 QQ音乐官网登录（QQ 或微信入口都行）'), 'QQ 网页登录真入口不只是提示扫码');
+
+// 酷我第三方登录回归：QQ/微信/微博靠 window.open 弹授权窗，
+// Tauri 默认拒绝新窗口、点了没反应（captain 实报）。登录窗必须
+// 设 on_new_window 放行官方+第三方授权域名，其余仍拒绝。
+check(main.includes('.on_new_window('), '登录窗设 on_new_window 处理器');
+check(main.includes('web_login_popup_allowed'), '弹窗域名白名单判定');
+check(main.includes('NewWindowResponse::Allow') && main.includes('NewWindowResponse::Deny'), '白名单内 Allow、其余 Deny');
+for (const suffix of ['"kuwo.cn"', '"qq.com"', '"weibo.com"', '"sina.com.cn"']) {
+  check(main.includes(suffix), `弹窗白名单含 ${suffix}`);
+}
+check(main.includes('url.as_str() == "about:blank"'), 'about:blank 先开空窗写法放行');
+check(modal.includes('QQ/微信/微博第三方登录都行，第三方会弹出授权窗'), '酷我界面说明第三方登录弹授权窗');
+
+// 网页登录页签回归：除酷狗外其他平台网页登录以前只指向扫码
+//（captain 实报）。网易云/B站必须有真入口（内嵌官方站自动抓
+// Cookie）；波点官网只有下载页不给假页签；汽水改抖音扫码
+//（captain 定，自有扫码查询首次就限流）。
+check(!modal.includes('去扫码登录'), '网页登录页签不再只指向扫码');
+check(modal.includes('在应用内打开${platformName}官网登录，登录后自动保存'), '各平台网页登录真入口文案');
+check(modal.includes("platform !== 'bodian'"), '波点不显示假网页登录页签');
+check(modal.includes('抖音扫码登录') && modal.includes('用抖音 App 扫码确认'), '汽水抖音扫码入口');
+check(modal.includes('汽水 App 扫码（备用）'), '汽水 App 扫码留备用');
+check(modal.includes('去汽水官网下载 App'), '汽水入口如实标下载 App');
+check(main.includes('https://www.douyin.com/') && main.includes('抖音扫码登录汽水'), '主进程汽水内嵌抖音官网');
+check(!main.includes('"soda-login"'), '主进程不再开汽水下载页登录窗');
+for (const [label, site, marker] of [
+  ['netease-login', 'https://music.163.com/', '&["MUSIC_U"]'],
+  ['bilibili-login', 'https://www.bilibili.com/', '&["SESSDATA"]'],
+]) {
+  check(main.includes(`"${label}"`) && main.includes(site), `主进程 ${label} 内嵌官方站`);
+  check(main.includes(marker), `主进程 ${label} 登录判定 ${marker}`);
+}
+check(multi.includes('validatePlatformWebCookie'), '后端按平台校验网页 Cookie');
+check(multi.includes('cookieHasField(cookie, "music_u")'), '后端网易云认 MUSIC_U');
+check(multi.includes('cookieHasField(cookie, "sessdata")'), '后端 B站认 SESSDATA');
+check(multi.includes('sodaRealSessionCookie(cookie)'), '后端汽水只认真 session');
+check(!multi.includes('只有酷我/QQ 用网页登录'), '后端不再拒绝其他平台网页登录');
+
+// Spotify/Apple 官方接入未真机实测（captain 定加声明）：
+// 两个登录页都必须如实写未实测、不一定成功，不能只写官方接入。
+check(modal.includes('Spotify 接入未实测，不一定成功'), 'Spotify 登录页未实测声明');
+check(modal.includes('Apple Music 接入未实测，不一定成功'), 'Apple Music 登录页未实测声明');
+
+
+// QQ 微信扫码坏图回归：接口回 open.weixin.qq.com 远程图，
+// 前端 CSP img-src 只放行 data:/本地，sidecar 必须内联 data URI。
+check(multi.includes('inlineRemoteQRImage'), '后端内联远程二维码图');
+check(multi.includes('"data:" + ctype + ";base64,"'), '远程图转 data URI');
+// 汽水生成慢/扫了不打勾回归：串行轮询避限流冷却、生成竞态
+// 防护、成功没存上凭据如实报错，不能静默卡着。
+check(modal.includes('qrGenRef'), '二维码生成竞态防护');
+check(!modal.includes("platform === 'soda' ? 4000"), '汽水不再 4 秒连查烧次数');
+// knight 日志 2026-12-13 实证：汽水每张码只能查约 3 次，自动
+// 轮询扫码前烧完、限流后 60 秒重试仍限流，扫了永不打勾。
+// 必须扫码确认后手动点按钮才查，限流直接让重新生成新码。
+check(modal.includes('sodaArmedRef') && modal.includes("platform === 'soda' && !sodaArmedRef.current"), '汽水没点确认前不查后端烧次数');
+check(modal.includes('我已扫码确认，完成登录'), '汽水扫码确认后手动完成登录按钮');
+check(modal.includes('不要提前点'), '汽水如实说明不要提前点');
+check(modal.includes('rate_limited') && modal.includes('这张二维码已作废'), '汽水限流停轮询让重新生成不傻等');
+// 自查 2026-12-13：点按钮后查到还没确认必须停查等再点，
+// 已确认才自动补查（间隔 8 秒最多 3 次），两次查询间冷却；
+// need_sms 必须排在限流判定前，限流缓存结果也带 need_sms，
+// 先判限流会把能走短信流程的码误判作废。
+check(modal.includes("extra?.confirmed === 'true' && sodaConfirmedPolls < 3"), '汽水已确认才自动补查且有上限');
+check(modal.includes('startSodaCooldown') && modal.includes('sodaCooling'), '汽水两次查询间冷却防连点');
+check(modal.indexOf("need_sms === 'true'") < modal.indexOf("extra?.rate_limited === 'true'"), '汽水短信验证优先于限流作废判定');
+check(modal.includes('不要重新扫码'), '汽水短信撞限流提示等冷却不重扫');
+check(multi.includes('sodaRealSessionCookie'), '后端汽水假成功 sid_guard 不打勾');
+check(modal.includes('qrMsg'), '扫码状态显示后端文案区分请确认/等待下发');
+check(multi.includes('extra_keys='), '后端日志记 Extra 键名定位卡点');
+check(!modal.includes('setInterval'), '不再固定间隔重叠轮询');
+check(modal.includes('平台说登录成功但凭据没存上'), '成功没打勾如实报错');
+check(modal.includes('汽水接口有时慢，稍等几秒'), '汽水生成慢有提示');
+check(multi.includes('platform qr create') && multi.includes('platform qr check'), '后端记二维码生成耗时与轮询状态');
+
+
+// 酷我网页已登录没反应回归：判定字段扩 userid/websid/csrf，
+// 登录窗已开着也要挂轮询，Cookie 查站点+裸域，日志只记名。
+check(main.includes('&["userid"]') && main.includes('&["websid"]') && main.includes('&["csrf"]'), '酷我判定字段扩 userid/websid/csrf');
+check(multi.includes('"websid", "csrf"'), '后端酷我校验认 websid/csrf');
+check(main.includes('WEB_LOGIN_POLLING'), '网页登录轮询防重入');
+check(main.includes('窗已开着也要继续往下挂轮询'), '登录窗已开着也要挂轮询');
+check(main.includes('web_login_cookie_urls'), 'Cookie 查站点+裸域');
+check(main.includes('lyrova-web-login.log') && main.includes('cookie_names='), '网页登录日志只记 Cookie 名');
+
+if (failures) { console.error(`${failures} 项失败`); process.exit(1); }
+console.log('multi-platform-login OK');

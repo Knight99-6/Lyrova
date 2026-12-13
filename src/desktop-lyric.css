@@ -1,0 +1,666 @@
+/* 桌面歌词窗：默认全透明，只剩文字。不要阴影（captain 定：
+   阴影全部去掉），也不要描边、不要渐变裁字——
+   captain 2026-12-11 明确是字体渲染毛刺多：透明窗里
+   Chromium/WebView2 用不了 ClearType 子像素抗锯齿、只能
+   灰度 AA，渐变裁字填充再走离屏渲染、
+   描边啃边缘，叠起来字边又薄又毛。现改双层
+   纯色文字叠放（底层正文色、顶层高亮色 clip-path 裁切），
+   文字走正常纯色渲染。自定义样式走 CSS 变量
+   （--dl-font-family/--dl-font-size/--dl-color/--dl-highlight/
+   --dl-bg-opacity，主窗口推送）。--dl-color 是正文色（默认
+   白色），--dl-highlight 是高亮覆盖层色（默认蓝色）。 */
+
+html, body, #root {
+  height: 100%;
+  margin: 0;
+  background: transparent;
+  overflow: hidden;
+}
+
+body {
+  font-family: "DengXian", "Microsoft YaHei UI", "PingFang SC", sans-serif;
+  user-select: none;
+  -webkit-user-select: none;
+  /* 灰度 AA 下尽量干净：抗锯齿平滑 + 字距微调。文字层不加
+     变换/合成层提示，免得被推进合成层加重灰度 AA。
+     font-synthesis: none 禁合成加粗/斜体——楷体等无粗体
+     字体靠合成加粗边缘发糊，用真实字重渲染（字重上限
+     另由 --dl-weight-cap 按所选字体钳制）。各版式都继承
+     body，不逐版式重复写。 */
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  font-synthesis: none;
+}
+
+.dl-wrap {
+  /* 所选字体随推送走 --dl-font-family，整窗继承。 */
+  font-family: var(--dl-font-family, "DengXian", "Microsoft YaHei UI", "PingFang SC", sans-serif);
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  cursor: move;
+  border-radius: 12px;
+  /* 背景透明度自定义：0=全透明（默认），调高加深色衬底。 */
+  background: rgba(10, 12, 20, var(--dl-bg-opacity, 0));
+}
+
+/* 鼠标悬停时露出半透明底和工具条/关闭按钮，平时纯文字贴桌面。
+   悬停由 JS 状态驱动（.dl-hover），不用 CSS :hover——锁定穿透
+   后收不到 mouseleave，:hover 卡住工具条和深底不消失。
+   自定义衬底比悬停底更深时以自定义为准。 */
+.dl-wrap.dl-hover {
+  background: rgba(10, 12, 20, max(var(--dl-bg-opacity, 0), 0.45));
+}
+
+/* 锁定：纯歌词悬浮，背景全透明（自定义衬底也不显示），
+   工具条/色块排/× 由组件不渲染。 */
+.dl-wrap.dl-locked,
+.dl-wrap.dl-locked.dl-hover {
+  background: transparent;
+  cursor: default;
+}
+
+.dl-text {
+  font-size: var(--dl-font-size, 34px);
+  font-weight: min(800, var(--dl-weight-cap, 800));
+  /* 基础字距 + captain 调的额外字间距（--dl-letter-spacing）。 */
+  letter-spacing: calc(0.02em + var(--dl-letter-spacing, 0em));
+  text-align: center;
+  white-space: nowrap;
+  /* 不裁切：overflow hidden 会把霓虹光晕上下裁掉（captain
+     截图霓虹下面被遮住）；长行超出窗宽由窗口边缘裁。 */
+  overflow: visible;
+  /* 宽度撑满整窗再居中：之前靠 shrink-to-fit，次行比主行
+     长时主行跟着次行宽度偏（captain 说歌词都偏了）。 */
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0 36px;
+  color: var(--dl-color, #ffffff);
+}
+
+/* 双层叠放：底层正文色整行、顶层高亮色整行绝对定位盖住，
+   顶层 clip-path/mask 由组件按已唱宽度给（dlHighlightClip）。
+   两层同字号同字距逐字对齐，纯色渲染不裁字。 */
+.dl-line {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  overflow: visible;
+  vertical-align: top;
+  text-align: left;
+  /* letter-spacing 在末字后也加一段，视觉中心左移半个字距；
+     margin-left 补回半个字距（各版式按自己字距覆盖）。 */
+  margin-left: calc((0.02em + var(--dl-letter-spacing, 0em)) / 2);
+}
+
+.dl-layer {
+  white-space: nowrap;
+  overflow: visible;
+}
+
+.dl-layer-base {
+  /* 未唱正文 78% 不透明度，让已唱高亮跳出来（纯色 alpha，
+     不伤渲染）。 */
+  color: color-mix(in srgb, var(--dl-color, #ffffff) 78%, transparent);
+}
+
+.dl-layer-hi {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  color: var(--dl-highlight, #4da3ff);
+  pointer-events: none;
+}
+
+.dl-lines {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: calc(var(--dl-font-size, 34px) * 0.14);
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  /* 底部预留悬停工具条高度，歌词顶到工具条上方不被遮；
+     窗高 dlWindowHeight 已含这 36px。 */
+  padding-bottom: 36px;
+}
+
+.dl-sub {
+  font-size: calc(var(--dl-font-size, 34px) * 19 / 34);
+  font-weight: min(500, var(--dl-weight-cap, 500));
+  line-height: 1.3;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0 36px;
+  letter-spacing: var(--dl-letter-spacing, 0em);
+  /* 末字后字距让视觉中心左移，右移半个字距补偿。 */
+  transform: translateX(calc(var(--dl-letter-spacing, 0em) / 2));
+  color: var(--dl-color, #ffffff);
+  opacity: 0.65;
+}
+
+.dl-idle {
+  font-size: calc(var(--dl-font-size, 34px) * 22 / 34);
+  font-weight: min(600, var(--dl-weight-cap, 600));
+  color: var(--dl-color, #ffffff);
+  opacity: 0.9;
+}
+
+.dl-close {
+  position: absolute;
+  top: 4px;
+  right: 8px;
+  width: 26px;
+  height: 26px;
+  border: none;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+/* 中性悬停：与工具条按钮一致的白色提亮，不要红色发光。 */
+.dl-close:hover,
+.dl-close:active {
+  background: rgba(255, 255, 255, 0.32);
+  color: #fff;
+}
+
+/* 悬停工具条：底部居中一排小按钮。显隐由组件按悬停/锁定
+   状态条件渲染（锁定强制不渲染），这里只管样式。 */
+.dl-toolbar {
+  position: absolute;
+  bottom: 4px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(10, 12, 20, 0.55);
+}
+
+.dl-toolbar button {
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.85);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  padding: 5px 6px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.dl-toolbar button:hover {
+  background: rgba(255, 255, 255, 0.18);
+  color: #fff;
+}
+
+.dl-toolbar button.active {
+  color: #ffd166;
+}
+
+.dl-toolbar-sep {
+  width: 1px;
+  align-self: stretch;
+  margin: 2px 2px;
+  background: rgba(255, 255, 255, 0.25);
+}
+
+.dl-toolbar button.dl-font-btn {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  padding: 5px 5px;
+}
+
+.dl-color-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.7);
+  box-sizing: border-box;
+}
+
+/* 颜色色块排：工具条上方居中，悬停展开时才出现。 */
+.dl-palette {
+  position: absolute;
+  bottom: 38px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: rgba(10, 12, 20, 0.65);
+}
+
+.dl-swatch-dot {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.55);
+  padding: 0;
+  cursor: pointer;
+  box-sizing: border-box;
+}
+
+.dl-swatch-dot:hover {
+  transform: scale(1.15);
+}
+
+.dl-swatch-dot.selected {
+  border-color: #ffd166;
+  box-shadow: 0 0 0 1.5px #ffd166;
+}
+
+/* ---- 版式（captain 看动图挑的，参数照动图） ---- */
+
+/* 霓虹发光：粗字、高亮层一层淡光晕随填充扫过。
+   captain 之前说不要阴影指的是普通版式；镭射版发光是
+   他挑的样式本身，保留。发光色跟高亮色走。原三层全
+   不透明大模糊（6/14/28px）把字糊成一团光晕（captain
+   截图实证），改两层低透明度小模糊，字锐利、边缘一层
+   淡淡光晕；未唱正文压暗不发光，与高亮拉开对比。 */
+.dl-variant-neon .dl-text {
+  font-weight: min(800, var(--dl-weight-cap, 800));
+  letter-spacing: calc(0.02em + var(--dl-letter-spacing, 0em));
+}
+.dl-variant-neon .dl-layer-base {
+  color: color-mix(in srgb, var(--dl-color, #ffffff) 62%, transparent);
+}
+.dl-variant-neon .dl-layer-hi {
+  text-shadow:
+    0 0 6px color-mix(in srgb, var(--dl-highlight, #4da3ff) 55%, transparent),
+    0 0 14px color-mix(in srgb, var(--dl-highlight, #4da3ff) 25%, transparent);
+}
+/* 霓虹上下多留光晕余量（窗高已 +24），光晕不贴窗边。 */
+.dl-variant-neon .dl-lines {
+  padding-top: 12px;
+}
+/* 霓虹逐字动效：字逐个 inline-block 才能 transform 上跳/
+   放大；双层同结构同 transform 逐字对齐。不加 will-change，
+   放大时 Chromium 重栅格化不糊。 */
+.dl-neon-char {
+  display: inline-block;
+}
+
+/* 极简细字：常规字重、字距拉宽，无描边无阴影。颜色一律
+   用设置双色（正文保留 alpha 压暗），工具条改色立即生效。
+   字体选择继续生效，细字用所选字体常规字重。 */
+.dl-variant-minimal .dl-text {
+  font-weight: 400;
+  letter-spacing: calc(0.28em + var(--dl-letter-spacing, 0em));
+}
+.dl-variant-minimal .dl-line {
+  margin-left: calc((0.28em + var(--dl-letter-spacing, 0em)) / 2);
+}
+.dl-variant-minimal .dl-layer-base {
+  color: color-mix(in srgb, var(--dl-color, #ffffff) 82%, transparent);
+}
+.dl-variant-minimal .dl-sub {
+  font-weight: 400;
+  letter-spacing: calc(0.18em + var(--dl-letter-spacing, 0em));
+  transform: translateX(calc((0.18em + var(--dl-letter-spacing, 0em)) / 2));
+}
+
+/* 双行极简：当前行细字填充 + 次行小字静止（下一句，
+   有译文时次行是译文，规则在组件里）。 */
+.dl-variant-double .dl-text {
+  font-weight: 400;
+  letter-spacing: calc(0.18em + var(--dl-letter-spacing, 0em));
+}
+.dl-variant-double .dl-line {
+  margin-left: calc((0.18em + var(--dl-letter-spacing, 0em)) / 2);
+}
+.dl-variant-double .dl-layer-base {
+  color: color-mix(in srgb, var(--dl-color, #ffffff) 85%, transparent);
+}
+.dl-variant-double .dl-sub {
+  font-size: calc(var(--dl-font-size, 34px) * 0.6);
+  font-weight: 400;
+  letter-spacing: calc(0.14em + var(--dl-letter-spacing, 0em));
+  transform: translateX(calc((0.14em + var(--dl-letter-spacing, 0em)) / 2));
+  opacity: 0.55;
+}
+
+/* 竖排单列：当句一列在右、次行小字列在左、细竖线分隔。
+   词逐个竖排（多字词按字宽断行竖叠），双层纯色纵向裁切。 */
+.dl-vertical-family .dl-vertical {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  justify-content: center;
+  gap: 14px;
+  height: 100%;
+  width: 100%;
+  /* 左侧预留竖排工具条宽度，双列不被工具条压住/挤没
+     （captain 截图竖排双列不见、只剩一个字）；右侧留 20px
+     给右上角角标外伸（角标伸出字列约 0.44em），窗宽
+     dlVerticalLayout 已按双列+工具条+角标余量算 228。 */
+  padding: 18px 20px 18px 54px;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+.dl-vcol {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  flex: none;
+  overflow: hidden;
+}
+.dl-vcol-main {
+  /* 角标伸出字列左右，列容器不能裁（captain 截图竖排
+     右上角特效被挡完，根因就是这里 overflow hidden）。 */
+  overflow: visible;
+  font-size: var(--dl-font-size, 25px);
+  font-weight: min(600, var(--dl-weight-cap, 600));
+  /* 竖排字间距 = 纵向行距叠加额外字间距，窗高同步计算。 */
+  line-height: calc(1.35em + var(--dl-letter-spacing, 0em));
+  color: var(--dl-color, #ffffff);
+  text-shadow: none;
+}
+.dl-vline {
+  position: relative;
+  overflow: hidden;
+}
+.dl-vlayer {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.dl-vlayer.dl-layer-hi {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+}
+.dl-vword {
+  display: block;
+  line-height: calc(1.35em + var(--dl-letter-spacing, 0em));
+  text-shadow: none;
+  width: 1em;
+  text-align: center;
+  word-break: break-all;
+  overflow-wrap: anywhere;
+}
+.dl-vcol-sub {
+  font-size: calc(var(--dl-font-size, 25px) * 0.6);
+  font-weight: 400;
+  line-height: calc(1.5em + var(--dl-letter-spacing, 0em));
+  text-shadow: none;
+  color: var(--dl-color, #ffffff);
+  opacity: 0.5;
+}
+.dl-vcol-sub span {
+  display: block;
+  width: 1em;
+  text-align: center;
+}
+.dl-vdivider {
+  width: 1px;
+  align-self: stretch;
+  background: linear-gradient(
+    180deg,
+    transparent,
+    rgba(255, 255, 255, 0.35) 18%,
+    rgba(255, 255, 255, 0.35) 82%,
+    transparent
+  );
+}
+.dl-vidle {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  opacity: 0.9;
+}
+.dl-vidle span {
+  display: block;
+  line-height: calc(1.35em + var(--dl-letter-spacing, 0em));
+  text-shadow: none;
+  width: 1em;
+  text-align: center;
+}
+
+/* 竖排工具条：窄窗装不下横排一排，改左侧竖排一列，
+   色块排跟在工具条右侧竖排，不挡歌词列。 */
+.dl-vertical-family .dl-toolbar {
+  flex-direction: column;
+  left: 6px;
+  bottom: auto;
+  top: 50%;
+  transform: translateY(-50%);
+  /* 按钮加到 15 个（字距/样式），竖排收紧间距免得超出
+     420px 最小窗高、遮住歌词列。 */
+  gap: 2px;
+  padding: 6px 3px;
+}
+.dl-vertical-family .dl-toolbar button {
+  padding: 3px 5px;
+}
+.dl-vertical-family .dl-toolbar-sep {
+  width: auto;
+  height: 1px;
+  margin: 2px 2px;
+}
+.dl-vertical-family .dl-palette {
+  flex-direction: column;
+  left: 48px;
+  bottom: auto;
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 10px 6px;
+}
+
+/* 空闲标题（镭射无歌词时歌名）。 */
+.dl-flow-idle {
+  font-size: calc(var(--dl-font-size, 34px) * 22 / 34);
+  font-weight: min(600, var(--dl-weight-cap, 600));
+  opacity: 0.9;
+}
+
+/* ---- 镭射角标（40 版定版，neon id 兼容老设置） ---- */
+.dl-laser {
+  position: relative;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 4px; max-width: 100%; padding: 16px 36px 30px; box-sizing: border-box;
+}
+.dl-laser-stage {
+  display: flex; flex-direction: column; align-items: center;
+  gap: 2px; max-width: 100%;
+}
+.dl-laser-line {
+  position: relative;
+  font-size: var(--dl-font-size, 34px);
+  font-weight: min(700, var(--dl-weight-cap, 700));
+  letter-spacing: calc(0.1em + var(--dl-letter-spacing, 0em));
+  margin-left: calc((0.1em + var(--dl-letter-spacing, 0em)) / 2);
+  text-align: center; white-space: nowrap;
+  /* 顶部留跳动+星光余量；倒影已改独立行占位，不再靠
+     padding-bottom 预留。 */
+  padding: 14px 6px 0;
+  overflow: visible; max-width: 100%;
+}
+/* 镜面倒影行：与主行同字号字距逐字对齐，行高按字号预留
+   0.66em 常驻占位，容器 mask 向下渐隐（静态 mask 不随
+   每字 transform 重绘）。之前倒影绝对定位挂每字下方+
+   逐字 mask+每帧 transform，换行/重绘时有概率整行丢失
+   （captain 实证），改独立行兜底始终渲染。 */
+.dl-laser-reflect-row {
+  font-size: var(--dl-font-size, 34px);
+  font-weight: min(700, var(--dl-weight-cap, 700));
+  letter-spacing: calc(0.1em + var(--dl-letter-spacing, 0em));
+  margin-left: calc((0.1em + var(--dl-letter-spacing, 0em)) / 2);
+  margin-top: calc(var(--dl-font-size, 34px) * -0.04);
+  height: calc(var(--dl-font-size, 34px) * 0.66);
+  line-height: 1.15;
+  text-align: center; white-space: nowrap;
+  overflow: hidden; max-width: 100%;
+  pointer-events: none;
+  -webkit-mask-image: linear-gradient(180deg, rgba(0,0,0,0.62), transparent 95%);
+  mask-image: linear-gradient(180deg, rgba(0,0,0,0.62), transparent 95%);
+}
+.dl-scan {
+  position: absolute; top: 0; bottom: 0; width: 90px; left: -120px;
+  background: linear-gradient(100deg, transparent, color-mix(in srgb, var(--dl-laser-color, #b197fc) 16%, transparent), transparent);
+  transform: skewX(-14deg); pointer-events: none;
+  animation: dl-scan-sweep 4.6s ease-in-out infinite;
+}
+@keyframes dl-scan-sweep {
+  0%, 55% { left: -120px; opacity: 0; }
+  62% { opacity: 1; }
+  92%, 100% { left: calc(100% + 40px); opacity: 0; }
+}
+.dl-laser-char { position: relative; display: inline-block; }
+/* 初始色=统一色未唱淡显，第一帧 rAF 前也不闪异色。 */
+.dl-laser-main { display: inline-block; color: color-mix(in srgb, var(--dl-laser-color, #b197fc) 40%, transparent); }
+.dl-laser-reflect {
+  display: inline-block;
+  /* 初始色与未唱色一致（统一色 40%），第一帧 rAF 前倒影也在，不闪丢。 */
+  color: color-mix(in srgb, var(--dl-laser-color, #b197fc) 40%, transparent);
+  opacity: 0.55;
+}
+/* 144·四角星芒：小尺寸粉白星+伴星点，柔光不刺眼。 */
+.dl-laser-spark {
+  position: absolute; top: -0.3em; right: -0.5em;
+  width: 0.54em; height: 0.46em; opacity: 0; pointer-events: none;
+  filter: drop-shadow(0 0 4px currentColor);
+}
+.dl-laser-spark svg { width: 100%; height: 100%; display: block; }
+/* 空闲标题/译文次行跟统一色协调，不再各走正文白。 */
+.dl-laser .dl-flow-idle { color: var(--dl-laser-color, #b197fc); }
+.dl-laser .dl-sub { color: var(--dl-laser-color, #b197fc); }
+
+/* ---- 竖排主题（樱花/月亮/冰晶定版） ---- */
+.dl-particles {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  pointer-events: none;
+}
+/* 竖排月亮外框已按 captain 要求移除，只留尘埃/角标/渐变。 */
+.dl-vline-themed { overflow: visible; display: flex; flex-direction: column; align-items: center; }
+.dl-vchar-wrap {
+  position: relative; display: block; width: 1em; text-align: center;
+  line-height: calc(1.35em + var(--dl-letter-spacing, 0em));
+}
+.dl-vchar { display: inline-block; text-shadow: none; }
+.dl-vbadge {
+  position: absolute; width: 0.5em; height: 0.5em; opacity: 0;
+  pointer-events: none; /* 角标也不要阴影，竖排整体无光晕。 */
+}
+.dl-vbadge svg { width: 100%; height: 100%; display: block; }
+.dl-corner-0 { top: -0.16em; left: -0.44em; }
+.dl-corner-1 { top: -0.16em; right: -0.44em; }
+.dl-corner-2 { bottom: -0.1em; left: -0.44em; }
+.dl-corner-3 { bottom: -0.1em; right: -0.44em; }
+.dl-variant-v-sakura .dl-vbadge { color: #ffb7d5; }
+.dl-variant-v-moon .dl-vbadge, .dl-variant-v-moon-random .dl-vbadge { color: #e8f1ff; }
+.dl-variant-v-ice .dl-vbadge { color: #bfe4ff; }
+.dl-variant-v-sakura .dl-vcol-sub { color: #ffd3e6; }
+.dl-variant-v-moon .dl-vcol-sub, .dl-variant-v-moon-random .dl-vcol-sub { color: #dbe9fb; }
+.dl-variant-v-ice .dl-vcol-sub { color: #c4e2fb; }
+
+/* 工具条样式菜单：横排在工具条上方四列两行（八种样式），
+   菜单高约 65px + bottom 40 < 最小窗高 118，整菜单装进
+   窗内不被窗顶裁（之前三列三行约 94px，captain 截图菜单
+   上半被挡）；竖排在工具条右侧一列，八项约 205px < 最小
+   窗高 420。点选自动收起，悬停外/锁定不显示。 */
+.dl-style-menu {
+  position: absolute;
+  bottom: 40px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: grid;
+  grid-template-columns: repeat(4, auto);
+  gap: 4px;
+  padding: 6px;
+  border-radius: 12px;
+  background: rgba(10, 12, 20, 0.72);
+  z-index: 5;
+}
+.dl-style-menu button {
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.88);
+  font-size: 12px;
+  line-height: 1.2;
+  padding: 5px 8px;
+  border-radius: 8px;
+  cursor: pointer;
+  white-space: nowrap;
+  text-align: left;
+}
+.dl-style-menu button:hover {
+  background: rgba(255, 255, 255, 0.18);
+  color: #fff;
+}
+.dl-style-menu button.selected {
+  color: #ffd166;
+}
+.dl-vertical-family .dl-style-menu {
+  grid-template-columns: auto;
+  left: 48px;
+  bottom: auto;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+/* ---- 换行转场（captain：换歌词太生硬） ----
+   新行 key 重挂载淡入上浮，旧行浮层淡出上移，交叉 320ms。
+   逐字高亮在新行内部照常跑，不受转场影响；浮层不挡鼠标。 */
+@keyframes dl-line-in {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.dl-line-enter { animation: dl-line-in 320ms ease-out; }
+@keyframes dl-vline-in {
+  from { opacity: 0; transform: translateX(8px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+.dl-vline-enter { animation: dl-vline-in 320ms ease-out; }
+@keyframes dl-vsub-in {
+  from { opacity: 0; }
+  to { opacity: 0.5; }
+}
+.dl-vsub-enter { animation: dl-vsub-in 320ms ease-out; }
+@keyframes dl-prev-out {
+  from { opacity: 0.55; transform: translateY(-50%); }
+  to { opacity: 0; transform: translateY(calc(-50% - 8px)); }
+}
+.dl-prev-line {
+  position: absolute;
+  left: 0; right: 0; top: 42%;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  font-size: var(--dl-font-size, 34px);
+  font-weight: min(600, var(--dl-weight-cap, 600));
+  letter-spacing: calc(0.1em + var(--dl-letter-spacing, 0em));
+  color: var(--dl-color, #ffffff);
+  pointer-events: none;
+  animation: dl-prev-out 320ms ease-out forwards;
+}
+@keyframes dl-prev-v-out {
+  from { opacity: 0.5; transform: translateX(0); }
+  to { opacity: 0; transform: translateX(-8px); }
+}
+.dl-prev-vertical {
+  left: auto; right: 20px; top: 18px;
+  writing-mode: vertical-rl;
+  letter-spacing: calc(0.35em + var(--dl-letter-spacing, 0em));
+  animation: dl-prev-v-out 320ms ease-out forwards;
+}

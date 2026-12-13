@@ -1,0 +1,34 @@
+{
+  "name": "lyrova",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "dev:sidecar": "bash scripts/dev.sh",
+    "build": "tsc -b && vite build",
+    "build:sidecar": "bash scripts/build-sidecar.sh",
+    "tauri": "tauri",
+    "test": "node scripts/test-lyrics-parser.mjs && node scripts/test-shortcuts.mjs && node scripts/test-in-app-shortcuts.mjs && node scripts/test-sleep-timer.mjs && node scripts/test-playback-state.mjs && node scripts/test-equalizer.mjs && node scripts/test-playback-error.mjs && node scripts/test-quality.mjs && node scripts/test-desktop-lyric-style.mjs && node scripts/test-fullscreen-layout.mjs && node scripts/test-song-memory.mjs && node scripts/test-crossfade.mjs && node scripts/test-home-theme.mjs && node scripts/test-volume.mjs && node scripts/test-climax.mjs && node scripts/test-disliked.mjs && node scripts/test-font-download-links.mjs && node scripts/test-multi-platform-login.mjs && node scripts/test-disclaimer.mjs && node scripts/test-mini-player.mjs && node scripts/test-thumbbar.mjs && node scripts/test-download-dir.mjs && node scripts/test-titlebar.mjs && node scripts/test-fullscreen-topbar.mjs && node scripts/test-press-action.mjs && node scripts/test-fm.mjs && node scripts/test-user-playlists.mjs && node scripts/test-source-platform.mjs && node scripts/test-history.mjs && node scripts/test-cover-retry.mjs && node scripts/test-auto-skip.mjs && node scripts/test-nav-stack.mjs",
+    "lint": "oxlint",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.13.0",
+    "qrcode": "^1.5.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.0",
+    "@types/node": "^26.6.6",
+    "@types/qrcode": "^1.5.6",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "jsdom": "^31.1.0",
+    "oxlint": "^1.94.0",
+    "typescript": "~7.0.2",
+    "vite": "^8.4.0"
+  }
+}

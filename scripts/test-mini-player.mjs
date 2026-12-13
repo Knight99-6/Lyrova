@@ -1,0 +1,170 @@
+// 迷你播放器断言：拖动属性 + 边缘自动缩进。
+// 拖动：裸 data-tauri-drag-region 只认直接点中的元素本身、
+// 不继承子元素（Tauri 2 行为）。曾只有卡片/封面/歌名区带
+// 属性，歌名、歌手、主区、控制行、进度行这些占窗口大半
+// 面积的子元素拖不动，captain 实报「动不了」。每个非交互
+// 元素都必须自己带属性；按钮/滑杆不带（点了要触发点击/
+// 拖杆，不是拖窗）；capability 必须含 mini 窗与
+// allow-start-dragging，缺任一拖动静默失效。
+// 边缘缩进：贴边判定/展开/缩进几何纯逻辑实测 + 接线断言
+// （鼠标移开才缩、点箭头唤回、隐藏不缩、缩进位置不落盘）。
+// 改版（captain 2026-12-13）：360 加速球式贴边——拖到边缘
+// 吸附藏进只露箭头一截、碰露边/点箭头展开、移开再藏、
+// 不贴边不藏；边缘自由拉伸、尺寸落盘下次启用恢复。
+import { execFileSync } from 'node:child_process';
+import os from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { readFileSync } from 'node:fs';
+
+execFileSync(process.execPath, ['node_modules/typescript/bin/tsc',
+  'src/lib/miniEdge.ts',
+  '--outDir', path.join(os.tmpdir(), 'mini-edge-out'),
+  '--module', 'esnext',
+  '--target', 'es2020',
+  '--moduleResolution', 'bundler',
+  '--skipLibCheck',
+  '--ignoreConfig',
+], { stdio: 'inherit' });
+
+const {
+  detectMiniEdge, miniEdgeHome, miniEdgeTucked,
+  MINI_EDGE_THRESHOLD, MINI_EDGE_PEEK,
+} = await import(pathToFileURL(path.join(os.tmpdir(), 'mini-edge-out', 'miniEdge.js')).href);
+
+const mini = readFileSync('src/components/MiniPlayer.tsx', 'utf8');
+const miniCss = readFileSync('src/mini.css', 'utf8');
+const mainRs = readFileSync('src-tauri/src/main.rs', 'utf8');
+const caps = readFileSync('src-tauri/capabilities/default.json', 'utf8');
+
+let failures = 0;
+function check(cond, msg) {
+  if (!cond) { failures++; console.error('FAIL:', msg); }
+}
+
+// 非交互元素：class 出现处同一标签内必须带拖动属性。
+// mini-card 的 className 是模板串（带缩进状态类），单独断言。
+for (const cls of [
+  'mini-cover', 'mini-main', 'mini-meta',
+  'mini-title', 'mini-artist', 'mini-controls', 'mini-volume',
+  'mini-progress', 'mini-corner',
+]) {
+  const re = new RegExp(`className="${cls}"[^>]*data-tauri-drag-region`);
+  check(re.test(mini), `${cls} 带 data-tauri-drag-region`);
+}
+check(
+  /className=\{`mini-card[\s\S]{0,200}?data-tauri-drag-region/.test(mini),
+  'mini-card 带 data-tauri-drag-region',
+);
+// 两处时间文本同样可拖。
+check(
+  (mini.match(/className="mini-time" data-tauri-drag-region/g) || []).length === 2,
+  '两处 mini-time 都带 data-tauri-drag-region',
+);
+// 按钮与滑杆不带拖动属性（否则点按/拖杆会变成拖窗）。
+check(!/<button[^>]*data-tauri-drag-region/.test(mini), '按钮不带拖动属性');
+check(!/<input[^>]*data-tauri-drag-region/.test(mini), '滑杆不带拖动属性');
+// 权限：mini 窗在 capability 名单内 + start-dragging 放行。
+check(caps.includes('"mini"'), 'capability windows 含 mini');
+check(caps.includes('core:window:allow-start-dragging'), 'allow-start-dragging 权限');
+// 缩进滑动要的权限：改位置/查位置/查显示器都已放行。
+for (const perm of [
+  'core:window:allow-set-position',
+  'core:window:allow-outer-position',
+  'core:window:allow-current-monitor',
+]) {
+  check(caps.includes(perm), `${perm} 权限`);
+}
+
+// ---- 边缘缩进几何（1920×1080 显示器、360×120 迷你窗）----
+const mon = { x: 0, y: 0, width: 1920, height: 1080 };
+const win = (x, y) => ({ x, y, width: 360, height: 120 });
+
+// 贴四边（阈值内）都判定，离边远不判定。
+check(detectMiniEdge(win(0, 400), mon) === 'left', '贴左判定');
+check(detectMiniEdge(win(MINI_EDGE_THRESHOLD, 400), mon) === 'left', '左阈值内判定');
+check(detectMiniEdge(win(MINI_EDGE_THRESHOLD + 1, 400), mon) === null, '左阈值外不判定');
+check(detectMiniEdge(win(1920 - 360, 400), mon) === 'right', '贴右判定');
+check(detectMiniEdge(win(700, 0), mon) === 'top', '贴上判定');
+check(detectMiniEdge(win(700, 1080 - 120), mon) === 'bottom', '贴下判定');
+check(detectMiniEdge(win(700, 400), mon) === null, '屏幕中间不判定');
+// 贴角取距离最近的一边。
+check(detectMiniEdge(win(2, 8), mon) === 'left', '贴左上角取最近边');
+check(detectMiniEdge(win(8, 2), mon) === 'top', '贴上左角取最近边');
+// 副屏原点为负同样判定。
+const mon2 = { x: -1920, y: 0, width: 1920, height: 1080 };
+check(detectMiniEdge(win(-1920, 400), mon2) === 'left', '副屏贴左判定');
+
+// 展开位置：贴边侧吸附齐平，另一轴钳制在显示器内。
+check(
+  JSON.stringify(miniEdgeHome('left', win(10, 400), mon)) === '{"x":0,"y":400}',
+  '左展开吸附齐平',
+);
+check(
+  JSON.stringify(miniEdgeHome('right', win(1550, 400), mon)) === '{"x":1560,"y":400}',
+  '右展开吸附齐平',
+);
+check(
+  JSON.stringify(miniEdgeHome('top', win(-50, 5), mon)) === '{"x":0,"y":0}',
+  '上展开另一轴钳制',
+);
+check(
+  JSON.stringify(miniEdgeHome('bottom', win(700, 950), mon)) === '{"x":700,"y":960}',
+  '下展开吸附齐平',
+);
+
+// 缩进位置：只留 PEEK px 在屏内。
+const tuckedLeft = miniEdgeTucked('left', { x: 0, y: 400 }, win(0, 400));
+check(MINI_EDGE_PEEK <= 12, '露边一小截不占屏幕');
+check(tuckedLeft.x + 360 === MINI_EDGE_PEEK && tuckedLeft.y === 400, '左缩进只留边');
+const tuckedRight = miniEdgeTucked('right', { x: 1560, y: 400 }, win(1560, 400));
+check(tuckedRight.x === 1920 - MINI_EDGE_PEEK, '右缩进只留边');
+const tuckedTop = miniEdgeTucked('top', { x: 700, y: 0 }, win(700, 0));
+check(tuckedTop.y + 120 === MINI_EDGE_PEEK, '上缩进只留边');
+const tuckedBottom = miniEdgeTucked('bottom', { x: 700, y: 960 }, win(700, 960));
+check(tuckedBottom.y === 1080 - MINI_EDGE_PEEK, '下缩进只留边');
+
+// ---- 接线断言 ----
+// 鼠标进出驱动：吸附后移开计时再藏；碰露边/点箭头展开。
+check(mini.includes('onMouseEnter={onMouseEnter}'), '卡片挂 onMouseEnter');
+check(mini.includes('onMouseLeave={onMouseLeave}'), '卡片挂 onMouseLeave');
+check(mini.includes('detectMiniEdge(rect, mon)'), '轮询判定贴边');
+check(mini.includes('miniEdgeTucked(dock.edge, dock.home, dock)'), '藏进边缘目标位置');
+check(mini.includes('onClick={expandFromTuck}'), '箭头点击唤回');
+check(mini.includes('animateToRef.current?.(tucked.home)'), '唤回展开位置');
+const enterBody = mini.slice(mini.indexOf('const onMouseEnter'), mini.indexOf('const startResize'));
+check(enterBody.includes('if (tuckedRef.current) expandFromTuck()'), '鼠标碰露边展开');
+check(mini.includes('dockRef.current = null'), '拖离边缘解除吸附不藏');
+check(mini.includes('tuckTimerRef.current = window.setTimeout'), '移开自动再藏计时');
+check(mini.includes('mini-edge-arrow'), '箭头按钮渲染');
+// 自由拉伸：八方向把手 + 原生 resize 拖动 + 权限。
+check(mini.includes('startResizeDragging'), '边缘拉伸走 startResizeDragging');
+for (const dir of ['North', 'South', 'West', 'East', 'NorthWest', 'NorthEast', 'SouthWest', 'SouthEast']) {
+  check(mini.includes(`'${dir}'`), `${dir} 拉伸方向`);
+}
+check(caps.includes('core:window:allow-start-resize-dragging'), 'allow-start-resize-dragging 权限');
+check(caps.includes('core:window:allow-inner-size'), 'allow-inner-size 权限（几何用实际尺寸）');
+check(mini.includes('win.innerSize()'), '缩进几何用实际窗口尺寸');
+// 尺寸持久化：Rust 可拉伸 + 尺寸范围 + Resized 落盘 + 建窗恢复。
+check(mainRs.includes('.resizable(true)'), 'Rust 迷你窗可拉伸');
+check(mainRs.includes('min_inner_size(MINI_MIN_W, MINI_MIN_H)'), 'Rust 最小尺寸');
+check(mainRs.includes('max_inner_size(MINI_MAX_W, MINI_MAX_H)'), 'Rust 最大尺寸');
+check(mainRs.includes('WindowEvent::Resized'), 'Rust Resized 记尺寸');
+check(mainRs.includes('parse_mini_geometry'), 'Rust 尺寸解析/旧文件兼容');
+check(mainRs.includes('save_mini_geometry'), 'Rust 位置尺寸合并落盘');
+// 隐藏/刚打开不缩：visibility 宽限 + document.hidden 跳过。
+check(mini.includes('document.hidden'), '隐藏时不缩进');
+check(mini.includes('TUCK_GRACE_MS'), '打开宽限期');
+// 露边箭头四边样式齐全。
+for (const edge of ['left', 'right', 'top', 'bottom']) {
+  check(miniCss.includes(`.mini-tucked-${edge} .mini-edge-arrow`), `${edge} 箭头样式`);
+}
+// 拉伸把手样式与光标齐全。
+for (const dir of ['north', 'south', 'west', 'east', 'northwest', 'northeast', 'southwest', 'southeast']) {
+  check(miniCss.includes(`.mini-resize-${dir}`), `${dir} 拉伸把手样式`);
+}
+// Rust：缩进位置（中心出屏）不落盘，下次打开是整窗。
+check(mainRs.includes('mini_center_on_monitor'), 'Rust 缩进位置不记');
+
+if (failures) { console.error(`${failures} 项失败`); process.exit(1); }
+console.log('mini-player OK');

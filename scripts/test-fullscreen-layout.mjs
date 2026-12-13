@@ -1,0 +1,442 @@
+// 全屏版式纯逻辑测试：七版式表、非法回默认、已唱比例。
+// 跑法：node scripts/test-fullscreen-layout.mjs
+import { execFileSync } from 'node:child_process';
+import os from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { readFileSync } from 'node:fs';
+
+execFileSync(process.execPath, ['node_modules/typescript/bin/tsc',
+  'src/lib/fullscreenLayout.ts',
+  '--outDir', path.join(os.tmpdir(), 'fullscreen-layout-out'),
+  '--module', 'esnext',
+  '--target', 'es2020',
+  '--moduleResolution', 'bundler',
+  '--skipLibCheck',
+  '--ignoreConfig',
+], { stdio: 'inherit' });
+
+const { FS_LAYOUTS, FS_DEFAULT_LAYOUT, FS_LAYOUT_DEFAULT_COLORS, fsDisplayColors, fsThemeAccent, normalizeFsLayout, normalizeFsSpectrum, normalizeFsOpacity, normalizeFsFontScale, FS_FONT_SCALE_MIN, FS_FONT_SCALE_MAX, normalizeFsAutoHide, FS_DECORS, FS_DEFAULT_DECOR, normalizeFsDecor, normalizeFsDecors, serializeFsDecors, toggleFsDecor, normalizeFsLyricOffset, clampFsLyricOffset, FS_LYRIC_OFFSET_X_MAX, FS_LYRIC_OFFSET_Y_MAX, fsVerticalFontVh, fsLineSungFrac, fsLineSungWidthPx, fsFillClipPx, fsCharFillFrac, fsFillClip, fsKeywordChar, fsScatterPos } =
+  await import(pathToFileURL(path.join(os.tmpdir(), 'fullscreen-layout-out', 'fullscreenLayout.js')).href);
+
+let failures = 0;
+function check(cond, msg) {
+  if (!cond) { failures++; console.error('FAIL:', msg); }
+}
+
+check(FS_LAYOUTS.length === 13, '十三版式（七版+172/173/181/262/268/284）');
+check(FS_DEFAULT_LAYOUT === 'ambience', '默认全屏氛围');
+check(new Set(FS_LAYOUTS.map((l) => l.id)).size === 13, '版式 id 不重复');
+for (const l of FS_LAYOUTS) check(normalizeFsLayout(l.id) === l.id, `版式 ${l.id} 合法`);
+check(normalizeFsLayout('nope') === 'ambience', '非法回默认');
+check(normalizeFsLayout(undefined) === 'ambience', '缺失回默认');
+check(normalizeFsLayout('') === 'ambience', '空串回默认');
+check(FS_LAYOUTS.find((l) => l.id === 'karaoke')?.label === '电影片尾', 'karaoke 版式改名电影片尾（id 不变兼容旧设置）');
+// captain 定诗意显示名：只改 label，id 不变兼容旧设置/歌曲记忆。
+for (const [id, label] of Object.entries({ ambience: '雾里看花', bigline: '对影成双', petals: '落樱缤纷', vinyl: '岁月留声', vertical: '竖琴诗行', minimal: '素心如简', bubble: '浮生若梦' })) {
+  check(FS_LAYOUTS.find((l) => l.id === id)?.label === label, `版式 ${id} 诗意名 ${label}`);
+}
+
+const line = {
+  start: 0, end: 4000,
+  words: [
+    { start: 0, end: 1000, text: '看过' },
+    { start: 1000, end: 2000, text: '怎样' },
+    { start: 2000, end: 4000, text: '的风景' },
+  ],
+};
+check(fsLineSungFrac(-100, line) === 0, '行前为 0');
+check(fsLineSungFrac(4000, line) === 1, '行末为 1');
+check(Math.abs(fsLineSungFrac(1000, line) - 2 / 7) < 1e-9, '首词唱完按字数 2/7');
+check(Math.abs(fsLineSungFrac(1500, line) - 3 / 7) < 1e-9, '当前词内进度折算');
+check(fsLineSungFrac(99999, line) === 1, '超行尾钳 1');
+// 填充严格跟媒体时间：等时长逐字行中点约 50%，未到行 0%，
+// 唱完才 100%（captain 实报填充提前覆盖完）。
+const even = {
+  start: 10000, end: 14000,
+  words: [0, 1, 2, 3].map((i) => ({ start: 10000 + i * 1000, end: 11000 + i * 1000, text: '字' })),
+};
+check(fsLineSungFrac(9999, even) === 0, '未到行填充 0%');
+check(fsLineSungFrac(10000, even) === 0, '行首填充 0%');
+check(Math.abs(fsLineSungFrac(12000, even) - 0.5) < 1e-9, '行中点填充 50%');
+check(Math.abs(fsLineSungFrac(13000, even) - 0.75) < 1e-9, '四分之三处填充 75%');
+check(fsLineSungFrac(13999, even) < 1, '唱完前不满格');
+check(fsLineSungFrac(14000, even) === 1, '唱完填充 100%');
+
+// 像素填充按逐字时间戳+实测词宽（captain 实报氛围/粒子/
+// 唱片/极简填充不覆盖到唱处）：词间停顿停词界，当前词
+// 中段填充在词内，无逐字时间戳回退整行线性。
+const gapLine = {
+  start: 0, end: 5000,
+  words: [
+    { start: 0, end: 1000, text: '看过' },
+    { start: 2000, end: 3000, text: '怎样' },
+    { start: 3000, end: 5000, text: '的风景' },
+  ],
+};
+const gapWidths = [60, 60, 90];
+check(fsLineSungWidthPx(-100, gapLine, gapWidths) === 0, '像素填充行前 0');
+check(fsLineSungWidthPx(1000, gapLine, gapWidths) === 60, '首词唱完停词界 60px');
+check(fsLineSungWidthPx(1500, gapLine, gapWidths) === 60, '词间停顿填充停在字界不前进');
+check(fsLineSungWidthPx(2500, gapLine, gapWidths) === 90, '当前词中段填充在字内 90px');
+check(fsLineSungWidthPx(4000, gapLine, gapWidths) === 165, '末词中段 165px');
+check(fsLineSungWidthPx(5000, gapLine, gapWidths) === 210, '唱完满宽 210px');
+check(fsLineSungWidthPx(3000, { start: 1000, end: 5000, words: [{ start: 1000, end: 5000, text: '整行' }] }, [200]) === 100,
+  '无逐字时间戳回退整行线性');
+check(fsFillClipPx(90).clipPath.includes('calc(100% - 90.0px)'), '像素 clip 落在填充边');
+
+const lrc = { start: 1000, end: 5000, words: [{ start: 1000, end: 5000, text: '整行歌词' }] };
+check(Math.abs(fsLineSungFrac(3000, lrc) - 0.5) < 1e-9, 'LRC 单词按行时长');
+check(fsLineSungFrac(0, { start: 0, end: 0, words: [] }) === 1, '空行不 NaN');
+
+// 顶栏层级回归：版式菜单展开进歌词区，fs-top z-index 必须高于歌词层，
+// 否则同层级 DOM 在后的歌词层盖住菜单、点击穿透到歌词行跳转。
+const css = readFileSync('src/index.css', 'utf8');
+const zOf = (re) => { const m = css.match(re); return m ? Number(m[1]) : NaN; };
+const topZ = zOf(/\.fullscreen \.fs-top[^{]*\{[^}]*z-index:\s*(\d+)/);
+const lyricsZ = zOf(/\.fullscreen \.fs-lyrics\s*\{[^}]*z-index:\s*(\d+)/);
+check(topZ > lyricsZ, `顶栏 z-index(${topZ}) 高于歌词层(${lyricsZ})，版式菜单不被歌词盖住`);
+
+// 律动条开关：默认开，只有明确 '0'/false 才关。
+check(normalizeFsSpectrum(undefined) === true, '律动缺失默认开');
+check(normalizeFsSpectrum('1') === true, "律动 '1' 开");
+check(normalizeFsSpectrum('0') === false, "律动 '0' 关");
+check(normalizeFsSpectrum(false) === false, '律动 false 关');
+check(normalizeFsSpectrum('junk') === true, '律动非法值回默认开');
+
+// 竖排长句自适应：字越多 vh 上限越小，字槽总高不超预算。
+check(fsVerticalFontVh(7, 1.57) > 7, '短句字号上限宽松');
+check(Math.abs(fsVerticalFontVh(14, 1.57) * 14 * 1.57 - 78) < 1e-9, '长句字槽总高=预算');
+check(fsVerticalFontVh(20, 1.57) < fsVerticalFontVh(10, 1.57), '字越多字越小');
+check(fsVerticalFontVh(0, 1.57) > 0, '空行不除零');
+
+// 律动关时同高占位（布局不跳）+ 开关按钮层级高于歌词层。
+check(/\.fs-spectrum-off\s*\{[^}]*visibility:\s*hidden/.test(css), '律动关占位隐藏保高');
+const toggleZ = zOf(/\.fs-spectrum-toggle\s*\{[^}]*z-index:\s*(\d+)/);
+check(toggleZ > lyricsZ, `律动开关 z-index(${toggleZ}) 高于歌词层(${lyricsZ})不穿透`);
+
+// 竖排黑条滚动框回归：当句列 class 不得用 main（撞主界面
+// .main 的 overflow-y:auto+深底），且 .main 必须限定作用域；
+// 竖列透明无滚动条。填充时钟直读媒体时间，不用墙钟插值锚点。
+const fsTsx = readFileSync('src/components/FullscreenPlayer.tsx', 'utf8');
+check(!fsTsx.includes('fs-vcol main'), '竖排当句列不用 main class（防撞主界面样式变黑底滚动框）');
+check(fsTsx.includes('fs-vcol lead'), '竖排当句列用 lead class');
+check(!/^\.main\s*\{/m.test(css), '主界面 .main 已限定作用域，不裸匹配');
+check(/\.app > \.main\s*\{/.test(css), '主界面样式限定 .app 直接子级');
+check(/\.fs-vcol\s*\{[^}]*background:\s*transparent/.test(css), '竖列透明背景无黑条');
+check(/\.fs-vcol\s*\{[^}]*overflow:\s*visible/.test(css), '竖列 overflow visible 无滚动条');
+check(fsTsx.includes('getMediaTimeMs()'), '全屏填充直读媒体时间');
+check(!fsTsx.includes('anchorRef'), '全屏填充不用墙钟插值锚点（卡顿抢跑）');
+
+// 全版式统一平滑填充：竖排纵向/卡拉OK横向双层 clip 羽化，
+// 单字比例严格跟媒体时间（captain 问为何不是所有版式都那样）。
+check(fsCharFillFrac(999, 1000, 2000) === 0, '单字未唱填充 0%');
+check(fsCharFillFrac(1000, 1000, 2000) === 0, '单字字首填充 0%');
+check(Math.abs(fsCharFillFrac(1500, 1000, 2000) - 0.5) < 1e-9, '单字中点填充 50%');
+check(fsCharFillFrac(1999, 1000, 2000) < 1, '单字唱完前不满格');
+check(fsCharFillFrac(2000, 1000, 2000) === 1, '单字唱完填充 100%');
+check(fsCharFillFrac(5000, 1000, 2000) === 1, '单字超尾钳 1');
+check(fsCharFillFrac(999, 1000, 1000) === 0 && fsCharFillFrac(1000, 1000, 1000) === 1, '零时长字到点即满');
+const clipX = fsFillClip(0.5, 'x');
+check(clipX.clipPath === 'inset(0 50.00% 0 0)', '横向填充 clip 左→右');
+check(clipX.maskImage.includes('to right') && clipX.maskImage.includes('50.00%'), '横向填充 mask 羽化');
+const clipY = fsFillClip(0.25, 'y', 14);
+check(clipY.clipPath === 'inset(0 0 75.00% 0)', '纵向填充 clip 上→下');
+check(clipY.maskImage.includes('to bottom') && clipY.maskImage.includes('14px'), '纵向填充 mask 羽化');
+check(fsFillClip(0, 'y').clipPath === 'inset(0 0 100.00% 0)', '填充 0 全裁');
+check(fsFillClip(1, 'x').clipPath === 'inset(0 0.00% 0 0)', '填充满不裁');
+check(fsTsx.includes('fs-vchar-top'), '竖排有平滑填充顶层');
+check(fsTsx.includes('fs-film-current'), '卡拉OK电影版当前句');
+check(fsTsx.includes("fsFillClip(fsCharFillFrac(tMs, c.start, c.end), 'y'"), '竖排填充纵向按字时间推进');
+check(fsTsx.includes('fs-film-holes'), '卡拉OK电影版胶片齿孔');
+check(/\.fs-vchar-top\s*\{[^}]*position:\s*absolute/.test(css), '竖排填充顶层绝对叠放对齐');
+check(/\.fs-film-current\s*\{[^}]*text-shadow:\s*none/.test(css), '卡拉OK电影版当前句无阴影无横条');
+
+// 版式定版色显示：未自定义圆点显示版式自己的颜色，不都蓝；
+// 自定义显示自定义色；只改一色只跟一色。
+const storedDef = { color: '#ffffff', highlightColor: '#4da3ff' };
+const noCustom = { body: false, highlight: false };
+// 版式默认跟随版式默认（captain 纠正不统一樱粉）：各版式
+// 饱和定版色，粒子樱粉/卡拉OK电影金/竖排冰蓝/极简浅蓝/氛围蓝。
+const expectedDefaults = {
+  ambience: ['#4da3ff', '#2e7eff'], bigline: ['#4da3ff', '#2e7eff'],
+  petals: ['#ff6b9d', '#ff2e7e'], vinyl: ['#4da3ff', '#2e7eff'],
+  vertical: ['#38b6ff', '#00a8ff'], karaoke: ['#cbbfa5', '#f5b95f'],
+  minimal: ['#74c0fc', '#4dabf7'],
+  wordsea: ['#e8e6ff', '#ffc94d'], lightriver: ['#e6f6ff', '#39c6ff'],
+  bubble: ['#334155', '#00a86b'], tilt: ['#dbe7ff', '#7cc4ff'], tiltmirror: ['#dbe7ff', '#7cc4ff'], scatter: ['#dbe7ff', '#7cc4ff'],
+};
+for (const l of FS_LAYOUTS) {
+  const d = fsDisplayColors(l.id, storedDef, noCustom);
+  check(d.body === expectedDefaults[l.id][0], `${l.id} 未自定义正文版式定版色`);
+  check(d.highlight === expectedDefaults[l.id][1], `${l.id} 未自定义已唱版式定版色`);
+  check(fsThemeAccent(l.id, storedDef, noCustom) === expectedDefaults[l.id][1], `${l.id} 主题色默认跟版式`);
+}
+for (const l of FS_LAYOUTS) {
+  const d = FS_LAYOUT_DEFAULT_COLORS[l.id];
+  check(/^#[0-9a-f]{6}$/.test(d.body) && /^#[0-9a-f]{6}$/.test(d.highlight), `${l.id} 定版双色齐全`);
+  check(fsDisplayColors(l.id, storedDef, noCustom).body === d.body, `${l.id} 正文显示定版色`);
+}
+const customHi = fsDisplayColors('petals', { color: '#ffffff', highlightColor: '#69db7c' }, { body: false, highlight: true });
+check(customHi.highlight === '#69db7c' && customHi.body === '#ff6b9d', '自定义高亮显示自定义、正文仍粒子樱粉定版');
+const customWhiteBlue = fsDisplayColors('ambience', storedDef, { body: true, highlight: true });
+check(customWhiteBlue.body === '#ffffff' && customWhiteBlue.highlight === '#4da3ff',
+  '全屏主动选白/蓝真生效不回定版');
+check(fsTsx.includes('colorCustom: false') && fsTsx.includes('highlightCustom: false'),
+  '全屏版式默认清自定义标记回版式定版');
+check(fsTsx.includes('fsDisplayColors(layout'), '全屏圆点走版式定版色显示');
+check(fsTsx.includes('版式默认'), '全屏色板有版式默认色块回定版');
+// 竖排/卡拉OK去阴影：CSS 与内联都不许再有 text-shadow 光晕。
+check(!/\.fs-vchar\.current\s*\{[^}]*text-shadow:\s*0/.test(css), '竖排当前字无 text-shadow 阴影');
+check(!css.includes('drop-shadow(0 0 6px currentColor)'), '竖排角标无 drop-shadow 光晕');
+check(!fsTsx.includes('textShadow:'), '卡拉OK内联无 textShadow 光晕');
+check(!css.includes('.fs-kchar'), '旧卡拉OK逐字跳动样式已删');
+
+
+// 随机播放/字距/精致暂停钮（captain 三项）：全屏控制区有随机
+// 按钮同 shuffle 状态、顶栏字距步进走全屏设置、七版式字距
+// 变量生效、播放暂停共用精致组件。
+const pbTsx = readFileSync('src/components/PlayerBar.tsx', 'utf8');
+const ppTsx = readFileSync('src/components/PlayPauseButton.tsx', 'utf8');
+const vcTsx = readFileSync('src/components/VolumeControl.tsx', 'utf8');
+const playerSrc = readFileSync('src/lib/player.tsx', 'utf8');
+check(fsTsx.includes('<VolumeControl volume={p.volume} setVolume={p.setVolume} toggleMute={p.toggleMute}'),
+  '全屏顶栏有音量按钮滑杆同 volume 状态');
+check((pbTsx.match(/<VolumeControl/g) || []).length >= 2, '主播放栏有音量按钮滑杆含空状态');
+check(vcTsx.includes('toggleMute') && vcTsx.includes('取消静音') && vcTsx.includes('type="range"'),
+  '音量组件喇叭静音切换加滑杆');
+check(playerSrc.includes('lastVolumeRef') && playerSrc.includes('toggleMute'),
+  '静音记住原音量恢复');
+check(fsTsx.includes('p.toggleShuffle()') && fsTsx.includes("p.shuffle ? 'active'"), '全屏随机播放按钮同 shuffle 状态激活高亮');
+check(fsTsx.includes('距−') && fsTsx.includes('距+'), '全屏顶栏有字距步进');
+check(fsTsx.includes('letterSpacing: p.fullscreenLyricStyle.letterSpacing - 2')
+  && fsTsx.includes('letterSpacing: p.fullscreenLyricStyle.letterSpacing + 2'), '全屏字距步进走全屏独立设置');
+check(fsTsx.includes("'--fs-letter-spacing'"), '全屏注入字距变量');
+check((css.match(/var\(--fs-letter-spacing/g) || []).length >= 8, '七版式字距变量多处生效（横排/竖排/卡拉OK/极简）');
+check(/\.fs-vcol\s*\{[^}]*gap:\s*calc\(\.42em \+ var\(--fs-letter-spacing/.test(css), '竖排纵向间距随字距');
+check(fsTsx.includes('1.57 + spacingEm'), '竖排长句字号预算含字距不裁切');
+check(fsTsx.includes('PlayPauseButton') && pbTsx.includes('PlayPauseButton'), '全屏与播放条共用精致播放暂停按钮');
+check(ppTsx.includes('icon-play') && ppTsx.includes('icon-pause'), '播放暂停双图标平滑切换');
+check(/\.play-btn\s*\{[^}]*linear-gradient/.test(css) && css.includes('var(--fs-accent'), '播放钮渐变+主题色光晕');
+// captain 定放大缩小保留：hover 放大/按下缩小/图标旋转
+// 回弹都在。按钮左右移位根因是播放栏右侧音质/睡眠标签
+// 文案变宽挤中间区重新居中，两钮定宽后右侧恒宽不移。
+check(/\.play-btn:hover:not\(:disabled\)\s*\{[^}]*scale\(1\.08\)/.test(css), '播放钮 hover 放大保留');
+check(/\.play-btn:active:not\(:disabled\)\s*\{[^}]*scale\(\.96\)/.test(css), '播放钮按下缩小保留');
+check(/\.pb-quality-btn\s*\{[^}]*width:\s*98px/.test(css) && pbTsx.includes('pb-quality-btn'), '播放栏音质标签定宽不挤中间按钮');
+check(/\.pb-sleep-btn\s*\{[^}]*width:\s*68px/.test(css) && pbTsx.includes('pb-sleep-btn'), '播放栏睡眠标签定宽不挤中间按钮');
+check(pbTsx.includes("p.shuffle ? 'active'"), '播放条随机激活高亮同步');
+
+// 全屏播放列表入口（captain 追加）：顶栏 ☰ 与播放栏共用
+// QueuePanel 同一队列，当前歌高亮、点歌 playAt 跳转；
+// 面板挂顶栏层（z70>歌词 z2）向下展开，overlay 挡穿透；
+// 与其它顶栏菜单互斥，隐藏组件/收起全屏关面板。
+const qpTsx = readFileSync('src/components/QueuePanel.tsx', 'utf8');
+check(fsTsx.includes('QueuePanel') && pbTsx.includes('QueuePanel'), '全屏与播放栏共用播放列表面板组件');
+check(fsTsx.includes('aria-label="播放列表"') && fsTsx.includes('☰'), '全屏顶栏有 ☰ 播放列表入口');
+check(fsTsx.includes('queue={p.queue} index={p.index}') && fsTsx.includes('onPick={(i) => void p.playAt(i)}'),
+  '全屏队列同播放栏队列、点歌 playAt 跳转');
+check(qpTsx.includes("i === index ? '▶'") && qpTsx.includes("i === index ? 'active'"), '队列当前歌 ▶ 高亮');
+check(qpTsx.includes('onClose(); onPick(i)'), '点歌先关面板再跳转');
+check(fsTsx.includes('overlayClassName="fs-layout-overlay"'), '全屏队列 overlay 挡点击不穿透歌词');
+check(/\.fullscreen \.fs-queue-panel\s*\{[^}]*top:\s*calc\(100% \+ 8px\)/.test(css), '全屏队列面板顶栏向下展开');
+const queueZ = zOf(/\.fullscreen \.fs-queue-panel\s*\{[^}]*z-index:\s*(\d+)/);
+check(topZ > lyricsZ && queueZ > 61, `全屏队列面板在顶栏层(${topZ})内 z${queueZ} 高于 overlay 不被歌词盖`);
+check(fsTsx.includes('setQueueOpen(false); };') || fsTsx.includes('setBgOpen(false); setQueueOpen(false);'),
+  '队列与其它顶栏菜单互斥（closeMenus 关队列）');
+check(/closeMenus\(\);[\s\S]*?\}, \[p\.fullscreen\]\)/.test(fsTsx)
+  && /const closeMenus = \(keepMore = false\) => \{[^}]*setQueueOpen\(false\);/.test(fsTsx),
+  '收起/打开全屏重置队列面板不悬空（closeMenus 全关含队列）');
+
+// 循环图标全换 SVG + 播放三角光学居中（captain 两项）：
+// 全屏/播放条/桌面工具条无循环 emoji，三模式图标齐全，
+// 激活高亮；三角 path 重心右移且无 translateX 叠加偏移。
+const dlTsx = readFileSync('src/components/DesktopLyric.tsx', 'utf8');
+check(!fsTsx.includes('🔂') && !fsTsx.includes('🔁') && !pbTsx.includes('🔂') && !pbTsx.includes('🔁'), '全屏与播放条无循环 emoji');
+check(ppTsx.includes('export function RepeatIcon') && ppTsx.includes("mode === 'off'") && ppTsx.includes("mode === 'one'"), '三循环模式精致 SVG 图标');
+check(fsTsx.includes('<RepeatIcon mode={p.repeat} />') && pbTsx.includes('<RepeatIcon mode={p.repeat} />'), '全屏与播放条共用循环图标');
+check(fsTsx.includes("p.repeat !== 'off' ? 'active'") && pbTsx.includes("p.repeat !== 'off' ? 'active'"), '循环激活主题高亮');
+check(dlTsx.includes('<IconRepeat mode={update?.repeat} />') && dlTsx.includes('M10.6 9.6 12.4 8.3v7.4'), '桌面工具条循环图标同步换新单曲带 1');
+check(ppTsx.includes('M9 5.3v13.4'), '播放三角光学居中 path');
+check(!css.includes('translateX(1.5px)'), '播放三角无叠加偏移与暂停同心');
+
+// 滚动条隐藏+歌词居中+背景透明度（captain 三项）。
+check(/\.fs-lyrics\s*\{[^}]*scrollbar-width:\s*none/.test(css), '歌词列滚动条隐藏 scrollbar-width none');
+check(css.includes('.fs-lyrics::-webkit-scrollbar { display: none; }'), '歌词列 webkit 滚动条隐藏');
+check(!css.includes('scrollbar-width: thin'), '无细滚动条残留');
+check(/\.fs-lyrics\s*\{[^}]*text-align:\s*center/.test(css), '歌词列居中');
+check(/\.lyric-line \.fs-smooth-inner\s*\{[^}]*margin-left:\s*calc\(var\(--fs-letter-spacing/.test(css), '居中字距补偿填充不偏');
+check(normalizeFsOpacity(undefined) === 100, '透明度缺失默认 100');
+check(normalizeFsOpacity('') === 100, '透明度空串默认 100');
+check(normalizeFsOpacity('60') === 60, '透明度存值读回');
+check(normalizeFsOpacity(0) === 0, '透明度可全透 0');
+check(normalizeFsOpacity(5) === 5, '透明度低值不钳');
+check(normalizeFsOpacity(-5) === 0, '透明度钳下限 0');
+check(normalizeFsOpacity(150) === 100, '透明度钳上限 100');
+check(normalizeFsOpacity('abc') === 100, '透明度非法回默认');
+check(fsTsx.includes('fs-bg-layer') && fsTsx.includes('p.fullscreenOpacity / 100'), '背景拆独立层按透明度透');
+check(fsTsx.includes('setFullscreenOpacity') && fsTsx.includes('背景透明度'), '顶栏透明度滑杆入口');
+check(fsTsx.includes('min={0} max={100}'), '透明度滑杆 0–100');
+// 透桌面：主窗透明 + body 透明 + .app 不透明 + 全屏根层透明藏主界面
+const tauriConf = readFileSync(new URL('../src-tauri/tauri.conf.json', import.meta.url), 'utf8');
+check(JSON.parse(tauriConf).app.windows[0].transparent === true, '主窗口 transparent:true');
+check(/body \{[^}]*background: transparent/.test(css), 'body 透明');
+check(/\.app \{[^}]*background: #10121c/.test(css), '主界面根层不透明普通页不变');
+check(css.includes('.app-fs { background: transparent; }'), '全屏根层透明透桌面');
+check(css.includes('.app-fs > .sidebar, .app-fs > .main, .app-fs > .playerbar { visibility: hidden; }'), '全屏藏主界面');
+// 控件手动隐藏：不要主动隐藏（静止不淡出），点按钮才隐藏
+check(normalizeFsAutoHide(undefined) === false, '自动隐藏默认关');
+check(normalizeFsAutoHide('0') === false, '自动隐藏存 0 关');
+check(normalizeFsAutoHide('1') === true, '自动隐藏旧存档兼容读回');
+check(fsTsx.includes('隐藏组件') && fsTsx.includes('显示组件') && fsTsx.includes('chromeHidden'), '手动隐藏组件按钮+边缘恢复入口');
+check(!fsTsx.includes('wakeChrome') && !fsTsx.includes('setFullscreenAutoHide'), '无静止自动淡出逻辑');
+check(css.includes('.fullscreen.chrome-hidden .fs-chrome { opacity: 0; pointer-events: none; }'), '隐藏控件不吃点击');
+check(css.includes('.fs-chrome-restore'), '显示组件恢复入口样式');
+
+// 窗口按钮手动切真全屏：进歌词页不强制全屏 + Esc 退出 + 能力权限
+const playerTsx = readFileSync(new URL('../src/lib/player.tsx', import.meta.url), 'utf8');
+check(!playerTsx.includes('getCurrentWindow().setFullscreen(v)'), '进歌词页不强制真全屏');
+check(playerTsx.includes('toggleWindowFullscreen') && playerTsx.includes('win.setFullscreen(next)'), '窗口按钮手动切换真全屏');
+check(fsTsx.includes('toggleWindowFullscreen') && fsTsx.includes('窗口'), '顶栏窗口调节按钮');
+// 歌词居中屏幕：三列等宽侧栏+占位列，封面不挤偏
+check(css.includes('grid-template-columns: minmax(220px, 340px) minmax(0, 1fr) minmax(220px, 340px)'), '歌词列三列居中布局');
+check((fsTsx.match(/fs-body-spacer/g) || []).length >= 3, '氛围/唱片/竖排占位列居中');
+// 可读性：未唱行提亮加粗、当前行更亮，不用阴影
+check(css.includes('color: var(--fs-body, #4da3ff); font-weight: 600'), '未唱行定版色加粗');
+check(css.includes('.lyric-line.active { color: var(--fs-body, #4da3ff); font-weight: 700; }'), '当前行定版色更粗');
+check(css.includes('.fs-smooth.active .fs-smooth-base { opacity: .96; }'), '填充底层不发淡');
+check(playerTsx.includes("e.key === 'Escape' && state.fullscreen"), 'Esc 退出全屏恢复窗口');
+const caps = readFileSync(new URL('../src-tauri/capabilities/default.json', import.meta.url), 'utf8');
+check(caps.includes('core:window:allow-set-fullscreen'), '能力权限 allow-set-fullscreen');
+check(/\.fullscreen \{[^}]*position: fixed; inset: 0;[^}]*overflow: hidden/.test(css), '全屏层铺满且溢出隐藏律动条不溢出');
+
+// 透明装饰+纯素+歌词位置+无框+恢复按钮自动隐藏（captain 定版）
+check(FS_DECORS.length === 9 && FS_DEFAULT_DECOR === 'plain', '装饰九版含纯素默认纯素（极光幕已删，雨丝气泡星轨已加）');
+check(['rain', 'bubble', 'startrail'].every((id) => FS_DECORS.some((d) => d.id === id)), '雨丝/气泡/星轨123在装饰菜单');
+for (const [id, label] of Object.entries({ plain: '素心', ripple: '水月镜花', snow: '雪落无声', firefly: '萤火之森', sakura: '樱吹雪', galaxy: '星河滚烫', rain: '细雨如丝', bubble: '浮光掠影', startrail: '星轨漫游' })) {
+  check(FS_DECORS.find((d) => d.id === id)?.label === label, `装饰 ${id} 诗意名 ${label}`);
+}
+check(!FS_DECORS.some((d) => ['snowflake', 'dandelion'].includes(d.id)), '雪花结晶/蒲公英不留');
+for (const d of FS_DECORS) check(normalizeFsDecor(d.id) === d.id, `装饰 ${d.id} 合法`);
+check(normalizeFsDecor('nope') === 'plain' && normalizeFsDecor(undefined) === 'plain', '装饰非法回纯素');
+check(normalizeFsLyricOffset(undefined, 'x') === 0 && normalizeFsLyricOffset('40', 'x') === 40, '歌词偏移默认0存值读回');
+check(normalizeFsLyricOffset(9999, 'x') === FS_LYRIC_OFFSET_X_MAX && normalizeFsLyricOffset(-9999, 'y') === -FS_LYRIC_OFFSET_Y_MAX, '歌词偏移存值上限钳制');
+check(FS_LYRIC_OFFSET_X_MAX >= 960 && FS_LYRIC_OFFSET_Y_MAX >= 540, '歌词偏移上限够1920x1080移到边缘');
+check(clampFsLyricOffset(9999, -9999, 1920, 1080).x === 960 && clampFsLyricOffset(9999, -9999, 1920, 1080).y === -540, '歌词偏移按窗口半宽半高钳到边缘');
+check(clampFsLyricOffset(480, 320, 1920, 1080).x === 480 && clampFsLyricOffset(-700, 500, 1920, 1080).x === -700, '歌词偏移旧范围外新范围内不误钳');
+check(clampFsLyricOffset(9999, 9999, 0, 0).x === FS_LYRIC_OFFSET_X_MAX, '窗口尺寸未知只钳存值上限');
+check(css.includes('clamp(-50vw, var(--fs-lyric-x') && css.includes('clamp(-50vh, var(--fs-lyric-y'), '歌词偏移CSS钳到窗口边缘不越界');
+check(fsTsx.includes('FullscreenDecor') && fsTsx.includes('装饰') && fsTsx.includes('FS_DECORS.map'), '顶栏装饰菜单切换');
+check(fsTsx.includes('toggleFsDecor(p.fullscreenDecor, d.id)') && fsTsx.includes('aria-pressed'), '装饰菜单多选勾选不关菜单');
+check(JSON.stringify(normalizeFsDecors('snow')) === '["snow"]', '装饰旧单选迁移多选集');
+check(JSON.stringify(normalizeFsDecors('firefly,snow,snow,aurora,nope,plain')) === '["snow","firefly"]', '装饰多选去重剔非法极光按菜单序');
+check(normalizeFsDecors('plain').length === 0 && normalizeFsDecors(undefined).length === 0, '素心/空值为空集');
+check(serializeFsDecors(['firefly', 'snow']) === 'snow,firefly' && serializeFsDecors([]) === 'plain', '装饰多选序列化逗号串空集存plain');
+check(JSON.stringify(toggleFsDecor(['snow'], 'firefly')) === '["snow","firefly"]' && JSON.stringify(toggleFsDecor(['snow', 'firefly'], 'snow')) === '["firefly"]' && toggleFsDecor(['snow'], 'plain').length === 0, '装饰勾选增删素心清空');
+check(fsTsx.includes('位置') && fsTsx.includes('setFullscreenLyricOffset') && fsTsx.includes('重置居中'), '顶栏位置步进+重置');
+check(fsTsx.includes("'--fs-lyric-x'") && css.includes('clamp(-50vw, var(--fs-lyric-x'), '歌词偏移变量七版式生效');
+check(fsTsx.includes('data-tauri-drag-region'), '无框顶栏拖窗区');
+check(playerTsx.includes("invoke('set_main_decorations'"), 'Rust命令去边框重试');
+check(playerTsx.includes('await applyDecorations(false)'), '真全屏切换后重申无框');
+check(!css.includes('rgba(0,0,0,.48)') && css.includes('-webkit-text-stroke: 0;'), '89定版别描黑纯白粗字无暗衬底');
+check(caps.includes('core:window:allow-set-decorations'), '能力权限 allow-set-decorations');
+check(fsTsx.includes('wakeRestore') && fsTsx.includes('restoreVisible'), '显示组件按钮静止淡出鼠标唤醒');
+check(css.includes('.fs-chrome-restore.faded { opacity: 0; pointer-events: none; }'), '恢复按钮淡出不吃点击');
+const decorTsx = readFileSync('src/components/FullscreenDecor.tsx', 'utf8');
+check(decorTsx.includes('!decor.length') && decorTsx.includes('return null'), '素心空集无装饰直接看桌面');
+check(normalizeFsDecor('aurora') === 'plain', '极光幕旧设置迁移纯素');
+check(!FS_DECORS.some((d) => d.id === 'aurora'), '极光幕已从装饰菜单删除');
+for (const id of ['ripple', 'snow', 'firefly', 'sakura', 'galaxy', 'rain', 'bubble', 'startrail']) {
+  check(decorTsx.includes(`decor.includes('${id}')`), `装饰 ${id} canvas 多选叠加实现`);
+}
+check(decorTsx.includes('document.hidden'), '装饰隐藏停省性能');
+// 星轨不要乱动（captain 定）：全体同一角速度匀速同向，不用各自随机速度。
+check(decorTsx.includes('const spin = time * 0.013') && decorTsx.includes('const ang = s.ph + spin')
+  && !decorTsx.includes('time * 0.02 * s.v'), '星轨缓慢匀速同向转动不乱窜');
+// 星轨不要月亮（captain 定）：满月绘制删净，星轨慢转保留。
+check(!decorTsx.includes('242,242,232') && !decorTsx.includes('240,240,225'), '星轨月亮已删');
+// 235 萤火之森去底三层：底部三层波浪雾带删净，萤火光晕保留。
+check(!decorTsx.includes('90,200,220') && !decorTsx.includes('120,230,190') && !decorTsx.includes('const bands'), '235萤火底三层波浪带已删');
+check(decorTsx.includes("glow(ctx, x, y, f.s * 9, '255,224,140'"), '235萤火光晕保留');
+check(!css.includes('rgba(8,10,20'), '歌词周围无暗色衬底纯透明');
+check(decorTsx.includes('make(170') && decorTsx.includes('make(90') && decorTsx.includes('0.45 + Math.random() * 0.5'), '89装饰稀疏点缀元素清晰');
+
+// 主题色跟随改色（captain 实报一直粉）：默认樱粉、只改正文
+// 跟正文、改高亮跟高亮、恢复默认回樱粉；律动不写死粉。
+check(fsThemeAccent('petals', storedDef, noCustom) === '#ff2e7e', '粒子主题色默认樱粉');
+check(fsThemeAccent('karaoke', storedDef, noCustom) === '#f5b95f', '卡拉OK主题色默认电影金');
+check(fsThemeAccent('vertical', storedDef, noCustom) === '#00a8ff', '竖排主题色默认冰蓝');
+check(fsThemeAccent('petals', storedDef, { body: true, highlight: false }) === '#ffffff', '只改正文白色主题跟白色不粉');
+check(fsThemeAccent('petals', { color: '#ffffff', highlightColor: '#69db7c' }, { body: true, highlight: true }) === '#69db7c', '改高亮主题跟高亮');
+check(fsTsx.includes("'--fs-accent': palette.theme"), '全屏主题变量走 fsThemeAccent');
+check(!fsTsx.includes('hsl(${330'), '律动条不写死粉色相');
+check(fsTsx.includes('palette.theme'), '律动条跟主题色');
+check(pbTsx.includes('fsThemeAccent(p.fullscreenLayout'), '播放栏主题色同机制');
+check(css.includes('.icon-btn.active {') && css.includes('color: var(--fs-accent'), '播放栏激活色跟主题变量');
+// 主窗恒无框自绘顶栏融入主题（captain 定）：开关桌面歌词后
+// 与焦点回来都无条件重申无框，退出歌词页不恢复边框。
+check((playerTsx.match(/void applyDecorations\(false\)/g) || []).length >= 2
+  && !playerTsx.includes('applyDecorations(!v)'),
+  '桌面歌词开关后与焦点回来重申无框');
+check(playerTsx.includes("window.addEventListener('focus', onFocus)"), '焦点事件重申无框');
+
+
+check(css.includes('.icon-btn.active::after') && !css.includes('inset 0 0 0 1.5px'), '激活态底色块+下划点无框白色主题可辨');
+// 全屏歌词字号缩放：默认 100 定版、钳 60–160、非法回默认；
+// 七版式歌词字号乘 --fs-font-scale，译文独立不跟；顶栏
+// A−/A+ 与设置页滑杆同步；窄窗顶栏按钮分档缩小不溢出。
+check(normalizeFsFontScale(undefined) === 100 && normalizeFsFontScale('x') === 100, '字号缩放缺失/非法回 100');
+check(normalizeFsFontScale(130) === 130 && normalizeFsFontScale('80') === 80, '字号缩放保留');
+check(normalizeFsFontScale(10) === FS_FONT_SCALE_MIN && normalizeFsFontScale(999) === FS_FONT_SCALE_MAX, '字号缩放钳 60–160');
+check(fsTsx.includes("'--fs-font-scale': String(p.fullscreenLyricFontScale / 100)"), '全屏注入字号缩放变量');
+check((css.match(/var\(--fs-font-scale, 1\)/g) || []).length >= 9, '七版式歌词字号都乘缩放系数');
+check(css.includes('calc(24px * var(--fs-font-scale, 1))'), '氛围/粒子/唱片行字号缩放');
+check(css.includes('calc(clamp(38px, 6vw, 68px) * var(--fs-font-scale, 1))'), '双行大字缩放');
+check(css.includes('calc(clamp(42px, 6.4vw, 78px) * var(--fs-font-scale, 1))'), '卡拉OK电影版缩放');
+check(css.includes('calc(32px * var(--fs-font-scale, 1))'), '极简当前行缩放');
+check(fsTsx.includes('50 * p.fullscreenLyricFontScale / 100'), '竖排主列字号缩放');
+check(css.includes('.lyric-sub { font-size: var(--fs-translation-size, 16px);'), '译文字号独立不跟缩放');
+check(fsTsx.includes('A−') && fsTsx.includes('A+') && fsTsx.includes('setFullscreenLyricFontScale(p.fullscreenLyricFontScale - 10)'), '顶栏字号步进');
+check(playerTsx.includes('fullscreen_lyric_font_scale'), '字号缩放存设置表');
+check(css.includes('@media (max-width: 1520px)') && css.includes('@media (max-width: 1240px)')
+  && css.includes('@media (max-width: 980px)'), '顶栏窄窗分档缩小');
+check(css.includes('.fs-top .icon-btn.sm { font-size: 10.5px'), '极窄顶栏按钮字号缩小');
+check(css.includes('.fs-top .icon-btn { white-space: nowrap; flex-shrink: 0; }'), '顶栏按钮文字不挤压换行');
+check(css.includes('@media (max-width: 860px)') && css.includes('flex-wrap: wrap'), '极窄顶栏换行不裁按钮');
+
+// 172/173/181 新版式（captain 定）：菜单可切换、渲染分支、
+// 气泡关键字圈挑最戳人字、歌名歌手专辑顶部。
+check(fsTsx.includes("layout === 'wordsea'") && css.includes('.fs-wordsea-wall'), '172字海漫游实现');
+check(!/\.fs-wordsea-center \{[^}]*background/.test(css), '172字海漫游中央无黑框底色');
+check(fsTsx.includes("layout === 'lightriver'") && css.includes('.fs-lightriver-band'), '173光河逐字实现');
+check(fsTsx.includes("layout === 'bubble'") && css.includes('.fs-bubble-key.current'), '181和声气泡实现');
+check(fsTsx.includes('fsKeywordChar(line.text)'), '气泡圈放关键字');
+check(fsTsx.includes('专辑《{song.album}》'), '气泡版式顶部歌名歌手专辑');
+check(fsKeywordChar('风把故事吹向远方') === '风', '关键字风');
+check(fsKeywordChar('我们在歌声里相遇') === '遇', '关键字遇');
+check(fsKeywordChar('把这一刻轻轻收藏') === '藏', '关键字藏');
+check(fsKeywordChar('') === '♪' && fsKeywordChar('，。') === '♪', '关键字空句回音符');
+check(fsKeywordChar('abcdef') === 'd', '关键字无情感字取中间');
+check(normalizeFsLayout('wordsea') === 'wordsea' && normalizeFsLayout('lightriver') === 'lightriver'
+  && normalizeFsLayout('bubble') === 'bubble' && normalizeFsLayout('tilt') === 'tilt'
+  && normalizeFsLayout('tiltmirror') === 'tiltmirror' && normalizeFsLayout('scatter') === 'scatter', '新版式存设置/歌曲记忆合法');
+check(FS_LAYOUTS.find((l) => l.id === 'tilt')?.label === '侧倾时光', '262版式诗意名侧倾时光');
+check(fsTsx.includes("layout === 'tilt'") && css.includes('.fs-tilt-plane') && css.includes('perspective(1200px) rotateY(-12deg)'), '262侧倾时光3D透视实现');
+check(!/\.fs-tilt-plane \{[^}]*rotate\(-3deg\)/.test(css) && css.includes('.fs-tilt .fs-tilt-text') && /white-space: normal; overflow-wrap: anywhere/.test(css), '侧倾时光歌词水平拉直无整块倾斜+长句换行不溢出');
+check(FS_LAYOUTS.find((l) => l.id === 'tiltmirror')?.label === '镜面时光', '268版式诗意名镜面时光');
+check(FS_LAYOUTS.find((l) => l.id === 'scatter')?.label === '漫天星词', '284版式诗意名漫天星词');
+check(fsTsx.includes("layout === 'scatter'") && css.includes('.fs-scatter-line') && css.includes('fs-scatter-in') && css.includes('.fs-scatter-key'), '284漫天星词随机位置+淡入上浮+关键词放大实现');
+check(JSON.stringify(fsScatterPos(3)) === JSON.stringify(fsScatterPos(3)), '284随机位置同句种子稳定不跳');
+check([0,1,2,3,4,5].every((i) => { const q = fsScatterPos(i); return q.x >= 4 && q.x <= 56 && q.y >= 6 && q.y <= 68; }), '284随机位置在中间区域范围');
+check(new Set([0,1,2,3,4,5,6,7].map((i) => fsScatterPos(i).x.toFixed(2))).size > 6, '284不同句位置真随机分散');
+check(fsTsx.includes("layout === 'tiltmirror'") && css.includes('.fs-tiltmirror-plane') && css.includes('perspective(1200px) rotateY(12deg)') && css.includes('.fs-square-cover'), '268镜面时光镜像透视+方形封面实现');
+check(!/\.fs-tiltmirror-plane \{[^}]*rotate\(3deg\)/.test(css) && css.includes('.fs-tiltmirror .fs-tilt-text'), '镜面时光歌词水平拉直无整块倾斜+长句换行不溢出');
+check(css.includes('clamp(19px, 2.5vw, 31px)') && css.includes('width: min(680px, 84%)'), '侧倾/镜面字号缩小+平面限宽留边防挡字溢出（captain实测非酋）');
+
+if (failures) { console.error(`${failures} 项失败`); process.exit(1); }
+console.log('fullscreen-layout 测试全过');
+
+// 版式定版回归：竖排/卡拉OK走 palette 版式定版色，非当前行 CSS 走 --fs-body。
+check(fsTsx.includes("'--fs-body': palette.body"), '全屏注入 --fs-body 正文色变量');
+check(!fsTsx.includes("dlVerticalCharColor('moon'"), '竖排走冰蓝定版 palette');
+check(css.includes('color: var(--fs-body, #4da3ff)'), '非当前行/次列/侧行走定版正文色');

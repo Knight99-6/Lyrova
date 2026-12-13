@@ -1,0 +1,24 @@
+// 主窗顶栏融入主题断言：无框配置+自绘透明顶栏+恒无框重申。
+import { readFileSync } from 'node:fs';
+let failures = 0;
+const check = (c, m) => { if (!c) { failures++; console.error('FAIL:', m); } };
+const conf = JSON.parse(readFileSync('src-tauri/tauri.conf.json', 'utf8'));
+check(conf.app.windows[0].decorations === false, '主窗 decorations=false 无系统黑标题栏');
+const caps = JSON.parse(readFileSync('src-tauri/capabilities/default.json', 'utf8'));
+check(caps.permissions.includes('core:window:allow-toggle-maximize'), '最大化权限');
+check(caps.permissions.includes('core:window:allow-close'), '关闭权限');
+const app = readFileSync('src/App.tsx', 'utf8');
+check(app.includes('function TitleBar()') && app.includes('data-tauri-drag-region'), '自绘顶栏可拖');
+check(app.includes('w.minimize()') && app.includes('w.toggleMaximize()') && app.includes('w.close()'), '最小化/最大化/关闭三按钮');
+check((app.match(/♪ Lyrova/g) || []).length === 1 && app.includes('className="sidebar-brand"') && !app.includes('titlebar-name'), '240 品牌名只留侧栏顶部一处，顶栏不重复');
+const css = readFileSync('src/index.css', 'utf8');
+check(css.includes('.titlebar {') && css.includes('background: transparent'), '顶栏透明融入主题');
+check(css.includes('grid-template-rows: 38px 1fr auto'), '顶栏占一行不挤内容');
+check(css.includes('.titlebar { grid-column: 2 / -1; grid-row: 1;'), '240 顶栏只占主区域那段');
+check(css.includes('.sidebar { grid-column: 1; grid-row: 1 / 3;'), '240 侧栏上延盖住左上角');
+check(css.includes('linear-gradient(90deg, rgba(23,25,38,.72), rgba(23,25,38,.34) 72%, rgba(23,25,38,0))') && css.includes('border-right: none'), '240 侧栏左深右淡渐变到透明、无硬边框');
+check(!/\.sidebar \{[^}]*backdrop-filter/.test(css) && !/data-theme[^}]*\.sidebar \{[^}]*backdrop-filter/.test(css), '240 侧栏无毛玻璃矩形边（渐变过渡不露框）');
+const player = readFileSync('src/lib/player.tsx', 'utf8');
+check(!player.includes('applyDecorations(!v)') && !player.includes('applyDecorations(true)'), '退出歌词页不再恢复边框');
+if (failures) process.exit(1);
+console.log('test-titlebar ok');

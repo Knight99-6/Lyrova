@@ -1,0 +1,239 @@
+import { useEffect, useState } from 'react';
+import { api } from '../lib/api';
+import { usePlayer } from '../lib/player';
+import { SLEEP_MINUTE_OPTIONS, formatSleepRemaining } from '../lib/sleepTimer';
+import { normalizeQuality, qualityLabel } from '../lib/quality';
+import { sourcePlatformLabel } from '../lib/sourcePlatform';
+import { pressHandlers } from '../lib/pressAction';
+import type { QualityOption, Song } from '../lib/types';
+import { fsCustomColors } from '../lib/desktopLyricStyle';
+import { fsThemeAccent } from '../lib/fullscreenLayout';
+import type { CSSProperties } from 'react';
+import PlayPauseButton, { RepeatIcon, ShuffleIcon } from './PlayPauseButton';
+import VolumeControl from './VolumeControl';
+import QueuePanel from './QueuePanel';
+import ProgressBar from './ProgressBar';
+
+export default function PlayerBar({ onArtist, onSimilar }: {
+  onArtist?: (song: Song) => void;
+  onSimilar?: (song: Song) => void;
+}) {
+  const p = usePlayer();
+  const [coverSrc, setCoverSrc] = useState('');
+  const [coverRetry, setCoverRetry] = useState(0);
+  const [qualities, setQualities] = useState<QualityOption[]>([]);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [sleepOpen, setSleepOpen] = useState(false);
+  const [queueOpen, setQueueOpen] = useState(false);
+  const song = p.current;
+  // 播放栏主题色同全屏：captain 改色跟改色，默认版式定版。
+  const barStyle = {
+    '--fs-accent': fsThemeAccent(p.fullscreenLayout, p.fullscreenLyricStyle, fsCustomColors(p.fullscreenLyricStyle)),
+  } as CSSProperties;
+
+  useEffect(() => {
+    // 菜单列全档位表（all），与全屏播放器、设置页一致。
+    void api.qualities().then((q) => setQualities(q.all)).catch(() => undefined);
+  }, []);
+
+  // 当前档位不在列表里时也保留为选项，避免菜单里没有已选中的项。
+  // 已删假档位 low/higher 先映射到真实档位，不让保留逻辑加回来。
+  const selectedQuality = normalizeQuality(p.quality);
+  const qualityOptions = qualities.some((q) => q.value === selectedQuality) || selectedQuality === 'auto'
+    ? qualities
+    : [...qualities, { value: selectedQuality, label: selectedQuality, format: '' }];
+
+  useEffect(() => {
+    setCoverRetry(0);
+    if (!song?.cover) {
+      setCoverSrc('');
+      return;
+    }
+    let alive = true;
+    void api.coverUrl(song.cover).then((u) => { if (alive) setCoverSrc(u); });
+    return () => { alive = false; };
+  }, [song?.cover]);
+
+  // 封面加载失败重试 2 次（代理瞬时失败/部署重启期），
+  // 仍失败显占位音符，不留破图常驻（captain 截图）。
+  const onCoverError = () => {
+    if (coverRetry >= 2) { setCoverSrc(''); return; }
+    const next = coverRetry + 1;
+    setCoverRetry(next);
+    window.setTimeout(() => {
+      setCoverSrc((u) => (u ? `${u.split('&retry=')[0]}&retry=${next}` : u));
+    }, 600 * next);
+  };
+
+
+  // 音质按钮常驻（captain：一开始就露出来）：无歌曲/未解析时显示
+  // 当前设置档位中文名，可点开选档存设置，播歌后生效；有歌曲已
+  // 解析时显示实际档位。菜单向上展开，overlay 挡点击穿透。
+  const qualityButton = (
+    <div className="pb-quality-wrap">
+      <button
+        className="quality-tag pb-quality-btn"
+        title="切换音质"
+        onClick={() => setMenuOpen((v) => !v)}
+      >
+        {qualityLabel(p.qualityResolved || selectedQuality)} ▾
+      </button>
+      {menuOpen && (
+        <>
+          <div className="pb-quality-overlay" onClick={() => setMenuOpen(false)} />
+          <div className="pb-quality-menu">
+            <button
+              className={selectedQuality === 'auto' ? 'active' : ''}
+              onClick={() => { setMenuOpen(false); void p.changeQuality('auto'); }}
+            >
+              {selectedQuality === 'auto' ? '✓ ' : ''}自动（VIP 优先）
+            </button>
+            {qualityOptions.map((q) => (
+              <button
+                key={q.value}
+                className={selectedQuality === q.value ? 'active' : ''}
+                onClick={() => { setMenuOpen(false); void p.changeQuality(q.value); }}
+              >
+                {selectedQuality === q.value ? '✓ ' : ''}{qualityLabel(q.value)}{q.vip ? ' · VIP' : ''}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+
+  if (!song) {
+    return (
+      <footer className="playerbar empty" style={barStyle}>
+        <span className="pb-empty-hint">还没有播放的歌 — 去首页或搜索一首吧</span>
+        <div className="pb-right"><VolumeControl volume={p.volume} setVolume={p.setVolume} toggleMute={p.toggleMute} />{qualityButton}</div>
+      </footer>
+    );
+  }
+
+  return (
+    <footer className="playerbar" style={barStyle}>
+      <div className="pb-song" onClick={() => p.setFullscreen(true)} title="打开全屏歌词">
+        {coverSrc ? <img src={coverSrc} alt="" onError={onCoverError} /> : <div className="pb-cover-ph">♪</div>}
+        <div>
+          <div className="pb-name">{song.name}</div>
+          <div
+            className="pb-artist"
+            title={onArtist && song.artist ? `查看歌手：${song.artist}` : undefined}
+            onClick={onArtist && song.artist ? (e) => { e.stopPropagation(); onArtist(song); } : undefined}
+          >
+            {song.artist}
+          </div>
+        </div>
+        <button
+          className="icon-btn"
+          title="收藏"
+          onClick={(e) => { e.stopPropagation(); void p.toggleFavorite(song); }}
+        >
+          {p.favorites.has(song.id) ? '♥' : '♡'}
+        </button>
+      </div>
+      <div className="pb-center">
+        <div className="pb-controls">
+          <button className={`icon-btn ${p.shuffle ? 'active' : ''}`} onClick={() => p.toggleShuffle()} title={p.shuffle ? '随机播放：开' : '随机播放：关'} aria-label="随机播放">
+            <ShuffleIcon />
+          </button>
+          <button className="icon-btn" {...pressHandlers(() => void p.prev())} title="上一首">⏮</button>
+          <PlayPauseButton playing={p.playing} loading={p.loading} onClick={p.togglePlay} />
+          <button className="icon-btn" {...pressHandlers(() => void p.next())} title="下一首">⏭</button>
+          <button className={`icon-btn ${p.repeat !== 'off' ? 'active' : ''}`} onClick={p.cycleRepeat} title={p.repeat === 'one' ? '单曲循环' : p.repeat === 'all' ? '列表循环' : '顺序播放'} aria-label="循环模式">
+        <RepeatIcon mode={p.repeat} />
+      </button>
+        </div>
+        <div className="pb-progress">
+          <ProgressBar
+            currentTime={p.currentTime} duration={p.duration}
+            lyricLines={p.lyric?.lines} onSeek={p.seek}
+            currentLabel={p.buffering ? '缓冲中…' : undefined}
+          />
+        </div>
+      </div>
+      <div className="pb-right">
+        {onSimilar && (
+          <button
+            className="quality-tag"
+            title={`找与「${song.name}」相似的歌`}
+            onClick={() => onSimilar(song)}
+          >
+            相似
+          </button>
+        )}
+        <span className="pb-source-label" title={sourcePlatformLabel(p.sourcePlatform, p.sourceKind) ? '当前音频来源' : undefined}>
+          {sourcePlatformLabel(p.sourcePlatform, p.sourceKind)}
+        </span>
+        {qualityButton}
+        <VolumeControl volume={p.volume} setVolume={p.setVolume} toggleMute={p.toggleMute} />
+        <div className="pb-quality-wrap">
+          <button
+            className={`quality-tag pb-sleep-btn ${p.sleep.mode !== 'off' ? 'sleep-on' : ''}`}
+            title="睡眠定时"
+            onClick={() => setSleepOpen((v) => !v)}
+          >
+            {p.sleep.mode === 'minutes' && p.sleepRemaining !== null
+              ? `⏲ ${formatSleepRemaining(p.sleepRemaining)}`
+              : p.sleep.mode === 'song' ? '⏲ 播完' : '⏲'}
+          </button>
+          {sleepOpen && (
+            <>
+              <div className="pb-quality-overlay" onClick={() => setSleepOpen(false)} />
+              <div className="pb-quality-menu">
+                <button
+                  className={p.sleep.mode === 'off' ? 'active' : ''}
+                  onClick={() => { setSleepOpen(false); p.setSleepTimer(null); }}
+                >
+                  {p.sleep.mode === 'off' ? '✓ ' : ''}关闭
+                </button>
+                {SLEEP_MINUTE_OPTIONS.map((m) => (
+                  <button
+                    key={m}
+                    onClick={() => { setSleepOpen(false); p.setSleepTimer(m); }}
+                  >
+                    {m} 分钟后停
+                  </button>
+                ))}
+                <button
+                  className={p.sleep.mode === 'song' ? 'active' : ''}
+                  onClick={() => { setSleepOpen(false); p.setSleepTimer('song'); }}
+                >
+                  {p.sleep.mode === 'song' ? '✓ ' : ''}播完当前歌曲
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+        <button className={`icon-btn ${queueOpen ? 'active' : ''}`} onClick={() => setQueueOpen((v) => !v)} title="播放列表" aria-label="播放列表">☰</button>
+        <button
+          className={`icon-btn ${p.desktopLyric ? 'active' : ''}`}
+          disabled={p.desktopLyricPending}
+          onClick={() => void p.setDesktopLyric(!p.desktopLyric)}
+          title={p.desktopLyricPending ? '桌面歌词：处理中…' : p.desktopLyric ? '桌面歌词：开（点击关闭）' : '桌面歌词：关（点击开启）'}
+        >
+          词
+        </button>
+        <button
+          className={`icon-btn ${p.miniPlayer ? 'active' : ''}`}
+          onClick={() => void p.setMiniPlayer(!p.miniPlayer)}
+          title={p.miniPlayer ? '迷你播放器：开（点击关闭）' : '迷你播放器：关（点击开启）'}
+        >
+          迷你
+        </button>
+        <button className="icon-btn" onClick={() => p.setFullscreen(true)} title="全屏歌词">⛶</button>
+      </div>
+      {queueOpen && (
+        <QueuePanel
+          queue={p.queue} index={p.index}
+          onPick={(i) => void p.playAt(i)}
+          onClose={() => setQueueOpen(false)}
+          onSimilar={onSimilar}
+        />
+      )}
+      {p.error && <div className="pb-error">{p.error} <button onClick={p.clearError}>✕</button></div>}
+    </footer>
+  );
+}

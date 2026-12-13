@@ -1,0 +1,31 @@
+{
+  "$schema": "https://schema.tauri.app/config/2/capabilities",
+  "description": "默认权限：core 默认集 + 事件监听/发送（全局快捷键/托盘的播放控制事件、桌面歌词与迷你播放器的推送与控制按钮）+ 窗口拖动/改尺寸/改位置（桌面歌词窗与迷你播放器窗拖动、歌词字号与版式切换时自适应窗尺寸并钳制在显示器内）。不开放 fs/shell/dialog 等能力；快捷键注册在 Rust 侧做，前端不需要 global-shortcut 插件权限。",
+  "identifier": "default",
+  "permissions": [
+    "core:default",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:event:allow-emit",
+    "core:window:allow-start-dragging",
+    "core:window:allow-start-resize-dragging",
+    "core:window:allow-inner-size",
+    "core:window:allow-set-size",
+    "core:window:allow-set-position",
+    "core:window:allow-outer-position",
+    "core:window:allow-current-monitor",
+    "core:window:allow-scale-factor",
+    "core:window:allow-set-fullscreen",
+    "core:window:allow-is-fullscreen",
+    "core:window:allow-set-decorations",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-is-maximized",
+    "core:window:allow-close"
+  ],
+  "windows": [
+    "main",
+    "desktop-lyric",
+    "mini"
+  ]
+}

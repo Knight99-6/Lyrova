@@ -1,3 +1,4 @@
+import { timedLyricUnits } from './lyrics.js';
 // 桌面歌词自定义样式：样式版式/字体/字号/字间距/正文颜色/
 // 高亮颜色/背景透明度。默认值：极简细字、等线、字号 34px、
 // 字间距 0（各版式基础字距之外不额外加）、正文白色、
@@ -8,7 +9,9 @@
 //
 // 版式（captain 看了多版动图挑的）：neon 镭射角标、
 // minimal 极简细字、double 双行极简、vertical 竖排单列、
-// 竖排樱花/月影诗行/冰晶。现版纯色、逐字跳动
+// 星河/雨落独立样式 captain 2026-12-15 定删除，分别并入
+// 星芒（星河背景）/双行对望（雨落背景+倒影），旧值迁移
+// 对应合并版；竖排樱花/月影诗行/冰晶。现版纯色、逐字跳动
 // captain 2026-12-11 先后要求删除，老设置值 current/flow
 // 迁移到极简细字（最接近的纯色版式）。
 
@@ -20,13 +23,13 @@ export type DlVariant =
   | 'v-sakura' | 'v-moon' | 'v-ice';
 
 export const DL_VARIANTS: { id: DlVariant; label: string }[] = [
-  { id: 'neon', label: '镭射角标' },
-  { id: 'minimal', label: '极简细字' },
-  { id: 'double', label: '双行极简' },
+  { id: 'neon', label: '星芒逐字' },
+  { id: 'minimal', label: '素心细语' },
+  { id: 'double', label: '双行对望' },
   { id: 'vertical', label: '竖排单列' },
-  { id: 'v-sakura', label: '竖排樱花' },
-  { id: 'v-moon', label: '月影诗行' },
-  { id: 'v-ice', label: '竖排冰晶' },
+  { id: 'v-sakura', label: '樱雪诗行' },
+  { id: 'v-moon', label: '月下听澜' },
+  { id: 'v-ice', label: '冰晶凝霜' },
 ];
 
 // 竖排家族：窄高窗、双列、横竖位置分开记。
@@ -43,12 +46,49 @@ export function dlVerticalTheme(v: DlVariant): DlVerticalTheme | null {
   return null;
 }
 
+// 字角标可选（captain 2026-12-15 定）：旧版四个定版角标
+// （144四角星芒/樱花瓣/小月亮/精细雪花）形状位置不动，
+// 只从绑死样式改成可选；另加薄膜微泡/远星微辉两个新角标
+// （绯樱散瓣与旧樱花瓣重复、玻璃凝露与薄膜微泡相像，
+// captain 定不加）。follow=跟随样式（默认，行为与原来完全
+// 一致：镭射星芒、竖排樱花/月影/冰晶各带角标，其余样式
+// 无角标）；none=无；其余为指定角标全样式通用。
+export type DlBadge = 'follow' | 'none' | 'sparkle' | 'petal' | 'moon' | 'snow' | 'bubble' | 'star';
+export type DlBadgeKind = Exclude<DlBadge, 'follow' | 'none'>;
+export const DL_BADGES: { id: DlBadge; label: string }[] = [
+  { id: 'follow', label: '跟随样式' },
+  { id: 'none', label: '无' },
+  { id: 'sparkle', label: '四角星芒' },
+  { id: 'petal', label: '樱花瓣' },
+  { id: 'moon', label: '小月亮' },
+  { id: 'snow', label: '精细雪花' },
+  { id: 'bubble', label: '薄膜微泡' },
+  { id: 'star', label: '远星微辉' },
+];
+export function normalizeDlBadge(v: unknown): DlBadge {
+  return DL_BADGES.some((b) => b.id === v) ? (v as DlBadge) : 'follow';
+}
+// 解析当前实际角标：follow 按样式原绑死关系，none 回 null。
+export function resolveDlBadge(variant: DlVariant, badge: DlBadge): DlBadgeKind | null {
+  if (badge === 'none') return null;
+  if (badge !== 'follow') return badge;
+  if (variant === 'neon') return 'sparkle';
+  if (variant === 'v-sakura') return 'petal';
+  if (variant === 'v-moon') return 'moon';
+  if (variant === 'v-ice') return 'snow';
+  return null;
+}
+
 export function normalizeDlVariant(v: unknown): DlVariant {
   // 已删除的现版纯色/逐字跳动老值迁移到极简细字，
   // 不报错不丢设置。
   if (v === 'current' || v === 'flow') return 'minimal';
   // 月亮随机 captain 2026-12-12 要求删除，旧设置迁移到固定。
   if (v === 'v-moon-random') return 'v-moon';
+  // 星河/雨落独立样式已删：旧设置/歌曲记忆迁移合并版
+  // （星河→星芒带星河背景，雨落→双行带雨落背景+倒影）。
+  if (v === 'galaxy') return 'neon';
+  if (v === 'rain') return 'double';
   return DL_VARIANTS.some((x) => x.id === v) ? (v as DlVariant) : 'minimal';
 }
 
@@ -65,6 +105,12 @@ export interface DesktopLyricStyle {
   colorCustom: boolean;
   highlightCustom: boolean;
   opacity: number; // 背景不透明度 0–100，0=全透明
+  badge: DlBadge; // 字角标，默认 follow 跟随样式（原观感）
+  // 鼠标远离自动半透明（第 7 项）：默认开，鼠标移开一会儿
+  // 整窗淡到半透明不挡桌面，鼠标靠近/移入立即恢复；
+  // 贴边时淡得更深。工具条可关，设置页开关待接线。
+  autoFade: boolean;
+  multiLine: boolean; // 多行模式：上一句+当前句+下一句，默认关不改变旧观感
 }
 
 // 可选 Windows 系统字体。captain 说字本身不好看，默认等线
@@ -154,6 +200,9 @@ export const DL_DEFAULT_STYLE: DesktopLyricStyle = {
   colorCustom: false,
   highlightCustom: false,
   opacity: 0,
+  badge: 'follow',
+  autoFade: true,
+  multiLine: false,
 };
 
 // 正文常用色块（浅色系，桌面上看得清）。
@@ -199,6 +248,10 @@ export function normalizeDlStyle(raw: Partial<DesktopLyricStyle> | null | undefi
     highlightCustom: typeof raw?.highlightCustom === 'boolean'
       ? raw.highlightCustom : highlightColor !== DL_DEFAULT_STYLE.highlightColor,
     opacity: clampInt(raw?.opacity, 0, 100, DL_DEFAULT_STYLE.opacity),
+    badge: normalizeDlBadge(raw?.badge),
+    // 旧存档没这字段默认开（第 7 项定默认开）。
+    autoFade: typeof raw?.autoFade === 'boolean' ? raw.autoFade : DL_DEFAULT_STYLE.autoFade,
+    multiLine: raw?.multiLine === true,
   };
 }
 
@@ -233,6 +286,10 @@ export function parseDlStyle(settings: Record<string, string> | null | undefined
     highlightCustom: settings?.desktop_lyric_highlight_custom === undefined
       ? undefined : settings.desktop_lyric_highlight_custom === '1',
     opacity: settings?.desktop_lyric_opacity as unknown as number,
+    badge: settings?.desktop_lyric_badge as DlBadge,
+    autoFade: settings?.desktop_lyric_auto_fade === undefined
+      ? undefined : settings.desktop_lyric_auto_fade !== '0',
+    multiLine: settings?.desktop_lyric_multi_line === '1',
   });
 }
 
@@ -248,17 +305,21 @@ export function dlStyleToSettings(style: DesktopLyricStyle): Record<string, stri
     desktop_lyric_color_custom: s.colorCustom ? '1' : '0',
     desktop_lyric_highlight_custom: s.highlightCustom ? '1' : '0',
     desktop_lyric_opacity: String(s.opacity),
+    desktop_lyric_badge: s.badge,
+    desktop_lyric_auto_fade: s.autoFade ? '1' : '0',
+    desktop_lyric_multi_line: s.multiLine ? '1' : '0',
   };
 }
 
-// 各版式一律用设置里的正文/高亮双色：工具条/设置页改色，
-// 当前版式立即变。之前双色为全局默认时各版式用动图配色、
-// 忽略设置颜色，captain 在极简版点颜色圆点没变化（截图
-// 实证），已去掉该分支。版式差异只在字重/字距/发光/排布，
-// 不再自带配色；霓虹发光色、流光色带都跟高亮色走。
+// 实际渲染双色与色板显示同一口径（dlDisplayColors）：
+// captain 主动选过色（custom 标记）用所选色、改色立即
+// 生效；未自定义用样式默认——正文白色、高亮样式定版色
+// （captain 2026-12-15 定，桌面同全屏）。存档里残留的
+// 旧自定义色（如粉色）只要标记已清就不再盖过默认。
+// 旧样式画法（形状/角标/流动层次）不动，只对齐默认色。
 export function dlVariantColors(style: DesktopLyricStyle): { color: string; highlightColor: string } {
-  const s = normalizeDlStyle(style);
-  return { color: s.color, highlightColor: s.highlightColor };
+  const d = dlDisplayColors(style);
+  return { color: d.body, highlightColor: d.highlight };
 }
 
 // 译文小字随主字号等比缩放（现值 19/34 ≈ 0.56）。
@@ -327,6 +388,7 @@ export function dlWindowSize(
   subChars: number = 0,
   letterSpacing: number = 0,
   subLines: number = 1,
+  multiLine: boolean = false,
 ): { width: number; height: number } {
   if (dlIsVerticalVariant(variant)) {
     // 窗高固定不随当句字数变（captain 实报歌词换行时工具条
@@ -335,12 +397,16 @@ export function dlWindowSize(
     void mainChars; void subChars;
     const { width, height } = dlVerticalLayout(fontSize, 16, 0, letterSpacing);
     // 翻译+罗马音双开多一小字列，窗宽加一列不挤主列。
-    return { width: width + (subLines > 1 ? 30 : 0), height };
+    return { width: width + (subLines > 1 ? 30 : 0) + (multiLine ? 60 : 0), height };
   }
   // 镭射角标：跳动余量 + 镜面倒影行（约 0.66 字高）。
   // 律动条 captain 2026-12-12 要求删除，窗高同步收 32px 不留空档。
-  if (variant === 'neon') return { width: 900, height: dlWindowHeight(fontSize, subLines) + fontSize + 40 };
-  return { width: 900, height: dlWindowHeight(fontSize, subLines) };
+  // 多行模式多上一句/下一句两小行，窗高同步加，不裁字。
+  const contextH = multiLine ? Math.ceil(dlSubFontSize(fontSize) * 1.3 * 2 + 12) : 0;
+  if (variant === 'neon') return { width: 900, height: dlWindowHeight(fontSize, subLines) + fontSize + 40 + contextH };
+  // 双行对望：雨落背景+主行倒影行上下留呼吸空间，窗高加一字高。
+  if (variant === 'double') return { width: 900, height: dlWindowHeight(fontSize, subLines) + fontSize + 24 + contextH };
+  return { width: 900, height: dlWindowHeight(fontSize, subLines) + contextH };
 }
 
 // 高亮层纵向裁切（竖排）：同 dlHighlightClip，方向换成
@@ -373,6 +439,45 @@ export function resolveDlLocked(local: boolean | null, pushed: boolean | undefin
 // :hover 卡在 true，工具条和深色底一直挂着（captain 截图实证）。
 export function dlChromeVisible(hover: boolean, locked: boolean): boolean {
   return hover && !locked;
+}
+
+// ---- 鼠标远离/贴边自动半透明（第 7 项）----
+// 鼠标移开后延迟一会儿整窗淡下去（路过/短暂移开不闪），
+// 移入/移动立即恢复全不透明。贴边（窗边离显示器边
+// ≤24px）淡得更深、延迟更短——贴边本就是「靠边站不挡
+// 事」的姿态。锁定穿透时绝不淡：穿透后窗口收不到鼠标
+// 事件，靠近也恢复不了，淡了只能解锁才回来，是误判。
+export const DL_AUTO_FADE_OPACITY = 0.55;
+export const DL_AUTO_FADE_EDGE_OPACITY = 0.38;
+export const DL_AUTO_FADE_DELAY_MS = 1500;
+export const DL_AUTO_FADE_EDGE_DELAY_MS = 600;
+export const DL_EDGE_THRESHOLD_PX = 24;
+
+export interface DlRect { x: number; y: number; width: number; height: number }
+
+/** 窗口是否贴着显示器任一边（逻辑坐标，阈值内算贴边）。 */
+export function dlNearScreenEdge(
+  win: DlRect, monitor: DlRect, threshold: number = DL_EDGE_THRESHOLD_PX,
+): boolean {
+  if (!(win.width > 0) || !(monitor.width > 0)) return false;
+  return win.x - monitor.x <= threshold
+    || monitor.x + monitor.width - (win.x + win.width) <= threshold
+    || win.y - monitor.y <= threshold
+    || monitor.y + monitor.height - (win.y + win.height) <= threshold;
+}
+
+/** 自动半透明的目标不透明度：关/悬停/锁定恒 1，
+ * 鼠标远离（idle 已过延迟）按是否贴边淡。 */
+export function dlAutoFadeOpacity(opts: {
+  enabled: boolean; hover: boolean; locked: boolean; idle: boolean; nearEdge: boolean;
+}): number {
+  if (!opts.enabled || opts.hover || opts.locked || !opts.idle) return 1;
+  return opts.nearEdge ? DL_AUTO_FADE_EDGE_OPACITY : DL_AUTO_FADE_OPACITY;
+}
+
+/** 鼠标移开后多久开始淡（贴边更快）。 */
+export function dlAutoFadeDelayMs(nearEdge: boolean): number {
+  return nearEdge ? DL_AUTO_FADE_EDGE_DELAY_MS : DL_AUTO_FADE_DELAY_MS;
 }
 
 // 逐字平滑填充：当前词内部按已唱比例连续填充（卡拉OK扫过），
@@ -433,16 +538,8 @@ export interface DlFlowChar { text: string; start: number; end: number }
 export function dlFlowChars(
   words: { start: number; end: number; text: string }[],
 ): DlFlowChar[] {
-  const chars: DlFlowChar[] = [];
-  for (const w of words) {
-    const letters = [...w.text].filter((c) => c.trim() !== '');
-    if (letters.length === 0) continue;
-    const dur = Math.max(0, w.end - w.start) / letters.length;
-    letters.forEach((text, i) => {
-      chars.push({ text, start: w.start + dur * i, end: w.start + dur * (i + 1) });
-    });
-  }
-  return chars;
+  // 中文逐字、其他语言按单词/词组（captain 定，不拆字母）。
+  return timedLyricUnits(words);
 }
 
 // #rrggbb 的色相（0–360），灰/白/黑回默认蓝的色相。
@@ -465,15 +562,12 @@ export function dlHexHue(hex: string): number {
   return h < 0 ? h + 360 : h;
 }
 
-// 镭射角标统一色（captain 2026-12-12 定）：整行歌词一个
-// 颜色，不再按字位置/时间走彩虹色相流动、逐字不同色。
-// 已唱/未唱只靠明暗区分（已唱全浓度、未唱同色 40%），
-// 倒影/星光/光晕/扫描光带都跟这个统一色走。
-// 选色优先级：主动选过高亮色用高亮色（含白/灰等无色相
-// 色，直接用所选色）；只选过正文色用正文色；都没选过
-// 用定版统一色（与色板里镭射高亮代表色同源，见
-// DL_VARIANT_DEFAULT_COLORS.neon.highlight）。
-export const DL_LASER_UNIFIED_COLOR = '#b197fc';
+// 星芒高亮色（captain 2026-12-15 定冰蓝，预览 560）：
+// 正文默认白色未唱 40% 淡显，已唱冰蓝全浓度；倒影/星光/
+// 光晕/扫描光带跟高亮色走。主动选过高亮色用高亮色（含
+// 白/灰等无色相色）；正文色只管未唱。定版色与色板里
+// 星芒高亮代表色同源（DL_VARIANT_DEFAULT_COLORS.neon）。
+export const DL_LASER_UNIFIED_COLOR = '#8fd8ff';
 export interface DlLaserColors {
   color: string; highlightColor: string; colorCustom: boolean; highlightCustom: boolean;
 }
@@ -481,17 +575,16 @@ export function dlLaserUnifiedColor(colors: DlLaserColors): string {
   if (colors.highlightCustom) {
     return normalizeDlColor(colors.highlightColor, DL_LASER_UNIFIED_COLOR);
   }
-  if (colors.colorCustom) {
-    return normalizeDlColor(colors.color, DL_LASER_UNIFIED_COLOR);
-  }
   return DL_LASER_UNIFIED_COLOR;
 }
 
-// 镭射逐字色：与字位置/时间无关，整行同色；sung 只决定
-// 明暗（全浓度 vs 同色 40% 淡显），不换色相。
+// 星芒逐字色：已唱高亮色全浓度，未唱正文色 40% 淡显
+// （默认白 40%→冰蓝，预览 560）；与字位置/时间无关。
 export function dlLaserCharColor(sung: boolean, colors: DlLaserColors): string {
-  const unified = dlLaserUnifiedColor(colors);
-  return sung ? unified : `color-mix(in srgb, ${unified} 40%, transparent)`;
+  if (sung) return dlLaserUnifiedColor(colors);
+  const body = colors.colorCustom
+    ? normalizeDlColor(colors.color, '#ffffff') : '#ffffff';
+  return `color-mix(in srgb, ${body} 40%, transparent)`;
 }
 
 // 频谱律动条高度（0–1）：中间高两边低的包络 × 伪随机
@@ -524,16 +617,7 @@ export function dlSpectrumHeight(
 export function dlNeonChars(
   words: { start: number; end: number; text: string }[],
 ): DlFlowChar[] {
-  const chars: DlFlowChar[] = [];
-  for (const w of words) {
-    const letters = [...w.text];
-    if (letters.length === 0) continue;
-    const dur = Math.max(0, w.end - w.start) / letters.length;
-    letters.forEach((text, i) => {
-      chars.push({ text, start: w.start + dur * i, end: w.start + dur * (i + 1) });
-    });
-  }
-  return chars;
+  return timedLyricUnits(words, true);
 }
 
 // 当前字动效量：轻微上跳约 4px、放大到约 1.06 倍、发光
@@ -598,14 +682,16 @@ export function dlCustomColors(style: DesktopLyricStyle): { body: boolean; highl
 // 样式取代表色；自定义后显示自定义色，点版式默认色块清
 // 自定义标记即回定版配色与流动层次（白/蓝本身可选）。
 export interface DlColorPair { body: string; highlight: string }
+// captain 2026-12-15 定：样式默认正文一律白色，高亮
+// 保留各样式定版色（同全屏版式默认口径）。
 export const DL_VARIANT_DEFAULT_COLORS: Record<DlVariant, DlColorPair> = {
-  neon: { body: '#ccd6e8', highlight: DL_LASER_UNIFIED_COLOR },
+  neon: { body: '#ffffff', highlight: DL_LASER_UNIFIED_COLOR },
   minimal: { body: '#ffffff', highlight: '#4da3ff' },
   double: { body: '#ffffff', highlight: '#4da3ff' },
   vertical: { body: '#ffffff', highlight: '#4da3ff' },
-  'v-sakura': { body: '#c9a7b4', highlight: '#f783ac' },
-  'v-moon': { body: '#b8c7da', highlight: '#a5d8ff' },
-  'v-ice': { body: '#a9c6de', highlight: '#74c0fc' },
+  'v-sakura': { body: '#ffffff', highlight: '#f783ac' },
+  'v-moon': { body: '#ffffff', highlight: '#a5d8ff' },
+  'v-ice': { body: '#ffffff', highlight: '#74c0fc' },
 };
 
 export function dlDisplayColors(style: DesktopLyricStyle): DlColorPair {

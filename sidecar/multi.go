@@ -1983,16 +1983,34 @@ func racePlatformAttempts(attempts []platformAttempt, requested string, timeout,
 // 搜索候选拿不准不进池。全失败时 failSummary 按尝试顺序
 // 汇总各平台原因（哪个要重登录、哪个无版权）。
 func (s *server) resolveAcrossPlatforms(song *model.Song, quality string) (fallbackResult, string) {
+	res, summary, _ := s.resolveAcrossPlatformsReport(song, quality, true)
+	return res, summary
+}
+
+// resolveAcrossPlatformsReport 同 resolveAcrossPlatforms，
+// 另回逐平台结构化报告（补播失败原因面板）；record=true
+// 时记为最近一次报告供 /api/fallback/last 拉取。下载取链
+// 传 record=false，不覆盖播放失败面板的记录。
+func (s *server) resolveAcrossPlatformsReport(song *model.Song, quality string, record bool) (fallbackResult, string, *fallbackReport) {
 	source := strings.TrimSpace(song.Source)
 	if source == "" {
 		source = "kugou"
 	}
 	keyword := strings.TrimSpace(song.Name + " " + song.Artist)
 	var attempts []platformAttempt
+	// attemptMeta 与 attempts 同序，供失败报告标直取/搜同版；
+	// notLogged 记未登录没参与的平台，面板明说未登录，
+	// 不再静默跳过让人猜。
+	var attemptMeta []fallbackAttemptMeta
+	var notLogged []string
+	addAttempt := func(a platformAttempt, kind string) {
+		attempts = append(attempts, a)
+		attemptMeta = append(attemptMeta, fallbackAttemptMeta{platform: a.platform, kind: kind})
+	}
 	// 来源直取：身份确定的候选，但不优先，音质低照样输。
 	switch {
 	case source == "kugou":
-		attempts = append(attempts, platformAttempt{
+		addAttempt(platformAttempt{
 			platform: "kugou", exact: true,
 			run: func() fallbackResult {
 				resolved, err := s.resolve(song, quality)
@@ -2011,9 +2029,9 @@ func (s *server) resolveAcrossPlatforms(song *model.Song, quality string) (fallb
 				}
 				return fallbackResult{url: resolved.url, platform: "kugou", ext: ext, quality: q, ok: true}
 			},
-		})
+		}, "direct")
 	case platformPlaylistNames[source] != "":
-		attempts = append(attempts, platformAttempt{
+		addAttempt(platformAttempt{
 			platform: source, exact: true,
 			run: func() fallbackResult {
 				fu, fext, gotQuality, directFail, directOK := s.resolvePlatformSong(song, quality)
@@ -2022,43 +2040,47 @@ func (s *server) resolveAcrossPlatforms(song *model.Song, quality string) (fallb
 				}
 				return fallbackResult{url: fu, platform: source, ext: fext, quality: gotQuality, ok: true, kind: "platform"}
 			},
-		})
+		}, "direct")
 	default:
-		attempts = append(attempts, platformAttempt{
+		addAttempt(platformAttempt{
 			platform: source, exact: true,
 			run: func() fallbackResult {
 				return fallbackResult{platform: source, fail: platformDisplayName(source) + "不支持直取"}
 			},
-		})
+		}, "direct")
 	}
 	// 各已登录平台搜同版（来源平台也搜：直取 ID 权益不足时，
 	// 同平台另一发行 ID 可能有版权，旧补播逻辑保留）。
 	for _, name := range fallbackOrder {
 		cookie := s.platformCookie(name)
 		if cookie == "" {
-			continue // 未登录不参与
+			notLogged = append(notLogged, name) // 未登录不参与，报告里明说
+			continue
 		}
 		client, supported := s.fallbackClient(name, cookie)
 		if !supported {
 			continue
 		}
 		name, client := name, client
-		attempts = append(attempts, platformAttempt{
+		addAttempt(platformAttempt{
 			platform: name, delay: platformSearchDelay,
 			run: func() fallbackResult {
 				return tryFallbackPlatform(name, client, song, keyword, quality)
 			},
-		})
+		}, "search")
 	}
 	// 非酷狗源歌：酷狗同样搜同版参与竞速，不优先也不缺席。
+	if source != "kugou" && !s.kg.LoggedIn() {
+		notLogged = append(notLogged, "kugou")
+	}
 	if source != "kugou" && s.kg.LoggedIn() {
 		if client, supported := s.fallbackClient("kugou", s.kg.Cookie()); supported {
-			attempts = append(attempts, platformAttempt{
+			addAttempt(platformAttempt{
 				platform: "kugou", delay: platformSearchDelay,
 				run: func() fallbackResult {
 					return tryFallbackPlatform("kugou", client, song, keyword, quality)
 				},
-			})
+			}, "search")
 		}
 	}
 	r := racePlatformAttempts(attempts, quality, 30*time.Second, platformRaceGrace)
@@ -2066,7 +2088,11 @@ func (s *server) resolveAcrossPlatforms(song *model.Song, quality string) (fallb
 		if r.platform != source || r.kind == "fallback" {
 			log.Printf("[sidecar] 全平台竞速胜出 %s quality=%s（源平台 %s）", r.platform, r.quality, source)
 		}
-		return r, ""
+		rep := buildFallbackReport(song, source, quality, attemptMeta, r, "", notLogged)
+		if record {
+			s.recordFallbackReport(rep)
+		}
+		return r, "", rep
 	}
 	// 按尝试顺序汇总失败原因，相同文案去重。
 	byOrder := map[int]string{}
@@ -2088,5 +2114,10 @@ func (s *server) resolveAcrossPlatforms(song *model.Song, quality string) (fallb
 	if len(parts) == 0 {
 		parts = append(parts, "全平台取链超时")
 	}
-	return r, strings.Join(parts, "；")
+	summary := strings.Join(parts, "；")
+	rep := buildFallbackReport(song, source, quality, attemptMeta, r, summary, notLogged)
+	if record {
+		s.recordFallbackReport(rep)
+	}
+	return r, summary, rep
 }

@@ -24,6 +24,12 @@ export default function ShortcutSettings() {
   const [busy, setBusy] = useState(false);
   const [enabled, setEnabled] = useState(true);
   const [warning, setWarning] = useState('');
+  // 冲突提示卡（582）：录到的组合已被别的槽占用时弹出，
+  // 明说撞谁，给换一个/覆盖/取消，不再只报一行错误。
+  const [conflict, setConflict] = useState<{
+    action: string; slot: number; accelerator: string;
+    dupAction: string; dupSlot: number;
+  } | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -86,6 +92,42 @@ export default function ShortcutSettings() {
     }
   };
 
+  // 覆盖：先清掉占用方的那一槽，再把组合绑到目标槽。
+  // 第二步失败时占用方已清、目标保持原样，错误原样报明。
+  const overwriteConflict = async () => {
+    if (!conflict) return;
+    const { action, slot, accelerator, dupAction, dupSlot } = conflict;
+    setBusy(true);
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      await invoke<ShortcutBinding[]>('set_shortcut', { action: dupAction, slot: dupSlot, accelerator: null });
+      const list = await invoke<ShortcutBinding[]>('set_shortcut', { action, slot, accelerator });
+      setBindings(list);
+      setError('');
+      setWarning(commonComboWarning(accelerator) ?? '');
+      setConflict(null);
+    } catch (e) {
+      setError(typeof e === 'string' ? e : '覆盖失败，请检查两处绑定后重试');
+      setConflict(null);
+      try {
+        const { invoke } = await import('@tauri-apps/api/core');
+        setBindings(await invoke<ShortcutBinding[]>('get_shortcuts'));
+      } catch { /* 保持旧列表 */ }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // 冲突卡开着时 Esc = 取消。
+  useEffect(() => {
+    if (!conflict) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code === 'Escape') { e.preventDefault(); setConflict(null); }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [conflict]);
+
   // 录制中：捕获下一次 keydown。注意录制时已注册的全局快捷键
   // 仍会触发对应动作（例如按当前组合会切歌），这是已知取舍。
   useEffect(() => {
@@ -107,9 +149,13 @@ export default function ShortcutSettings() {
       }
       const dup = findDuplicateBinding(bindings, action, slot, result.accelerator);
       if (dup) {
-        setError(
-          `组合 ${formatAccelerator(result.accelerator)} 已被「${actionLabel(dup.action)}」占用，换一个试试（Esc 取消）`,
-        );
+        setRecording(null);
+        setError('');
+        setConflict({
+          action, slot, accelerator: result.accelerator,
+          dupAction: dup.action,
+          dupSlot: Math.max(0, dup.accelerators.indexOf(result.accelerator)),
+        });
         return;
       }
       void applySet(action, slot, result.accelerator);
@@ -188,6 +234,43 @@ export default function ShortcutSettings() {
       </div>
       {warning && <p className="hint shortcut-error">⚠ {warning}</p>}
       {error && <p className="hint shortcut-error">{error}</p>}
+      {conflict && (
+        <div className="modal-backdrop shortcut-conflict-backdrop" onClick={() => setConflict(null)}>
+          <div
+            className="glass-alert-card shortcut-conflict-card" role="alertdialog"
+            aria-label="快捷键冲突"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="glass-alert-title">快捷键冲突</div>
+            <p className="glass-alert-body">
+              组合 <span className="shortcut-key">{formatAccelerator(conflict.accelerator)}</span> 已被
+              「{actionLabel(conflict.dupAction)}」的{SLOT_LABELS[conflict.dupSlot]}槽占用，
+              不能同时绑给「{actionLabel(conflict.action)}」。
+            </p>
+            <p className="glass-alert-body">
+              换一个：继续录制新组合；覆盖：清掉「{actionLabel(conflict.dupAction)}」那一槽，把组合给「{actionLabel(conflict.action)}」；取消：什么都不改。
+            </p>
+            <div className="glass-alert-actions">
+              <button
+                className="btn sm" disabled={busy}
+                onClick={() => {
+                  const { action, slot } = conflict;
+                  setConflict(null);
+                  setRecording({ action, slot });
+                }}
+              >
+                换一个
+              </button>
+              <button className="btn sm danger" disabled={busy} onClick={() => void overwriteConflict()}>
+                {busy ? '覆盖中…' : '覆盖'}
+              </button>
+              <button className="btn sm ghost" disabled={busy} onClick={() => setConflict(null)}>
+                取消
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       <p className="hint">
         每动作两组同时生效：键盘组合 + 耳机媒体键。播放/暂停、上一首、下一首的
         媒体键默认已注册，耳机直接按就行，不用录制；键盘组合默认 Ctrl+Alt+Shift 三修饰（避开 OBS 等常用组合），点「更改」按下新组合。用 OBS 录制被抢时关上面总开关，全部注销、绑定保留。

@@ -236,7 +236,7 @@ func (s *server) runDownloadJob(id string, job *downloadJob) {
 	// 没缓存或档位不对：全平台竞速取链下载（与播放同逻辑：
 	// 哪个平台有 VIP 且有版权哪个优先，音质次之），实际档位
 	// 以胜出结果为准。不拿平台 ID 当酷狗 hash。
-	res, failSummary := s.resolveAcrossPlatforms(&song, requested)
+	res, failSummary, _ := s.resolveAcrossPlatformsReport(&song, requested, false) // 下载不覆盖播放失败面板记录
 	if !res.ok {
 		finish("error", "", "", "", fmt.Errorf("取下载链接失败：%s", failSummary))
 		return
@@ -317,4 +317,64 @@ func (s *server) handleDownloadStatus(w http.ResponseWriter, r *http.Request) {
 		"ext":               snapshot.Ext,
 		"requested_quality": snapshot.requestedQuality,
 	})
+}
+
+// 导出文件落盘：前端录好的歌词视频（webm/mp4）或画好的
+// 歌词海报（png）原始字节 POST 过来，存下载目录（沿用
+// download_dir 设置），文件名清洗+重名加序号，临时文件
+// 写完 rename，不留半截。
+func (s *server) handleExportVideo(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeErr(w, http.StatusMethodNotAllowed, "method_not_allowed", "请用 POST")
+		return
+	}
+	name := strings.TrimSpace(r.URL.Query().Get("filename"))
+	ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(name), "."))
+	if ext != "webm" && ext != "mp4" && ext != "png" {
+		writeErr(w, http.StatusBadRequest, "bad_request", "只支持 webm/mp4 视频或 png 海报")
+		return
+	}
+	base := sanitizeFilenamePart(strings.TrimSuffix(name, filepath.Ext(name)))
+	if base == "" {
+		base = "Lyrova 歌词视频"
+		if ext == "png" {
+			base = "Lyrova 歌词海报"
+		}
+	}
+	if r2 := []rune(base); len(r2) > 180 {
+		base = strings.TrimRight(string(r2[:180]), ". ")
+	}
+	dir := s.downloadDir()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		writeErr(w, http.StatusInternalServerError, "io_error", "创建下载目录失败: "+err.Error())
+		return
+	}
+	dest, err := claimDownloadPath(dir, base+"."+ext)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "io_error", err.Error())
+		return
+	}
+	tmpPath := dest + ".tmp"
+	out, err := os.Create(tmpPath)
+	if err != nil {
+		os.Remove(dest)
+		writeErr(w, http.StatusInternalServerError, "io_error", err.Error())
+		return
+	}
+	// 30 秒 8Mbps 约 30MB，上限 200MB 防异常请求塞爆磁盘。
+	written, copyErr := io.Copy(out, io.LimitReader(r.Body, 200<<20))
+	closeErr := out.Close()
+	if copyErr != nil || closeErr != nil || written == 0 {
+		os.Remove(tmpPath)
+		os.Remove(dest)
+		writeErr(w, http.StatusBadRequest, "bad_request", "导出数据为空或写入失败")
+		return
+	}
+	if err := os.Rename(tmpPath, dest); err != nil {
+		os.Remove(tmpPath)
+		os.Remove(dest)
+		writeErr(w, http.StatusInternalServerError, "io_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"path": dest})
 }

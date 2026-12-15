@@ -16,7 +16,7 @@ execFileSync(process.execPath, ['node_modules/typescript/bin/tsc',
   '--ignoreConfig',
 ], { stdio: 'inherit' });
 
-const { FS_LAYOUTS, FS_DEFAULT_LAYOUT, FS_LAYOUT_DEFAULT_COLORS, fsDisplayColors, fsThemeAccent, normalizeFsLayout, normalizeFsSpectrum, normalizeFsOpacity, normalizeFsFontScale, FS_FONT_SCALE_MIN, FS_FONT_SCALE_MAX, normalizeFsAutoHide, FS_DECORS, FS_DEFAULT_DECOR, normalizeFsDecor, normalizeFsDecors, serializeFsDecors, toggleFsDecor, normalizeFsLyricOffset, clampFsLyricOffset, FS_LYRIC_OFFSET_X_MAX, FS_LYRIC_OFFSET_Y_MAX, fsVerticalFontVh, fsLineSungFrac, fsLineSungWidthPx, fsFillClipPx, fsCharFillFrac, fsFillClip, fsKeywordChar, fsScatterPos } =
+const { FS_LAYOUTS, FS_DEFAULT_LAYOUT, FS_LAYOUT_DEFAULT_COLORS, fsDisplayColors, fsThemeAccent, normalizeFsLayout, normalizeFsSpectrum, normalizeFsOpacity, normalizeFsFontScale, FS_FONT_SCALE_MIN, FS_FONT_SCALE_MAX, normalizeFsAutoHide, FS_DECORS, FS_DEFAULT_DECOR, normalizeFsDecor, normalizeFsDecors, serializeFsDecors, toggleFsDecor, normalizeFsLyricOffset, clampFsLyricOffset, FS_LYRIC_OFFSET_X_MAX, FS_LYRIC_OFFSET_Y_MAX, fsVerticalFontVh, fsLineSungFrac, fsLineSungWidthPx, fsFillClipPx, fsCharFillFrac, fsFillClip, fsKeywordChar, fsBubbleSide, fsBubbleTimeLabel, fsBubbleFit, fsStressedChar, fsScatterPos, fsCharCells, fsLongestChar, normalizeFsWatermark, normalizeFsDecorDensity, fsDecorDensityScale, fsNewLayoutPositions, fsNewLayoutFontPx, FS_NEW_LAYOUTS, FS_PERSPECTIVE_LAYOUTS } =
   await import(pathToFileURL(path.join(os.tmpdir(), 'fullscreen-layout-out', 'fullscreenLayout.js')).href);
 
 let failures = 0;
@@ -24,13 +24,14 @@ function check(cond, msg) {
   if (!cond) { failures++; console.error('FAIL:', msg); }
 }
 
-check(FS_LAYOUTS.length === 13, '十三版式（七版+172/173/181/262/268/284）');
-check(FS_DEFAULT_LAYOUT === 'ambience', '默认全屏氛围');
-check(new Set(FS_LAYOUTS.map((l) => l.id)).size === 13, '版式 id 不重复');
+check(FS_LAYOUTS.length === 20, '二十版式（十三版+星轨折信/雨落成诗/落花化蝶+透视四版，星河落字已删）');
+check(FS_DEFAULT_LAYOUT === 'minimal', '默认素心如简');
+check(new Set(FS_LAYOUTS.map((l) => l.id)).size === 20, '版式 id 不重复');
 for (const l of FS_LAYOUTS) check(normalizeFsLayout(l.id) === l.id, `版式 ${l.id} 合法`);
-check(normalizeFsLayout('nope') === 'ambience', '非法回默认');
-check(normalizeFsLayout(undefined) === 'ambience', '缺失回默认');
-check(normalizeFsLayout('') === 'ambience', '空串回默认');
+check(normalizeFsLayout('nope') === 'minimal', '非法回默认素心如简');
+check(normalizeFsLayout('starriver') === 'minimal', '已删星河落字存档回退默认不白屏');
+check(normalizeFsLayout(undefined) === 'minimal', '缺失回默认素心如简');
+check(normalizeFsLayout('') === 'minimal', '空串回默认素心如简');
 check(FS_LAYOUTS.find((l) => l.id === 'karaoke')?.label === '电影片尾', 'karaoke 版式改名电影片尾（id 不变兼容旧设置）');
 // captain 定诗意显示名：只改 label，id 不变兼容旧设置/歌曲记忆。
 for (const [id, label] of Object.entries({ ambience: '雾里看花', bigline: '对影成双', petals: '落樱缤纷', vinyl: '岁月留声', vertical: '竖琴诗行', minimal: '素心如简', bubble: '浮生若梦' })) {
@@ -156,15 +157,17 @@ check(/\.fs-film-current\s*\{[^}]*text-shadow:\s*none/.test(css), '卡拉OK电�
 // 自定义显示自定义色；只改一色只跟一色。
 const storedDef = { color: '#ffffff', highlightColor: '#4da3ff' };
 const noCustom = { body: false, highlight: false };
-// 版式默认跟随版式默认（captain 纠正不统一樱粉）：各版式
-// 饱和定版色，粒子樱粉/卡拉OK电影金/竖排冰蓝/极简浅蓝/氛围蓝。
+// 版式默认（captain 2026-12-15 定）：正文白色、高亮各版式
+// 定版色；浮生若梦白亮高亮。
 const expectedDefaults = {
-  ambience: ['#4da3ff', '#2e7eff'], bigline: ['#4da3ff', '#2e7eff'],
-  petals: ['#ff6b9d', '#ff2e7e'], vinyl: ['#4da3ff', '#2e7eff'],
-  vertical: ['#38b6ff', '#00a8ff'], karaoke: ['#cbbfa5', '#f5b95f'],
-  minimal: ['#74c0fc', '#4dabf7'],
-  wordsea: ['#e8e6ff', '#ffc94d'], lightriver: ['#e6f6ff', '#39c6ff'],
-  bubble: ['#334155', '#00a86b'], tilt: ['#dbe7ff', '#7cc4ff'], tiltmirror: ['#dbe7ff', '#7cc4ff'], scatter: ['#dbe7ff', '#7cc4ff'],
+  ambience: ['#ffffff', '#2e7eff'], bigline: ['#ffffff', '#2e7eff'],
+  petals: ['#ffffff', '#ff2e7e'], vinyl: ['#ffffff', '#2e7eff'],
+  vertical: ['#ffffff', '#00a8ff'], karaoke: ['#ffffff', '#f5b95f'],
+  minimal: ['#ffffff', '#4dabf7'],
+  wordsea: ['#ffffff', '#ffc94d'], lightriver: ['#ffffff', '#39c6ff'],
+  bubble: ['#ffffff', '#fff0d6'], tilt: ['#ffffff', '#7cc4ff'], tiltmirror: ['#ffffff', '#7cc4ff'], scatter: ['#ffffff', '#7cc4ff'],
+  starletter: ['#ffffff', '#ffd98a'], rainpoem: ['#ffffff', '#8fd0ff'], fallflower: ['#ffffff', '#ff9ec4'],
+  deepspace: ['#ffffff', '#8fb4ff'], starcluster: ['#ffffff', '#b39dff'], twilightrise: ['#ffffff', '#ffb08a'], tidedust: ['#ffffff', '#7fd8c8'],
 };
 for (const l of FS_LAYOUTS) {
   const d = fsDisplayColors(l.id, storedDef, noCustom);
@@ -178,7 +181,7 @@ for (const l of FS_LAYOUTS) {
   check(fsDisplayColors(l.id, storedDef, noCustom).body === d.body, `${l.id} 正文显示定版色`);
 }
 const customHi = fsDisplayColors('petals', { color: '#ffffff', highlightColor: '#69db7c' }, { body: false, highlight: true });
-check(customHi.highlight === '#69db7c' && customHi.body === '#ff6b9d', '自定义高亮显示自定义、正文仍粒子樱粉定版');
+check(customHi.highlight === '#69db7c' && customHi.body === '#ffffff', '自定义高亮显示自定义、正文仍版式默认白色');
 const customWhiteBlue = fsDisplayColors('ambience', storedDef, { body: true, highlight: true });
 check(customWhiteBlue.body === '#ffffff' && customWhiteBlue.highlight === '#4da3ff',
   '全屏主动选白/蓝真生效不回定版');
@@ -236,7 +239,7 @@ check(fsTsx.includes('QueuePanel') && pbTsx.includes('QueuePanel'), '全屏与�
 check(fsTsx.includes('aria-label="播放列表"') && fsTsx.includes('☰'), '全屏顶栏有 ☰ 播放列表入口');
 check(fsTsx.includes('queue={p.queue} index={p.index}') && fsTsx.includes('onPick={(i) => void p.playAt(i)}'),
   '全屏队列同播放栏队列、点歌 playAt 跳转');
-check(qpTsx.includes("i === index ? '▶'") && qpTsx.includes("i === index ? 'active'"), '队列当前歌 ▶ 高亮');
+check(qpTsx.includes('song-vinyl pb-queue-vinyl') && qpTsx.includes("i === index ? 'active'"), '队列当前歌黑胶高亮');
 check(qpTsx.includes('onClose(); onPick(i)'), '点歌先关面板再跳转');
 check(fsTsx.includes('overlayClassName="fs-layout-overlay"'), '全屏队列 overlay 挡点击不穿透歌词');
 check(/\.fullscreen \.fs-queue-panel\s*\{[^}]*top:\s*calc\(100% \+ 8px\)/.test(css), '全屏队列面板顶栏向下展开');
@@ -342,14 +345,15 @@ check(!css.includes('rgba(0,0,0,.48)') && css.includes('-webkit-text-stroke: 0;'
 check(caps.includes('core:window:allow-set-decorations'), '能力权限 allow-set-decorations');
 check(fsTsx.includes('wakeRestore') && fsTsx.includes('restoreVisible'), '显示组件按钮静止淡出鼠标唤醒');
 check(css.includes('.fs-chrome-restore.faded { opacity: 0; pointer-events: none; }'), '恢复按钮淡出不吃点击');
-const decorTsx = readFileSync('src/components/FullscreenDecor.tsx', 'utf8');
-check(decorTsx.includes('!decor.length') && decorTsx.includes('return null'), '素心空集无装饰直接看桌面');
+const decorTsx = readFileSync('src/lib/decorDraw.ts', 'utf8'); // 真版绘制抽共用 lib，全屏与导出同一份
+const decorComp = readFileSync('src/components/FullscreenDecor.tsx', 'utf8');
+check(decorComp.includes('!decor.length') && decorComp.includes('return null'), '素心空集无装饰直接看桌面');
 check(normalizeFsDecor('aurora') === 'plain', '极光幕旧设置迁移纯素');
 check(!FS_DECORS.some((d) => d.id === 'aurora'), '极光幕已从装饰菜单删除');
 for (const id of ['ripple', 'snow', 'firefly', 'sakura', 'galaxy', 'rain', 'bubble', 'startrail']) {
-  check(decorTsx.includes(`decor.includes('${id}')`), `装饰 ${id} canvas 多选叠加实现`);
+  check(decorTsx.includes(`this.decor.includes('${id}')`), `装饰 ${id} canvas 多选叠加实现`);
 }
-check(decorTsx.includes('document.hidden'), '装饰隐藏停省性能');
+check(decorComp.includes('document.hidden'), '装饰隐藏停省性能');
 // 星轨不要乱动（captain 定）：全体同一角速度匀速同向，不用各自随机速度。
 check(decorTsx.includes('const spin = time * 0.013') && decorTsx.includes('const ang = s.ph + spin')
   && !decorTsx.includes('time * 0.02 * s.v'), '星轨缓慢匀速同向转动不乱窜');
@@ -359,7 +363,7 @@ check(!decorTsx.includes('242,242,232') && !decorTsx.includes('240,240,225'), '�
 check(!decorTsx.includes('90,200,220') && !decorTsx.includes('120,230,190') && !decorTsx.includes('const bands'), '235萤火底三层波浪带已删');
 check(decorTsx.includes("glow(ctx, x, y, f.s * 9, '255,224,140'"), '235萤火光晕保留');
 check(!css.includes('rgba(8,10,20'), '歌词周围无暗色衬底纯透明');
-check(decorTsx.includes('make(170') && decorTsx.includes('make(90') && decorTsx.includes('0.45 + Math.random() * 0.5'), '89装饰稀疏点缀元素清晰');
+check(decorTsx.includes('cap(200, 300)') && decorTsx.includes('cap(110, 170)') && decorTsx.includes('cap(20, 30)'), '装饰真版粒子封顶+密度缩放');
 
 // 主题色跟随改色（captain 实报一直粉）：默认樱粉、只改正文
 // 跟正文、改高亮跟高亮、恢复默认回樱粉；律动不写死粉。
@@ -371,7 +375,7 @@ check(fsThemeAccent('petals', { color: '#ffffff', highlightColor: '#69db7c' }, {
 check(fsTsx.includes("'--fs-accent': palette.theme"), '全屏主题变量走 fsThemeAccent');
 check(!fsTsx.includes('hsl(${330'), '律动条不写死粉色相');
 check(fsTsx.includes('palette.theme'), '律动条跟主题色');
-check(pbTsx.includes('fsThemeAccent(p.fullscreenLayout'), '播放栏主题色同机制');
+check(pbTsx.includes("'--fs-accent': 'var(--app-accent") && !pbTsx.includes('fsThemeAccent'), '播放栏跟主界面主题不跟全屏高亮色（captain实报换主题还是粉）');
 check(css.includes('.icon-btn.active {') && css.includes('color: var(--fs-accent'), '播放栏激活色跟主题变量');
 // 主窗恒无框自绘顶栏融入主题（captain 定）：开关桌面歌词后
 // 与焦点回来都无条件重申无框，退出歌词页不恢复边框。
@@ -409,19 +413,24 @@ check(css.includes('@media (max-width: 860px)') && css.includes('flex-wrap: wrap
 check(fsTsx.includes("layout === 'wordsea'") && css.includes('.fs-wordsea-wall'), '172字海漫游实现');
 check(!/\.fs-wordsea-center \{[^}]*background/.test(css), '172字海漫游中央无黑框底色');
 check(fsTsx.includes("layout === 'lightriver'") && css.includes('.fs-lightriver-band'), '173光河逐字实现');
-check(fsTsx.includes("layout === 'bubble'") && css.includes('.fs-bubble-key.current'), '181和声气泡实现');
-check(fsTsx.includes('fsKeywordChar(line.text)'), '气泡圈放关键字');
+check(fsTsx.includes("layout === 'bubble'") && css.includes('.fs-bubble-avatar') && css.includes('.fs-bubble-time'), '568聊天气泡群唱实现');
+check(fsTsx.includes('fsStressedChar(line)') && fsTsx.includes('fsBubbleSide(i, line.start)') && fsTsx.includes('fsBubbleTimeLabel(line.start)'), '气泡重音字头像+左右随机+旁标时间');
 check(fsTsx.includes('专辑《{song.album}》'), '气泡版式顶部歌名歌手专辑');
 check(fsKeywordChar('风把故事吹向远方') === '风', '关键字风');
 check(fsKeywordChar('我们在歌声里相遇') === '遇', '关键字遇');
 check(fsKeywordChar('把这一刻轻轻收藏') === '藏', '关键字藏');
 check(fsKeywordChar('') === '♪' && fsKeywordChar('，。') === '♪', '关键字空句回音符');
 check(fsKeywordChar('abcdef') === 'd', '关键字无情感字取中间');
+check(fsBubbleSide(3, 72000) === fsBubbleSide(3, 72000), '气泡左右随机同句稳定不跳');
+check(new Set(Array.from({length:20},(_,i)=>fsBubbleSide(i,i*5000))).size===2, '气泡左右都有');
+check(fsBubbleTimeLabel(72000)==='01:12' && fsBubbleTimeLabel(0)==='00:00', '气泡旁标mm:ss');
+check(fsStressedChar({text:'浮生若梦',start:0,end:2000,words:[{start:0,end:300,text:'浮'},{start:300,end:600,text:'生'},{start:600,end:900,text:'若'},{start:900,end:2000,text:'梦'}]})==='梦', '头像重音字唱得最久');
+check(css.includes('.fs-tilt-reflection') && fsTsx.includes('pos === tiltLines.length - 1') && fsTsx.includes('pos === mirrorLines.length - 1'), '镜面侧倾最下行倒影');
 check(normalizeFsLayout('wordsea') === 'wordsea' && normalizeFsLayout('lightriver') === 'lightriver'
   && normalizeFsLayout('bubble') === 'bubble' && normalizeFsLayout('tilt') === 'tilt'
   && normalizeFsLayout('tiltmirror') === 'tiltmirror' && normalizeFsLayout('scatter') === 'scatter', '新版式存设置/歌曲记忆合法');
 check(FS_LAYOUTS.find((l) => l.id === 'tilt')?.label === '侧倾时光', '262版式诗意名侧倾时光');
-check(fsTsx.includes("layout === 'tilt'") && css.includes('.fs-tilt-plane') && css.includes('perspective(1200px) rotateY(-12deg)'), '262侧倾时光3D透视实现');
+check(fsTsx.includes("layout === 'tilt'") && css.includes('.fs-tilt-plane') && css.includes('perspective(1500px) rotateY(-32deg) scale(.6667)'), '262侧倾时光3D透视实现');
 check(!/\.fs-tilt-plane \{[^}]*rotate\(-3deg\)/.test(css) && css.includes('.fs-tilt .fs-tilt-text') && /white-space: normal; overflow-wrap: anywhere/.test(css), '侧倾时光歌词水平拉直无整块倾斜+长句换行不溢出');
 check(FS_LAYOUTS.find((l) => l.id === 'tiltmirror')?.label === '镜面时光', '268版式诗意名镜面时光');
 check(FS_LAYOUTS.find((l) => l.id === 'scatter')?.label === '漫天星词', '284版式诗意名漫天星词');
@@ -429,9 +438,36 @@ check(fsTsx.includes("layout === 'scatter'") && css.includes('.fs-scatter-line')
 check(JSON.stringify(fsScatterPos(3)) === JSON.stringify(fsScatterPos(3)), '284随机位置同句种子稳定不跳');
 check([0,1,2,3,4,5].every((i) => { const q = fsScatterPos(i); return q.x >= 4 && q.x <= 56 && q.y >= 6 && q.y <= 68; }), '284随机位置在中间区域范围');
 check(new Set([0,1,2,3,4,5,6,7].map((i) => fsScatterPos(i).x.toFixed(2))).size > 6, '284不同句位置真随机分散');
-check(fsTsx.includes("layout === 'tiltmirror'") && css.includes('.fs-tiltmirror-plane') && css.includes('perspective(1200px) rotateY(12deg)') && css.includes('.fs-square-cover'), '268镜面时光镜像透视+方形封面实现');
+check(fsTsx.includes("layout === 'tiltmirror'") && css.includes('.fs-tiltmirror-plane') && css.includes('perspective(1500px) rotateY(32deg) scale(.6667)') && css.includes('.fs-square-cover'), '268镜面时光镜像透视+方形封面实现');
 check(!/\.fs-tiltmirror-plane \{[^}]*rotate\(3deg\)/.test(css) && css.includes('.fs-tiltmirror .fs-tilt-text'), '镜面时光歌词水平拉直无整块倾斜+长句换行不溢出');
-check(css.includes('clamp(19px, 2.5vw, 31px)') && css.includes('width: min(680px, 84%)'), '侧倾/镜面字号缩小+平面限宽留边防挡字溢出（captain实测非酋）');
+check(css.includes('clamp(28.5px, 3.75vw, 46.5px)') && css.includes('width: min(1020px, 126%)') && css.includes('-webkit-font-smoothing: antialiased'), '575侧倾/镜面内嵌32°+1.5倍超采样质感（视觉字号平面限宽不变）');
+
+// 透视四版安全边距（captain 2026-12-15 实测字上下被挤出画面）：
+// 纵向跨度压缩+投影软限位扣字半宽+字号封顶，深空横向飞出不拦。
+const perspTsx = readFileSync('src/lib/perspective.ts', 'utf8');
+const perspComp = readFileSync('src/components/newlayouts/PerspectiveLayout.tsx', 'utf8');
+check(perspTsx.includes('export function softLimit') && perspTsx.includes('Math.tanh(over)'), '透视软限位保序不堆边');
+check(perspTsx.includes('softLimit(it.y, H / 2, H / 2 - halfH - 6)'), '透视纵向扣字半高限位不出上下边');
+check(perspTsx.includes('MODE === 0 ? it.x') && perspTsx.includes('softLimit(it.x, W / 2, W / 2 - halfW - 6)'), '透视横向限位且深空飞出不拦');
+check(perspTsx.includes('(0.5 - u) * H * 0.80') && !perspTsx.includes('H * 1.05'), '暮光旋升纵向跨度1.05→0.80');
+check(perspTsx.includes('Math.min(H * 0.20,'), '透视字号封顶不撑爆画面');
+// 暮光旋升当前句没唱完字淡出（captain 2026-12-15 实测，
+// 长句末字最明显）：淡出锚末字结束、暮光透明度与压扁抬下限。
+check(perspTsx.includes('Math.max(endMs, lastCellEndMs)')
+  && perspTsx.includes('perspectiveLineFade(pl.startMs, pl.endMs, pl.lastCellEndMs, p.tMs)'),
+  '透视句淡出不早于末字结束');
+check(perspTsx.includes('Math.max(0.5, depthA) * (cur ? 1 : on ? 0.82 : 0.62)'),
+  '暮光字透明度抬下限句内不淡没');
+check(perspTsx.includes("mode === 2 ? 0.55 : 0.18")
+  && perspTsx.includes('perspectiveSquishX(MODE, rotY)'),
+  '暮光横向压扁保底0.55不压成细线');
+check(perspComp.includes('drawPerspectiveScene') && perspTsx.includes('export function drawPerspectiveScene'), '透视绘制抽共用lib全屏导出同源');
+check(fsBubbleFit([10,12,9,11,10]).visible===5 && fsBubbleFit([10,12,9,11,10]).fontScale===1, '气泡短句5句原样');
+check(fsBubbleFit([26,28,24,30,26]).visible===3 && fsBubbleFit([26,28,24,30,26]).fontScale<1, '气泡全长句收句数缩字号不挤裁');
+check(fsBubbleFit([60,60,60]).visible===2, '气泡超长句只留2句当前完整');
+check(fsTsx.includes('fsBubbleFit') && css.includes('--fs-bubble-fit'), '气泡长句自适应接线');
+const previewTsx = readFileSync('src/components/LayoutPreview.tsx', 'utf8');
+check(previewTsx.includes('01:12') && previewTsx.includes('32° 内嵌'), '版式缩略图更新气泡时间标+侧倾镜面内嵌倒影');
 
 if (failures) { console.error(`${failures} 项失败`); process.exit(1); }
 console.log('fullscreen-layout 测试全过');
@@ -440,3 +476,39 @@ console.log('fullscreen-layout 测试全过');
 check(fsTsx.includes("'--fs-body': palette.body"), '全屏注入 --fs-body 正文色变量');
 check(!fsTsx.includes("dlVerticalCharColor('moon'"), '竖排走冰蓝定版 palette');
 check(css.includes('color: var(--fs-body, #4da3ff)'), '非当前行/次列/侧行走定版正文色');
+
+// 新版式三版+透视四版（captain 2026-12-15 定型，星河落字已删）
+for (const [id, label] of Object.entries({ starletter: '星轨折信', rainpoem: '雨落成诗', fallflower: '落花化蝶', deepspace: '深空掠影', starcluster: '星团环绕', twilightrise: '暮光旋升', tidedust: '潮汐星尘' })) {
+  check(FS_LAYOUTS.find((l) => l.id === id)?.label === label, `新版式 ${id} 名 ${label}`);
+  check(FS_LAYOUT_DEFAULT_COLORS[id]?.body && FS_LAYOUT_DEFAULT_COLORS[id]?.highlight, `新版式 ${id} 有定版双色`);
+}
+check(FS_NEW_LAYOUTS.length === 3, '新版式集合三版（星河落字已删）');
+check(FS_PERSPECTIVE_LAYOUTS.join(',') === 'deepspace,starcluster,twilightrise,tidedust', '透视四版集合');
+const cells = fsCharCells(line);
+check(cells.length === 7 && cells[0].ch === '看' && cells[6].end === 4000, '逐字拆分按词内均分时间');
+check(fsLongestChar({ start: 0, end: 4000, text: '把夜晚折成一封信', words: [
+  { start: 0, end: 500, text: '把' }, { start: 500, end: 1500, text: '夜' },
+  { start: 1500, end: 2000, text: '晚' }, { start: 2000, end: 4000, text: '折成一封信' },
+] }) === '夜', '巨字水印取唱得最久的字');
+check(normalizeFsWatermark(undefined) === 18 && normalizeFsWatermark(999) === 60 && normalizeFsWatermark(-5) === 0, '水印浓度默认18钳0-60');
+check(normalizeFsDecorDensity('sparse') === 'sparse' && normalizeFsDecorDensity('nope') === 'normal', '装饰密度归一化');
+check(fsDecorDensityScale('sparse') === 0.6 && fsDecorDensityScale('dense') === 1.5, '装饰密度倍率');
+const longLine = { start: 0, end: 8000, text: '这是一句很长很长的歌词用来测试长句排布不会溢出', words: [{ start: 0, end: 8000, text: '这是一句很长很长的歌词用来测试长句排布不会溢出' }] };
+for (const id of FS_NEW_LAYOUTS) {
+  const pos = fsNewLayoutPositions(id, longLine, 3);
+  check(pos.length === 23, `${id} 长句逐字坐标齐`);
+  check(pos.every((p) => p.x >= 6 && p.x <= 94 && p.y >= 10 && p.y <= 82), `${id} 坐标不溢出舞台`);
+  const again = fsNewLayoutPositions(id, longLine, 3);
+  check(JSON.stringify(pos) === JSON.stringify(again), `${id} 同句形状固定（文本种子）`);
+  let minD = Infinity;
+  for (let i = 0; i < pos.length; i++) for (let j = i + 1; j < pos.length; j++) {
+    minD = Math.min(minD, Math.hypot(pos[j].x - pos[i].x, (pos[j].y - pos[i].y) * 1.7));
+  }
+  check(minD > 3.5, `${id} 字距保底不挨太近 min=${minD.toFixed(1)}`);
+}
+const shortPos = fsNewLayoutPositions('starletter', { start: 0, end: 1000, text: '爱', words: [{ start: 0, end: 1000, text: '爱' }] }, 0);
+check(shortPos.length === 1 && shortPos[0].x === 50 && shortPos[0].scale > 1.5, '一字短句居中放大');
+check(fsNewLayoutFontPx(2) > fsNewLayoutFontPx(8) && fsNewLayoutFontPx(8) > fsNewLayoutFontPx(24), '长句字号递减');
+
+const enCells = fsCharCells({ start: 0, end: 2000, text: 'love you', words: [{ start: 0, end: 2000, text: 'love you' }] });
+check(enCells.length === 2 && enCells[0].ch === 'love' && enCells[1].ch === 'you', '新版式英文按单词不拆字母');

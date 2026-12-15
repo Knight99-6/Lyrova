@@ -1,21 +1,47 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import ErrorBanner from './ErrorBanner';
 import type { CSSProperties, ReactNode } from 'react';
 import { api } from '../lib/api';
 import { extractCoverColors } from '../lib/color';
 import type { CoverColors } from '../lib/color';
 import { DL_COLOR_SWATCHES, DL_DEFAULT_STYLE, DL_HIGHLIGHT_SWATCHES, fsCustomColors, dlFontFamily, dlSpectrumHeight } from '../lib/desktopLyricStyle';
-import { FS_DECORS, toggleFsDecor, FS_LAYOUTS, FS_LAYOUT_DEFAULT_COLORS, fsCharFillFrac, fsDisplayColors, fsFillClip, fsFillClipPx, fsKeywordChar, fsLineSungFrac, fsScatterPos, fsLineSungWidthPx, fsThemeAccent, fsVerticalFontVh } from '../lib/fullscreenLayout';
+import { FS_DECORS, FS_DECOR_DENSITIES, FS_NEW_LAYOUTS, FS_PERSPECTIVE_LAYOUTS, fsDecorDensityScale, toggleFsDecor, FS_LAYOUTS, FS_LAYOUT_DEFAULT_COLORS, fsBubbleSide, fsBubbleTimeLabel, fsBubbleFit, fsCharFillFrac, fsDisplayColors, fsStressedChar, fsFillClip, fsFillClipPx, fsKeywordChar, fsLineSungFrac, fsScatterPos, fsLineSungWidthPx, fsThemeAccent, fsVerticalFontVh } from '../lib/fullscreenLayout';
 import type { FsLayout } from '../lib/fullscreenLayout';
-import { activeLineIndex, activeWordIndex, verticalTranslationChars } from '../lib/lyrics';
+import { activeLineIndex, activeWordIndex, timedLyricUnits, verticalTranslationChars } from '../lib/lyrics';
+import { lyricAnimChars, lyricAnimCharColor, lyricAnimCharState, lyricAnimCurrentIndex } from '../lib/lyricAnim';
 import type { LyricLine } from '../lib/lyrics';
 import { usePlayer } from '../lib/player';
 import { normalizeQuality, qualityLabel } from '../lib/quality';
 import { pressHandlers } from '../lib/pressAction';
 import type { QualityOption } from '../lib/types';
 import FullscreenDecor from './FullscreenDecor';
+import FullscreenNewLayout from './FullscreenNewLayouts';
+import LayoutPreview from './LayoutPreview';
+import {
+  EXPORT_DURATIONS, LyricVideoRenderer, exportLayoutNote, exportVideoFilename,
+  exportVideoSize, planClimaxExportClip, recordLyricVideo,
+} from '../lib/exportVideo';
+import type { ExportAspect, ExportDuration, ExportStartMode } from '../lib/exportVideo';
+import { inAppActionForKey, nextSingleDecor, pickRandomLayoutId } from '../lib/inAppShortcuts';
+import {
+  copyPngToClipboard, copyTextToClipboard, drawLyricPoster,
+  formatLyricShare, loadPosterCover, posterFilename,
+} from '../lib/lyricPoster';
+import { estimateClimaxSegments, nextClimaxStart } from '../lib/climax';
+import { bedtimeDimRatio } from '../lib/sleepTimer';
+import { FS_CURSOR_HIDE_MS, fsCursorShouldHide } from '../lib/batch7';
+import {
+  duetLineColor, effectiveLyricTimeMs, formatLyricTimeOffsetMs,
+  orderedFsLayouts, stepLyricTimeOffsetMs, wheelLineSeekTargetSec,
+} from '../lib/batch2';
+import { volumeAfterWheel } from '../lib/volume';
+import { effectiveLyricAnim } from '../lib/batch3';
+import { annotatePinyin } from '../lib/pinyin';
+import { formatDuration } from '../lib/types';
 import PlayPauseButton, { RepeatIcon, ShuffleIcon } from './PlayPauseButton';
 import VolumeControl from './VolumeControl';
 import QueuePanel from './QueuePanel';
+import { FocusMenu, StoryCard } from './Batch4';
 import ProgressBar from './ProgressBar';
 
 // 全屏歌词版式（captain 定版，效果图 57–63 七版 +
@@ -52,9 +78,11 @@ function usePalette(layout: FsLayout): Palette {
 
 // 平滑填充一行：底层未唱色，顶层强调色同文绝对定位，
 // clip+mask 羽化扫过。active 才填充，其余纯色。
-function SmoothLine({ line, tMs, active, palette, className, onClick, sub }: {
+function SmoothLine({ line, tMs, active, palette, className, onClick, sub, color }: {
   line: LyricLine; tMs: number; active: boolean; palette: Palette;
   className?: string; onClick?: () => void; sub?: ReactNode;
+  // 合唱模式非当前行分色（默认不传，观感不变）。
+  color?: string;
 }) {
   const words = line.words.length ? line.words : [{ start: line.start, end: line.end, text: line.text }];
   // 实测词宽像素填充：填充边按逐字时间戳落在唱到的字上。
@@ -81,6 +109,54 @@ function SmoothLine({ line, tMs, active, palette, className, onClick, sub }: {
       prev && prev.length === next.length && prev.every((w, i) => Math.abs(w - next[i]) < 0.5) ? prev : next
     ));
   });
+  // 拼音注音（第 3 批）：汉字上方 ruby 标拼音，查不到
+  // 不标；底层/顶层/逐字动画三处同一渲染，宽度一致
+  // 不破坏填充裁切。自带排版版式不经 SmoothLine 不叠加。
+  const player = usePlayer();
+  const renderAnnotated = (text: string) => {
+    if (!player.fullscreenPinyin) return text;
+    return annotatePinyin(text).map((c, i) => (c.pinyin
+      ? (
+        <ruby key={i} className="fs-ruby">
+          {c.char}
+          <rt>{c.pinyin}</rt>
+        </ruby>
+      )
+      : <span key={i}>{c.char === ' ' ? '\u00a0' : c.char}</span>));
+  };
+  // 歌词动画（升起/波浪/模糊/填充）：普通行式版式逐字渲染；
+  // 点亮走原双层裁切。自带动画版式不经 SmoothLine 不叠加。
+  // 减少动画开时降级为静态点亮（effectiveLyricAnim）。
+  const anim = effectiveLyricAnim(player.lyricAnim, player.reduceMotion);
+  if (active && anim !== 'light') {
+    const chars = lyricAnimChars(words);
+    const cur = lyricAnimCurrentIndex(chars, tMs);
+    return (
+      <div className={`fs-smooth active fs-anim-line ${className ?? ''}`} onClick={onClick}>
+        <div className="fs-smooth-inner">
+          <div className="fs-smooth-base">
+            {chars.map((c, i) => {
+              const st = lyricAnimCharState(anim, tMs, c.start, c.end, i, cur);
+              const style = anim === 'fill'
+                ? {
+                  backgroundImage: `linear-gradient(90deg, ${palette.accent} ${Math.round(st.fill * 100)}%, ${palette.body} ${Math.round(st.fill * 100)}%)`,
+                  WebkitBackgroundClip: 'text', backgroundClip: 'text', color: 'transparent',
+                  opacity: st.opacity,
+                } as CSSProperties
+                : {
+                  color: lyricAnimCharColor(st, palette.body, palette.accent),
+                  opacity: st.opacity,
+                  transform: `translateY(${st.translateYEm.toFixed(3)}em) scale(${st.scale.toFixed(3)})`,
+                  filter: st.blurEm > 0.004 ? `blur(${st.blurEm.toFixed(3)}em)` : undefined,
+                } as CSSProperties;
+              return <span key={i} className="fs-anim-char" style={style}>{renderAnnotated(c.text)}</span>;
+            })}
+          </div>
+        </div>
+        {sub}
+      </div>
+    );
+  }
   const clip = active && widths
     ? fsFillClipPx(fsLineSungWidthPx(tMs, { ...line, words }, widths))
     : fsFillClip(active ? fsLineSungFrac(tMs, line) : 0, 'x');
@@ -93,12 +169,12 @@ function SmoothLine({ line, tMs, active, palette, className, onClick, sub }: {
   return (
     <div className={`fs-smooth ${active ? 'active' : ''} ${className ?? ''}`} onClick={onClick}>
       <div className="fs-smooth-inner">
-        <div ref={baseRef} className="fs-smooth-base" style={active ? { color: palette.body } : undefined}>
-          {words.map((w, j) => <span key={j} data-fs-word="1">{w.text}</span>)}
+        <div ref={baseRef} className="fs-smooth-base" style={active ? { color: palette.body } : color ? { color } : undefined}>
+          {words.map((w, j) => <span key={j} data-fs-word="1">{renderAnnotated(w.text)}</span>)}
         </div>
         {active && (
           <div className="fs-smooth-top" style={overlayStyle} aria-hidden="true">
-            {words.map((w, j) => <span key={j}>{w.text}</span>)}
+            {words.map((w, j) => <span key={j}>{renderAnnotated(w.text)}</span>)}
           </div>
         )}
       </div>
@@ -285,12 +361,35 @@ function SilverDust({ playing }: { playing: boolean }) {
 }
 
 // 全屏顶栏按钮全集与默认留在顶栏的常用项（其余进「更多」）。
-const FS_TOPBAR_IDS = ['volume', 'desktopLyric', 'queue', 'layout', 'colors', 'fontSize', 'spacing', 'opacity', 'decor', 'bg', 'pos', 'window', 'songMemory', 'minimize', 'hideChrome', 'translation', 'roma', 'transSize', 'quality'];
-const FS_TOPBAR_DEFAULT_PINNED = ['volume', 'desktopLyric', 'queue', 'layout', 'colors', 'quality'];
+const FS_TOPBAR_IDS = ['volume', 'desktopLyric', 'queue', 'layout', 'preset', 'export', 'poster', 'copyLine', 'climax', 'colors', 'fontSize', 'spacing', 'opacity', 'decor', 'bg', 'pos', 'window', 'songMemory', 'globalMode', 'minimize', 'hideChrome', 'translation', 'roma', 'pinyin', 'transSize', 'quality', 'duet', 'lyricOffset', 'multiLyric', 'focus', 'story'];
+const FS_TOPBAR_DEFAULT_PINNED = ['volume', 'desktopLyric', 'queue', 'layout', 'preset', 'export', 'colors', 'quality'];
+// 「更多」菜单分组（captain 2026-12-15 批准试试，预览 521）：
+// 歌词/画面/工具三组网格，31 项全覆盖一个不少；自定义顶栏
+// 收进二级展开。顶栏本身与 pinned 逻辑不动。
+const FS_MORE_GROUPS: { title: string; ids: string[] }[] = [
+  { title: '歌词', ids: ['desktopLyric', 'translation', 'roma', 'pinyin', 'fontSize', 'spacing', 'transSize', 'lyricOffset', 'colors', 'copyLine'] },
+  { title: '画面', ids: ['layout', 'preset', 'decor', 'bg', 'opacity', 'pos', 'duet', 'multiLyric', 'window', 'hideChrome'] },
+  { title: '工具', ids: ['volume', 'queue', 'quality', 'export', 'poster', 'climax', 'focus', 'story', 'songMemory', 'globalMode', 'minimize'] },
+];
+// 滑杆/双色类宽控件在网格里占整行，其余按钮三列网格。
+const FS_MORE_WIDE = new Set(['volume', 'fontSize', 'spacing', 'transSize', 'lyricOffset', 'colors']);
 
 export default function FullscreenPlayer() {
   const p = usePlayer();
-  const layout = p.fullscreenLayout;
+  // 版式随机模式（全屏菜单开关，本次打开期间有效、重启
+  // 失效，不存设置）：开时每切一首从全部版式随机抽一个
+  // 只在本组件本地覆盖显示，不走 setFullscreenLayout，
+  // 所以不改歌曲记忆、也不改全局版式；关掉立即恢复这首
+  // 原本的版式（歌曲记忆/全局）。手动选版式或套氛围预设
+  // 会自动关随机；随机开时按 L 换一个随机版式（同样不
+  // 写记忆）。抽取结果按 songId 存，同一首重播不重抽。
+  const [layoutRandomMode, setLayoutRandomMode] = useState(false);
+  const [layoutRandomPick, setLayoutRandomPick] = useState<{ songId: string; layout: FsLayout } | null>(null);
+  const layout = layoutRandomMode && layoutRandomPick
+    && layoutRandomPick.songId === (p.current?.id ?? '')
+    ? layoutRandomPick.layout
+    : p.fullscreenLayout;
+  const layoutLabelOf = (id: FsLayout) => FS_LAYOUTS.find((l) => l.id === id)?.label ?? id;
   const palette = usePalette(layout);
   const [colors, setColors] = useState<CoverColors>({ primary: 'rgb(38,42,58)', dark: 'rgb(16,18,28)', light: 'rgb(120,124,150)' });
   const [qualities, setQualities] = useState<QualityOption[]>([]);
@@ -315,9 +414,107 @@ export default function FullscreenPlayer() {
   // 播放列表入口（顶栏 ☰，与播放栏同一队列面板）：与其它
   // 顶栏菜单互斥，隐藏组件/收起全屏时一并关，不留悬空面板。
   const [queueOpen, setQueueOpen] = useState(false);
+  // 氛围预设 / 导出歌词视频菜单（顶栏入口，互斥）。
+  const [presetOpen, setPresetOpen] = useState(false);
+  const [presetName, setPresetName] = useState('');
+  const [presetMsg, setPresetMsg] = useState('');
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exportDur, setExportDur] = useState<ExportDuration>(15);
+  // 导出选片段起点：从当前进度 / 从高潮段开始（歌词重复估算）。
+  const [exportStartMode, setExportStartMode] = useState<ExportStartMode>('current');
+  const [exportAspect, setExportAspect] = useState<ExportAspect>('landscape');
+  const [exportState, setExportState] = useState<{ status: 'idle' | 'recording' | 'saving'; frac: number; msg: string }>(
+    { status: 'idle', frac: 0, msg: '' },
+  );
+  const exportAbortRef = useRef<AbortController | null>(null);
+  // 歌词海报菜单（队列第 1 批）：打开时定格当前句生成预览，
+  // 可保存 PNG 到下载目录 / 复制图片；失败在菜单里明说。
+  const [posterOpen, setPosterOpen] = useState(false);
+  // 第 4 批：专注计时菜单 / 歌曲故事卡，
+  // 默认都在「更多」里，可勾选留顶栏。
+  const [focusOpen, setFocusOpen] = useState(false);
+  const [storyOpen, setStoryOpen] = useState(false);
+  const [posterState, setPosterState] = useState<{ status: 'idle' | 'making' | 'ready'; msg: string; previewUrl: string }>(
+    { status: 'idle', msg: '', previewUrl: '' },
+  );
+  const posterBlobRef = useRef<Blob | null>(null);
+  const posterLineRef = useRef('');
+  // 全屏短提示（复制一句/高潮跳结果）：几秒自动消失。
+  const [fsToast, setFsToast] = useState('');
+  const fsToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const showFsToast = (msg: string) => {
+    setFsToast(msg);
+    if (fsToastTimerRef.current) clearTimeout(fsToastTimerRef.current);
+    fsToastTimerRef.current = setTimeout(() => setFsToast(''), 3600);
+  };
+  // 版式随机抽取：开关打开或切到另一首时抽一个（排除当前
+  // 显示与上一首抽到的，保证换样子）；只写本地 pick，
+  // 不调 setFullscreenLayout，歌曲记忆/全局版式不动。
+  useEffect(() => {
+    if (!layoutRandomMode || !p.current) return;
+    if (layoutRandomPick?.songId === p.current.id) return;
+    const picked = pickRandomLayoutId(
+      FS_LAYOUTS.map((l) => l.id),
+      [layout, p.fullscreenLayout, ...(layoutRandomPick ? [layoutRandomPick.layout] : [])],
+    );
+    if (!picked) return;
+    setLayoutRandomPick({ songId: p.current.id, layout: picked });
+    if (p.fullscreen) {
+      showFsToast(`版式随机：本首「${layoutLabelOf(picked)}」（不改歌曲记忆，关随机恢复原版式）`);
+    }
+    // 只随开关/切歌抽，layout/pick 变化不重抽。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layoutRandomMode, p.current?.id]);
+  const toggleLayoutRandomMode = () => {
+    if (layoutRandomMode) {
+      setLayoutRandomMode(false);
+      setLayoutRandomPick(null);
+      showFsToast(`版式随机已关，恢复这首原本的版式「${layoutLabelOf(p.fullscreenLayout)}」`);
+    } else {
+      setLayoutRandomPick(null); // 清旧抽取，effect 立即为当前歌抽一个
+      setLayoutRandomMode(true);
+    }
+  };
+  // 全屏快捷键本地拦截（捕获阶段，先于 player 的冒泡监听）：
+  // Shift+D 轮换单装饰/素心；版式随机开时 L/Shift+L 改为
+  // 换一个随机版式，避免 player 的版式轮换把随机结果写进
+  // 歌曲记忆。打字目标由 inAppActionForKey 放行；随机关时
+  // L 不拦截，走 player 原轮换。长按 repeat 不连发。
+  useEffect(() => {
+    if (!p.fullscreen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.repeat) return;
+      const action = inAppActionForKey(e, e.target as HTMLElement | null);
+      if (action === 'decor-next') {
+        e.preventDefault();
+        e.stopPropagation();
+        const next = nextSingleDecor(
+          p.fullscreenDecor,
+          FS_DECORS.filter((d) => d.id !== 'plain').map((d) => d.id),
+        );
+        p.setFullscreenDecor(next);
+        showFsToast(next.length
+          ? `装饰：${FS_DECORS.find((d) => d.id === next[0])?.label ?? next[0]}（Shift+D 轮换，装饰菜单可多选叠加）`
+          : '装饰：素心（无装饰，Shift+D 继续轮换）');
+      } else if (layoutRandomMode && (action === 'layout-next' || action === 'layout-prev')) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!p.current) return;
+        const picked = pickRandomLayoutId(FS_LAYOUTS.map((l) => l.id), layout);
+        if (!picked) return;
+        setLayoutRandomPick({ songId: p.current.id, layout: picked });
+        showFsToast(`版式随机：本首「${layoutLabelOf(picked)}」（不改歌曲记忆）`);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+    // showFsToast/layoutLabelOf 只用 setState 与常量表，引用变化不重挂。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [p.fullscreen, p.fullscreenDecor, p.setFullscreenDecor, layoutRandomMode, layout, p.current?.id]);
   // 顶栏自定义：默认只留常用（音量/词/列表/版式/双色/音质），
   // 其余收进「更多」；勾选存设置 fullscreen_topbar_pinned。
   const [moreOpen, setMoreOpen] = useState(false);
+  const [moreCustomOpen, setMoreCustomOpen] = useState(false);
   const [pinned, setPinned] = useState<string[]>(FS_TOPBAR_DEFAULT_PINNED);
   useEffect(() => {
     let alive = true;
@@ -339,7 +536,7 @@ export default function FullscreenPlayer() {
     pinned.includes(id) ? pinned.filter((x) => x !== id) : [...pinned, id],
   );
   const resetPinned = () => savePinned(FS_TOPBAR_DEFAULT_PINNED);
-  const closeMenus = (keepMore = false) => { setMenuOpen(false); setColorOpen(null); setOpacityOpen(false); setDecorOpen(false); setPosOpen(false); setBgOpen(false); setQueueOpen(false); if (!keepMore) setMoreOpen(false); };
+  const closeMenus = (keepMore = false) => { setMenuOpen(false); setColorOpen(null); setOpacityOpen(false); setDecorOpen(false); setPosOpen(false); setBgOpen(false); setQueueOpen(false); setPresetOpen(false); setExportOpen(false); setPosterOpen(false); setFocusOpen(false); setStoryOpen(false); if (!keepMore) { setMoreOpen(false); setMoreCustomOpen(false); } };
   // 「显示组件」按钮自动隐藏：控件隐藏后静止 3 秒淡出，
   // 鼠标移动唤醒淡入（captain 定版；控件本身仍手动隐藏）。
   const [restoreVisible, setRestoreVisible] = useState(true);
@@ -354,6 +551,30 @@ export default function FullscreenPlayer() {
     else if (restoreTimerRef.current) clearTimeout(restoreTimerRef.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chromeHidden]);
+  // 全屏鼠标静止 3 秒藏光标（captain 2026-12-15 定）：只藏
+  // 光标不藏组件；菜单开着不藏，动一下立即回来。
+  const [cursorHidden, setCursorHidden] = useState(false);
+  const cursorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const anyMenuOpen = menuOpen || moreOpen || queueOpen || decorOpen || bgOpen || posOpen
+    || presetOpen || exportOpen || posterOpen || focusOpen || storyOpen || !!colorOpen || opacityOpen;
+  const wakeCursor = () => {
+    setCursorHidden(false);
+    if (cursorTimerRef.current) clearTimeout(cursorTimerRef.current);
+    const movedAt = Date.now();
+    cursorTimerRef.current = setTimeout(() => {
+      if (fsCursorShouldHide(movedAt, Date.now(), false)) setCursorHidden(true);
+    }, FS_CURSOR_HIDE_MS);
+  };
+  useEffect(() => {
+    if (!p.fullscreen || anyMenuOpen) {
+      setCursorHidden(false);
+      if (cursorTimerRef.current) clearTimeout(cursorTimerRef.current);
+      return;
+    }
+    wakeCursor();
+    return () => { if (cursorTimerRef.current) clearTimeout(cursorTimerRef.current); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [p.fullscreen, anyMenuOpen]);
   useEffect(() => {
     if (p.fullscreen) setChromeHidden(false);
     // 进出歌词页把所有菜单关干净：组件常驻挂载（退出只
@@ -364,6 +585,47 @@ export default function FullscreenPlayer() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [p.fullscreen]);
   const lineRefs = useRef<Map<number, HTMLDivElement>>(new Map());
+  const fsRootRef = useRef<HTMLDivElement>(null);
+  const wheelDataRef = useRef({ lines: [] as LyricLine[], offsetMs: 0, volume: 0.8 });
+  wheelDataRef.current = {
+    lines: p.lyric?.lines ?? [],
+    offsetMs: p.lyricTimeOffsetMs,
+    volume: p.volume,
+  };
+  const wheelAction = p.fullscreenWheelAction;
+  useEffect(() => {
+    if (!p.fullscreen || wheelAction === 'off') return;
+    const el = fsRootRef.current;
+    if (!el) return;
+    // 触控板小步进累积满一格（约 100px）再动作，同音量滚轮。
+    let acc = 0;
+    const onWheel = (e: WheelEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('.fs-layout-menu, .fs-queue-panel, .volume-control, input, select, textarea')) return;
+      e.preventDefault();
+      const unit = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1;
+      acc += e.deltaY * unit;
+      while (Math.abs(acc) >= 100) {
+        const step = acc > 0 ? 100 : -100;
+        acc -= step;
+        const data = wheelDataRef.current;
+        if (wheelAction === 'volume') {
+          const next = volumeAfterWheel(data.volume, step);
+          wheelDataRef.current = { ...data, volume: next };
+          p.setVolume(next);
+        } else {
+          const targetSec = wheelLineSeekTargetSec(
+            data.lines, p.getMediaTimeMs(), data.offsetMs, step,
+          );
+          if (targetSec !== null) p.seek(targetSec);
+        }
+      }
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+    // p 的方法引用稳定（useCallback），只随开关/动作重挂。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [p.fullscreen, wheelAction]);
   // 平滑填充时钟：rAF 每帧直读 audio.currentTime（getMediaTimeMs），
   // 不用墙钟插值——旧插值在 Hi-Res 卡顿时 audio 时间冻结、
   // 墙钟继续跑，锚点偏差 0.4s 才纠偏，填充抢跑覆盖完
@@ -385,7 +647,9 @@ export default function FullscreenPlayer() {
   }, [p.fullscreen]);
 
   void tick;
-  const tMs = p.getMediaTimeMs();
+  // 歌词时间偏移（第 2 批）：显示时间 = 媒体时间 + 偏移，
+  // 选行/逐字填充/点行跳转同一口径；音频进度不动。
+  const tMs = effectiveLyricTimeMs(p.getMediaTimeMs(), p.lyricTimeOffsetMs);
 
   useEffect(() => {
     setCoverRetry(0);
@@ -424,6 +688,16 @@ export default function FullscreenPlayer() {
     void api.qualities().then((q) => { setQualities(q.all); setAllQualities(q.all); }).catch(() => undefined);
   }, []);
 
+  // 切歌后旧海报作废：不然保存时文件名是新歌、海报是旧歌。
+  useEffect(() => {
+    posterBlobRef.current = null;
+    setPosterOpen(false);
+    setPosterState((st) => {
+      if (st.previewUrl) URL.revokeObjectURL(st.previewUrl);
+      return { status: 'idle', msg: '', previewUrl: '' };
+    });
+  }, [p.current?.id]);
+
   const lines = p.lyric?.lines ?? [];
   const activeIdx = activeLineIndex(lines, tMs);
   const resolvedOpt = allQualities.find((q) => q.value === p.qualityResolved);
@@ -436,7 +710,7 @@ export default function FullscreenPlayer() {
   const columnLayout = layout === 'ambience' || layout === 'petals' || layout === 'vinyl' || layout === 'minimal';
   useEffect(() => {
     if (!columnLayout || activeIdx < 0) return;
-    lineRefs.current.get(activeIdx)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    lineRefs.current.get(activeIdx)?.scrollIntoView({ behavior: p.reduceMotion ? 'auto' : 'smooth', block: 'center' });
   }, [activeIdx, columnLayout, layout]);
 
   if (!p.fullscreen || !p.current) return null;
@@ -451,6 +725,24 @@ export default function FullscreenPlayer() {
       {p.fullscreenLyricRoma && line.roma && <div className="lyric-sub">{line.roma}</div>}
       {p.fullscreenLyricTranslation && line.translation && <div className="lyric-sub">{line.translation}</div>}
     </>
+  );
+
+  // 合唱分色（默认关）：当前行高亮色按声部/交替取色，
+  // 下一行预告用它自己的声部色；关时 palette 原样。
+  const duetColorOf = (index: number, line?: LyricLine) => (
+    p.duetMode && line ? duetLineColor(index, line.voice, palette.accent) : undefined
+  );
+  const paletteFor = (index: number, line?: LyricLine): Palette => {
+    const c = duetColorOf(index, line);
+    return c ? { ...palette, accent: c } : palette;
+  };
+  const duetDim = (index: number, line?: LyricLine) => {
+    const c = duetColorOf(index, line);
+    return c ? `color-mix(in srgb, ${c} 62%, transparent)` : undefined;
+  };
+  // 点行跳转扣偏移：跳过去有效歌词时间正好到该句开头。
+  const seekLine = (line: LyricLine) => p.seek(
+    Math.max(0, (line.start - p.lyricTimeOffsetMs) / 1000),
   );
 
   const controls = (
@@ -484,7 +776,13 @@ export default function FullscreenPlayer() {
   );
   const meta = (
     <div className="fs-meta">
-      <h1>{song.name}</h1>
+      <h1
+        className="fs-song-name"
+        title="歌曲故事卡：作词/作曲/编曲/专辑/年份"
+        onClick={() => setStoryOpen(true)}
+      >
+        {song.name}
+      </h1>
       <p>{song.artist} · {song.album}</p>
     </div>
   );
@@ -507,9 +805,10 @@ export default function FullscreenPlayer() {
             style={layout === 'minimal' && !isActive ? { opacity: Math.max(0.38, 0.88 - dist * 0.1) } : undefined}
           >
             <SmoothLine
-              line={line} tMs={tMs} active={isActive} palette={palette}
+              line={line} tMs={tMs} active={isActive} palette={paletteFor(i, line)}
+              color={isActive ? undefined : duetDim(i, line)}
               className={`lyric-line ${isActive ? 'active' : ''}`}
-              onClick={() => p.seek(line.start / 1000)}
+              onClick={() => seekLine(line)}
               sub={subFor(line)}
             />
           </div>
@@ -527,7 +826,7 @@ export default function FullscreenPlayer() {
   );
   // 律动条开关（七版式通用）：关时保留同高占位，布局不跳。
   const spectrum = () => (p.fullscreenSpectrum
-    ? <Spectrum playing={p.playing} palette={palette} />
+    ? <Spectrum playing={p.playing && !p.reduceMotion} palette={palette} />
     : <div className="fs-spectrum fs-spectrum-off" aria-hidden="true" />);
 
   let body: ReactNode = null;
@@ -583,14 +882,14 @@ export default function FullscreenPlayer() {
           {!p.lyricLoading && lines.length === 0 && <p className="lyric-empty">这首歌没有歌词</p>}
           {activeLine && (
             <SmoothLine
-              line={activeLine} tMs={tMs} active palette={palette}
+              line={activeLine} tMs={tMs} active palette={paletteFor(activeIdx, activeLine)}
               className="fs-bigline-current"
-              onClick={() => p.seek(activeLine.start / 1000)}
+              onClick={() => seekLine(activeLine)}
               sub={subFor(activeLine)}
             />
           )}
           {nextLine && (
-            <div className="fs-bigline-next" onClick={() => p.seek(nextLine.start / 1000)}>
+            <div className="fs-bigline-next" style={{ color: duetColorOf(activeIdx + 1, nextLine) }} onClick={() => seekLine(nextLine)}>
               {nextLine.text}
             </div>
           )}
@@ -654,7 +953,7 @@ export default function FullscreenPlayer() {
             {progress}
           </div>
           <div className="fs-vertical">
-            <SilverDust playing={p.playing} />
+            <SilverDust playing={p.playing && !p.reduceMotion} />
             {p.lyricLoading && <p className="lyric-empty">歌词加载中…</p>}
             {!p.lyricLoading && lines.length === 0 && <p className="lyric-empty">这首歌没有歌词</p>}
             {translationChars.length > 0 && (
@@ -688,7 +987,7 @@ export default function FullscreenPlayer() {
               <div
                 className="fs-vcol lead"
                 style={{ fontSize: mainFont }}
-                onClick={() => p.seek(activeLine.start / 1000)}
+                onClick={() => seekLine(activeLine)}
               >
                 {charStates.map((c, i) => {
                   const clip = fsFillClip(fsCharFillFrac(tMs, c.start, c.end), 'y', 14);
@@ -705,7 +1004,7 @@ export default function FullscreenPlayer() {
                         className="fs-vchar-top"
                         aria-hidden="true"
                         style={{
-                          color: palette.accent,
+                          color: duetColorOf(activeIdx, activeLine) ?? palette.accent,
                           clipPath: clip.clipPath,
                           WebkitMaskImage: clip.maskImage,
                           maskImage: clip.maskImage,
@@ -714,7 +1013,7 @@ export default function FullscreenPlayer() {
                         {c.ch}
                       </span>
                       {c.state === 'current' && (
-                        <span className="fs-vbadge" style={{ color: palette.accent }}><BadgeMoon /></span>
+                        <span className="fs-vbadge" style={{ color: duetColorOf(activeIdx, activeLine) ?? palette.accent }}><BadgeMoon /></span>
                       )}
                     </span>
                   );
@@ -722,7 +1021,7 @@ export default function FullscreenPlayer() {
               </div>
             )}
             {nextChars.length > 0 && (
-              <div className="fs-vcol next" style={{ fontSize: nextFont }}>
+              <div className="fs-vcol next" style={{ fontSize: nextFont, color: duetColorOf(activeIdx + 1, nextLine) }}>
                 {nextChars.map((ch, i) => <span key={i}>{ch}</span>)}
               </div>
             )}
@@ -758,9 +1057,10 @@ export default function FullscreenPlayer() {
                 return cur ? (
                   <SmoothLine
                     key="current"
-                    line={cur} tMs={tMs} active={!!activeLine} palette={palette}
+                    line={cur} tMs={tMs} active={!!activeLine}
+                    palette={paletteFor(activeLine ? activeIdx : 0, cur)}
                     className="fs-film-current"
-                    onClick={() => p.seek(cur.start / 1000)}
+                    onClick={() => seekLine(cur)}
                     sub={subFor(cur)}
                   />
                 ) : <div key="current" className="fs-film-current empty" aria-hidden="true" />;
@@ -769,7 +1069,8 @@ export default function FullscreenPlayer() {
                 <div
                   key={i}
                   className={`fs-film-side ${Math.abs(i - 2) === 2 ? 'far' : ''}`}
-                  onClick={() => p.seek(line.start / 1000)}
+                  style={{ color: i > 2 ? duetColorOf(activeIdx + (i - 2), line) : duetDim(activeIdx + (i - 2), line) }}
+                  onClick={() => seekLine(line)}
                 >
                   {line.text}
                 </div>
@@ -798,18 +1099,18 @@ export default function FullscreenPlayer() {
             ))}
           </div>
           <div className="fs-wordsea-center">
-            {prevLine && <div className="fs-wordsea-side" onClick={() => p.seek(prevLine.start / 1000)}>{prevLine.text}</div>}
+            {prevLine && <div className="fs-wordsea-side" style={{ color: duetDim(activeIdx - 1, prevLine) }} onClick={() => seekLine(prevLine)}>{prevLine.text}</div>}
             {p.lyricLoading && <p className="lyric-empty">歌词加载中…</p>}
             {!p.lyricLoading && lines.length === 0 && <p className="lyric-empty">这首歌没有歌词</p>}
             {activeLine && (
               <SmoothLine
-                line={activeLine} tMs={tMs} active palette={palette}
+                line={activeLine} tMs={tMs} active palette={paletteFor(activeIdx, activeLine)}
                 className="fs-wordsea-current"
-                onClick={() => p.seek(activeLine.start / 1000)}
+                onClick={() => seekLine(activeLine)}
                 sub={subFor(activeLine)}
               />
             )}
-            {nextLine && <div className="fs-wordsea-side" onClick={() => p.seek(nextLine.start / 1000)}>{nextLine.text}</div>}
+            {nextLine && <div className="fs-wordsea-side" style={{ color: duetColorOf(activeIdx + 1, nextLine) }} onClick={() => seekLine(nextLine)}>{nextLine.text}</div>}
           </div>
         </div>
         {spectrum()}
@@ -848,18 +1149,18 @@ export default function FullscreenPlayer() {
             ))}
           </div>
           <div className="fs-lightriver-center">
-            {prevLine && <div className="fs-lightriver-side" onClick={() => p.seek(prevLine.start / 1000)}>{prevLine.text}</div>}
+            {prevLine && <div className="fs-lightriver-side" style={{ color: duetDim(activeIdx - 1, prevLine) }} onClick={() => seekLine(prevLine)}>{prevLine.text}</div>}
             {p.lyricLoading && <p className="lyric-empty">歌词加载中…</p>}
             {!p.lyricLoading && lines.length === 0 && <p className="lyric-empty">这首歌没有歌词</p>}
             {activeLine && (
               <SmoothLine
-                line={activeLine} tMs={tMs} active palette={palette}
+                line={activeLine} tMs={tMs} active palette={paletteFor(activeIdx, activeLine)}
                 className="fs-lightriver-current"
-                onClick={() => p.seek(activeLine.start / 1000)}
+                onClick={() => seekLine(activeLine)}
                 sub={subFor(activeLine)}
               />
             )}
-            {nextLine && <div className="fs-lightriver-side" onClick={() => p.seek(nextLine.start / 1000)}>{nextLine.text}</div>}
+            {nextLine && <div className="fs-lightriver-side" style={{ color: duetColorOf(activeIdx + 1, nextLine) }} onClick={() => seekLine(nextLine)}>{nextLine.text}</div>}
           </div>
         </div>
         {spectrum()}
@@ -867,29 +1168,15 @@ export default function FullscreenPlayer() {
       </>
     );
   } else if (layout === 'bubble') {
-    // 181 和声气泡·关键字：聊天气泡错落，圈里放该句最
-    // 戳人的一个字（当前句大圈呼吸），歌名/歌手/专辑顶部。
-    const bubbleRow = (line: LyricLine | undefined, kind: 'prev' | 'current' | 'next') => {
-      if (!line) return <div className={`fs-bubble-row ${kind} empty`} aria-hidden="true" />;
-      const circle = (
-        <span className={`fs-bubble-key ${kind}`} aria-hidden="true">{fsKeywordChar(line.text)}</span>
-      );
-      const bubble = kind === 'current' ? (
-        <SmoothLine
-          line={line} tMs={tMs} active palette={palette}
-          className="fs-bubble-text current"
-          onClick={() => p.seek(line.start / 1000)}
-          sub={subFor(line)}
-        />
-      ) : (
-        <div className="fs-bubble-text" onClick={() => p.seek(line.start / 1000)}>{line.text}</div>
-      );
-      return (
-        <div className={`fs-bubble-row ${kind}`}>
-          {kind === 'current' ? <>{bubble}{circle}</> : <>{circle}{bubble}</>}
-        </div>
-      );
-    };
+    // 568 浮生若梦·聊天气泡群唱（captain 定）：一句一气泡
+    // 左右随机接唱，头像圆圈放本句唱得最久的重音字，气泡
+    // 外侧旁标该句开始时间 mm:ss，逐字点亮（未唱淡白、唱
+    // 过白亮高亮），旧气泡上滚淡出，同屏最近 5 句。
+    const center = activeIdx >= 0 ? activeIdx : 0;
+    // 长句自适应：全长句时收可见句数+缩字号，当前句不被挤裁。
+    const bubbleFit = fsBubbleFit(lines.slice(Math.max(0, center - 4), center + 1).map((l) => [...l.text].length));
+    const chatLines = lines.map((line, i) => ({ line, i })).filter(({ i }) => i <= center && i > center - bubbleFit.visible);
+    const singerColors = ['#8fd8ff', '#ffb3c8', '#c9b8ff', '#ffd9a0'];
     body = (
       <>
         <div className="fs-bubble">
@@ -900,10 +1187,39 @@ export default function FullscreenPlayer() {
           {p.lyricLoading && <p className="lyric-empty">歌词加载中…</p>}
           {!p.lyricLoading && lines.length === 0 && <p className="lyric-empty">这首歌没有歌词</p>}
           {lines.length > 0 && (
-            <div className="fs-bubble-rows">
-              {bubbleRow(prevLine, 'prev')}
-              {bubbleRow(activeLine ?? nextLine, 'current')}
-              {bubbleRow(activeLine ? nextLine : lines[1], 'next')}
+            <div className="fs-bubble-rows" style={{ ['--fs-bubble-fit' as string]: bubbleFit.fontScale } as React.CSSProperties}>
+              {chatLines.map(({ line, i }) => {
+                const side = fsBubbleSide(i, line.start);
+                const isCurrent = i === activeIdx;
+                const rowsBack = center - i;
+                const units = timedLyricUnits(line.words.length ? line.words : [{ start: line.start, end: line.end, text: line.text }], true);
+                const pal = paletteFor(i, line);
+                return (
+                  <div key={i} className={`fs-bubble-row ${side} ${isCurrent ? 'current' : ''}`}
+                    style={{ opacity: Math.max(0.25, 1 - rowsBack * 0.22) }}>
+                    <span className="fs-bubble-avatar" aria-hidden="true"
+                      style={{ borderColor: singerColors[i % 4], color: singerColors[i % 4] }}>
+                      {fsStressedChar(line)}
+                    </span>
+                    <div className={`fs-bubble-text ${side} ${isCurrent ? 'current' : ''}`} onClick={() => seekLine(line)}>
+                      {units.map((u, j) => {
+                        const prog = !isCurrent ? 1 : Math.max(0, Math.min(1, (tMs - u.start) / Math.max(1, u.end - u.start)));
+                        const singing = isCurrent && tMs >= u.start && tMs < u.end;
+                        return (
+                          <span key={j} className="fs-bubble-unit" style={{
+                            color: prog > 0.02 ? pal.accent : pal.body,
+                            opacity: 0.34 + 0.66 * prog,
+                            fontWeight: prog > 0.02 ? 700 : 500,
+                            transform: singing ? `scale(${1 + 0.16 * Math.sin(prog * Math.PI)})` : undefined,
+                          }}>{u.text === ' ' ? '\u00a0' : u.text}</span>
+                        );
+                      })}
+                      {isCurrent && subFor(line)}
+                    </div>
+                    <span className="fs-bubble-time">{fsBubbleTimeLabel(line.start)}</span>
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>
@@ -945,7 +1261,7 @@ export default function FullscreenPlayer() {
             {!p.lyricLoading && lines.length === 0 && <p className="lyric-empty">这首歌没有歌词</p>}
             {lines.length > 0 && (
               <div className="fs-tilt-plane">
-                {tiltLines.map(({ line, i }) => {
+                {tiltLines.map(({ line, i }, pos) => {
                   const dist = Math.abs(i - center);
                   const isActive = i === activeIdx;
                   return (
@@ -958,11 +1274,15 @@ export default function FullscreenPlayer() {
                       }}
                     >
                       <SmoothLine
-                        line={line} tMs={tMs} active={isActive} palette={palette}
+                        line={line} tMs={tMs} active={isActive} palette={paletteFor(i, line)}
+                        color={isActive ? undefined : duetDim(i, line)}
                         className={`fs-tilt-text ${isActive ? 'active' : ''}`}
-                        onClick={() => p.seek(line.start / 1000)}
+                        onClick={() => seekLine(line)}
                         sub={isActive ? subFor(line) : undefined}
                       />
+                      {pos === tiltLines.length - 1 && (
+                        <div className="fs-tilt-reflection" aria-hidden="true">{line.text}</div>
+                      )}
                     </div>
                   );
                 })}
@@ -989,7 +1309,7 @@ export default function FullscreenPlayer() {
             {!p.lyricLoading && lines.length === 0 && <p className="lyric-empty">这首歌没有歌词</p>}
             {lines.length > 0 && (
               <div className="fs-tiltmirror-plane">
-                {mirrorLines.map(({ line, i }) => {
+                {mirrorLines.map(({ line, i }, pos) => {
                   const dist = Math.abs(i - center);
                   const isActive = i === activeIdx;
                   return (
@@ -1002,11 +1322,15 @@ export default function FullscreenPlayer() {
                       }}
                     >
                       <SmoothLine
-                        line={line} tMs={tMs} active={isActive} palette={palette}
+                        line={line} tMs={tMs} active={isActive} palette={paletteFor(i, line)}
+                        color={isActive ? undefined : duetDim(i, line)}
                         className={`fs-tilt-text ${isActive ? 'active' : ''}`}
-                        onClick={() => p.seek(line.start / 1000)}
+                        onClick={() => seekLine(line)}
                         sub={isActive ? subFor(line) : undefined}
                       />
+                      {pos === mirrorLines.length - 1 && (
+                        <div className="fs-tilt-reflection" aria-hidden="true">{line.text}</div>
+                      )}
                     </div>
                   );
                 })}
@@ -1025,6 +1349,32 @@ export default function FullscreenPlayer() {
           </div>
         </div>
         {spectrum()}
+      </>
+    );
+  } else if (FS_NEW_LAYOUTS.includes(layout) || FS_PERSPECTIVE_LAYOUTS.includes(layout)) {
+    // 新版式+透视四版（captain 2026-12-15 定型）：逐字动画，
+    // 译文底部小字，巨字水印浓度设置可调。
+    body = (
+      <>
+        {p.lyricLoading && <p className="lyric-empty">歌词加载中…</p>}
+        {!p.lyricLoading && lines.length === 0 && <p className="lyric-empty">这首歌没有歌词</p>}
+        {lines.length > 0 && (
+          <FullscreenNewLayout
+            layout={layout}
+            line={activeLine ?? nextLine}
+            prevLine={activeLine ? prevLine : undefined}
+            nextLine={activeLine ? nextLine : lines[1]}
+            lineIndex={activeIdx >= 0 ? activeIdx : 0}
+            tMs={tMs}
+            palette={paletteFor(activeIdx >= 0 ? activeIdx : 0, activeLine ?? nextLine)}
+            nextColor={duetColorOf(activeLine ? activeIdx + 1 : 1, activeLine ? nextLine : lines[1])}
+            watermarkOpacity={p.fullscreenWatermark}
+            sub={activeLine ? subFor(activeLine) : undefined}
+            onSeek={() => { const l = activeLine ?? nextLine; if (l) seekLine(l); }}
+          />
+        )}
+        {spectrum()}
+        {bottomBar}
       </>
     );
   } else if (layout === 'scatter') {
@@ -1047,8 +1397,8 @@ export default function FullscreenPlayer() {
               style={{ left: `${pos.x}%`, top: `${pos.y}%`, maxWidth: `${96 - pos.x}%` }}
             >
               <ScatterLine
-                line={cur} tMs={tMs} active={activeIdx >= 0} palette={palette}
-                onClick={() => p.seek(cur.start / 1000)}
+                line={cur} tMs={tMs} active={activeIdx >= 0} palette={paletteFor(curIdx, cur)}
+                onClick={() => seekLine(cur)}
                 sub={subFor(cur)}
               />
             </div>
@@ -1075,15 +1425,22 @@ export default function FullscreenPlayer() {
   const customBg = p.fullscreenBgEnabled && !!fsBgUrl;
   // 172/173/181 定版深底，不叠封面模糊（效果图原样）；
   // 自定义背景/透明度仍照常作用。
-  const plainBg = layout === 'minimal' || layout === 'karaoke' || layout === 'wordsea' || layout === 'lightriver' || layout === 'bubble' || layout === 'scatter';
+  const plainBg = layout === 'minimal' || layout === 'karaoke' || layout === 'wordsea' || layout === 'lightriver' || layout === 'bubble' || layout === 'scatter' || FS_NEW_LAYOUTS.includes(layout) || FS_PERSPECTIVE_LAYOUTS.includes(layout);
   const bgLayerStyle = {
     // 自定义背景启用时替代版式渐变+封面模糊；透明度滑杆
     // 同样作用于它（0% 全透看桌面），装饰层在其上不变。
     background: customBg ? 'transparent'
       : layout === 'wordsea' ? 'linear-gradient(160deg, #1b1838 0%, #100e26 78%)'
       : layout === 'lightriver' ? 'linear-gradient(180deg, #061426 0%, #030b18 78%)'
-      : layout === 'bubble' ? 'linear-gradient(180deg, #16222f 0%, #0d1620 78%)'
+      : layout === 'bubble' ? 'radial-gradient(ellipse 90% 80% at 50% 42%, #282040 0%, #0f0c1c 78%)'
       : layout === 'scatter' ? 'linear-gradient(160deg, #0a1226 0%, #05070f 78%)'
+      : layout === 'starletter' ? 'linear-gradient(160deg, #141a36 0%, #0a0e22 78%)'
+      : layout === 'rainpoem' ? 'linear-gradient(180deg, #12202e 0%, #0a141f 78%)'
+      : layout === 'fallflower' ? 'linear-gradient(160deg, #241428 0%, #120a18 78%)'
+      : layout === 'deepspace' ? 'radial-gradient(ellipse 90% 80% at 50% 45%, #1c2448 0%, #05070f 78%)'
+      : layout === 'starcluster' ? 'radial-gradient(ellipse 90% 80% at 50% 45%, #262052 0%, #070818 78%)'
+      : layout === 'twilightrise' ? 'radial-gradient(ellipse 90% 80% at 50% 45%, #3a2040 0%, #0d0814 78%)'
+      : layout === 'tidedust' ? 'radial-gradient(ellipse 90% 80% at 50% 45%, #14303e 0%, #050d12 78%)'
       : layout === 'karaoke' ? 'radial-gradient(ellipse 58% 52% at 50% 46%, #3a2a14 0%, #171008 52%, #070503 100%)'
       : layout === 'minimal' ? '#050507'
       : `linear-gradient(160deg, ${colors.primary} 0%, ${colors.dark} 78%)`,
@@ -1106,6 +1463,293 @@ export default function FullscreenPlayer() {
     '--fs-lyric-x': `${p.fullscreenLyricOffset.x}px`,
     '--fs-lyric-y': `${p.fullscreenLyricOffset.y}px`,
   } as CSSProperties;
+
+  // 导出歌词视频：离屏 canvas 按当前版式/装饰/背景/歌词
+  // 重绘录制（DOM 录不了），音频轨从播放器抓流混入；
+  // 录制中显示进度可取消，完成提示保存路径。暂停时不录
+  // （画面和声音都会静止），先让 captain 按播放。
+  const startExport = async () => {
+    if (exportState.status !== 'idle') return;
+    if (!p.playing) {
+      setExportState({ status: 'idle', frac: 0, msg: '先播放歌曲再导出，录制的是接下来这段时间' });
+      return;
+    }
+    if (!lines.length) {
+      setExportState({ status: 'idle', frac: 0, msg: '这首歌没有歌词，无法导出歌词视频' });
+      return;
+    }
+    // 从高潮段开始录：先按歌词重复估算算片段计划，估算
+    // 不出直接明说不录，不静默改录当前进度冒充高潮片段。
+    const clipPlan = exportStartMode === 'climax'
+      ? planClimaxExportClip(
+        estimateClimaxSegments(lines, p.duration), tMs / 1000, p.duration, exportDur,
+      )
+      : null;
+    if (exportStartMode === 'climax' && !clipPlan) {
+      setExportState({
+        status: 'idle', frac: 0,
+        msg: '这首歌没估算出可录的高潮段（歌词重复估算不出，或高潮段离结尾太近），未录制；可改「从当前进度」录',
+      });
+      return;
+    }
+    const ctrl = new AbortController();
+    exportAbortRef.current = ctrl;
+    setExportState({
+      status: 'recording', frac: 0,
+      msg: clipPlan ? `正在跳到高潮段 ${formatDuration(clipPlan.startSec)}（歌词重复估算）…` : '',
+    });
+    let bgVideo: HTMLVideoElement | null = null;
+    try {
+      // 背景图：自定义背景优先，其次封面（版式不用封面底时不带）；
+      // 加载失败/CORS 不通就退版式渐变底，提示里明说。
+      let bgImage: CanvasImageSource | null = null;
+      let bgNote = '';
+      const bgSrc = customBg ? fsBgUrl : !plainBg ? coverSrc : '';
+      if (bgSrc) {
+        try {
+          if (customBg && p.fullscreenBgType === 'video') {
+            bgVideo = document.createElement('video');
+            bgVideo.crossOrigin = 'anonymous';
+            bgVideo.muted = true; bgVideo.loop = true; bgVideo.playsInline = true;
+            bgVideo.src = bgSrc;
+            await bgVideo.play();
+            bgImage = bgVideo;
+          } else {
+            bgImage = await new Promise<HTMLImageElement>((resolve, reject) => {
+              const img = new Image();
+              img.crossOrigin = 'anonymous';
+              img.onload = () => resolve(img);
+              img.onerror = () => reject(new Error('背景图加载失败'));
+              img.src = bgSrc;
+            });
+          }
+        } catch {
+          bgImage = null;
+          bgNote = '背景图没带上（加载失败），已用版式渐变底；';
+        }
+      }
+      const size = exportVideoSize(exportAspect);
+      const canvas = document.createElement('canvas');
+      const renderer = new LyricVideoRenderer(canvas, {
+        ...size,
+        layout,
+        decor: p.fullscreenDecor,
+        decorScale: fsDecorDensityScale(p.fullscreenDecorDensity),
+        lines,
+        getTimeMs: () => effectiveLyricTimeMs(p.getMediaTimeMs(), p.lyricTimeOffsetMs),
+        bodyColor: palette.body,
+        accentColor: palette.accent,
+        watermark: p.fullscreenWatermark,
+        fontFamily: dlFontFamily(p.fullscreenLyricStyle.font),
+        showTranslation: p.fullscreenLyricTranslation,
+        showRoma: p.fullscreenLyricRoma,
+        title: song.name,
+        artist: song.artist,
+        bgImage,
+        bgOpacity: p.fullscreenOpacity / 100,
+      });
+      // 高潮片段：画面备好后再 seek 到段首（扣歌词偏移，
+      // 与点行跳转同口径），等播放位置跟上才开录；3 秒
+      // 没跟上明说失败，不录错片段。等待中可取消。
+      if (clipPlan) {
+        const seekTarget = Math.max(0, (clipPlan.startSec * 1000 - p.lyricTimeOffsetMs) / 1000);
+        p.seek(seekTarget);
+        const deadline = Date.now() + 3000;
+        let landed = false;
+        while (Date.now() < deadline) {
+          if (ctrl.signal.aborted) throw new Error('已取消导出');
+          await new Promise((r) => setTimeout(r, 60));
+          const t = p.getMediaTimeMs() / 1000;
+          if (t >= seekTarget - 0.75 && t <= seekTarget + 1.5) { landed = true; break; }
+        }
+        if (!landed) {
+          throw new Error('已跳向高潮段，但播放位置 3 秒内没跟上（可能在缓冲），未开始录制；请重试，或改「从当前进度」录');
+        }
+        setExportState({ status: 'recording', frac: 0, msg: '' });
+      }
+      const result = await recordLyricVideo({
+        renderer, canvas,
+        durationSec: clipPlan ? clipPlan.durationSec : exportDur,
+        audioStream: p.getExportAudioStream(),
+        onProgress: (frac) => setExportState((st) => (
+          st.status === 'recording' ? { ...st, frac } : st
+        )),
+        signal: ctrl.signal,
+      });
+      setExportState({ status: 'saving', frac: 1, msg: '保存中…' });
+      const saved = await api.saveExportVideo(
+        result.blob, exportVideoFilename(song.artist, song.name, result.ext),
+      );
+      setExportState({
+        status: 'idle', frac: 0,
+        msg: `已保存：${saved.path}（${clipPlan ? `高潮片段 ${formatDuration(clipPlan.startSec)} 起录 ${clipPlan.durationSec} 秒，${clipPlan.note}；` : ''}${exportLayoutNote(layout)}${result.hasAudio ? '，带音频' : '，没抓到音频轨，只有画面'}${bgNote ? `；${bgNote}` : ''}）`,
+      });
+    } catch (e) {
+      setExportState({
+        status: 'idle', frac: 0,
+        msg: e instanceof Error ? e.message : '导出失败',
+      });
+    } finally {
+      bgVideo?.pause();
+      exportAbortRef.current = null;
+    }
+  };
+
+  // 歌词海报：定格当前句（没唱到第一句时用下一句并明说），
+  // canvas 画封面+歌词+歌名歌手，预览后保存/复制。
+  const makePoster = async () => {
+    const line = activeLine ?? nextLine;
+    if (!line?.text.trim()) {
+      setPosterState({ status: 'idle', msg: '这首歌没有歌词，做不了歌词海报', previewUrl: '' });
+      return;
+    }
+    posterLineRef.current = line.text;
+    setPosterState((st) => ({ ...st, status: 'making', msg: '生成中…' }));
+    try {
+      let cover: CanvasImageSource | null = null;
+      let coverCleanup: (() => void) | null = null;
+      let coverNote = '';
+      // coverSrc 可能因显示重试失败被清掉，但歌本身有封面：
+      // 重新拼代理地址取图，不因显示层失败就放弃海报封面。
+      const coverUrl = coverSrc || (song.cover ? await api.coverUrl(song.cover) : '');
+      if (coverUrl) {
+        try {
+          const loaded = await loadPosterCover(coverUrl);
+          cover = loaded.img;
+          coverCleanup = loaded.cleanup;
+        } catch (e) {
+          cover = null;
+          coverNote = `封面没带上（${e instanceof Error ? e.message : '加载失败'}），海报用了占位图；`;
+        }
+      } else {
+        coverNote = '这首歌没有封面，海报用了占位图；';
+      }
+      // 海报带当前装饰真版定格一帧（decorDraw 共用绘制，
+      // 密度同全屏）；素心空集不画，提示里写明带了什么。
+      const decorNote = p.fullscreenDecor.length
+        ? `带当前装饰：${p.fullscreenDecor.map((id) => FS_DECORS.find((d) => d.id === id)?.label ?? id).join('、')}`
+        : '当前素心无装饰';
+      const canvas = document.createElement('canvas');
+      drawLyricPoster(canvas, {
+        line: line.text,
+        translation: p.fullscreenLyricTranslation ? line.translation : undefined,
+        name: song.name,
+        artist: song.artist,
+        album: song.album,
+        cover,
+        primary: colors.primary,
+        dark: colors.dark,
+        accent: palette.accent,
+        fontFamily: dlFontFamily(p.fullscreenLyricStyle.font),
+        decor: p.fullscreenDecor,
+        decorScale: fsDecorDensityScale(p.fullscreenDecorDensity),
+      });
+      let blob: Blob | null = null;
+      try {
+        blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+      } catch {
+        blob = null; // canvas 被跨域封面污染时 toBlob 抛 SecurityError
+      }
+      if (!blob && cover) {
+        // 退路：不用封面重画占位版，预览/保存/复制照常可用，明说原因。
+        coverNote = '封面跨域带不上，海报用了占位图；';
+        drawLyricPoster(canvas, {
+          line: line.text,
+          translation: p.fullscreenLyricTranslation ? line.translation : undefined,
+          name: song.name, artist: song.artist, album: song.album,
+          cover: null, primary: colors.primary, dark: colors.dark,
+          accent: palette.accent, fontFamily: dlFontFamily(p.fullscreenLyricStyle.font),
+          decor: p.fullscreenDecor,
+          decorScale: fsDecorDensityScale(p.fullscreenDecorDensity),
+        });
+        blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+      }
+      coverCleanup?.();
+      if (!blob) throw new Error('海报图片生成失败（canvas 转 PNG 失败）');
+      posterBlobRef.current = blob;
+      setPosterState((st) => {
+        if (st.previewUrl) URL.revokeObjectURL(st.previewUrl);
+        return {
+          status: 'ready',
+          previewUrl: canvas.toDataURL('image/png'),
+          msg: `${activeLine ? '已定格当前句' : '还没唱到第一句，已用第一句'}：${line.text}（${decorNote}${coverNote ? `；${coverNote}` : ''}）`,
+        };
+      });
+    } catch (e) {
+      setPosterState({
+        status: 'idle', previewUrl: '',
+        msg: e instanceof Error ? e.message : '海报生成失败',
+      });
+    }
+  };
+
+  const savePoster = async () => {
+    const blob = posterBlobRef.current;
+    if (!blob) { setPosterState((st) => ({ ...st, msg: '先生成海报再保存' })); return; }
+    const filename = posterFilename(song.artist, song.name);
+    try {
+      const saved = await api.savePosterPng(blob, filename);
+      setPosterState((st) => ({ ...st, msg: `已保存 PNG：${saved.path}` }));
+    } catch (e) {
+      // sidecar 落盘失败退浏览器下载，并明说走了退路。
+      try {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        a.click();
+        URL.revokeObjectURL(url);
+        setPosterState((st) => ({
+          ...st,
+          msg: `存下载目录失败（${e instanceof Error ? e.message : '未知错误'}），已改走浏览器下载`,
+        }));
+      } catch {
+        setPosterState((st) => ({
+          ...st,
+          msg: `保存失败：${e instanceof Error ? e.message : '未知错误'}`,
+        }));
+      }
+    }
+  };
+
+  const copyPoster = async () => {
+    const blob = posterBlobRef.current;
+    if (!blob) { setPosterState((st) => ({ ...st, msg: '先生成海报再复制' })); return; }
+    const result = await copyPngToClipboard(blob);
+    setPosterState((st) => ({
+      ...st,
+      msg: result.ok
+        ? '海报图片已复制到剪贴板，可直接粘贴'
+        : `复制图片失败：${result.error ?? '未知错误'}。可以先保存 PNG 再发`,
+    }));
+  };
+
+  // 复制一句：当前句 + 歌名歌手，失败明说。
+  const copyCurrentLine = async () => {
+    if (!lines.length) { showFsToast('这首歌没有歌词，没法复制'); return; }
+    if (!activeLine?.text.trim()) { showFsToast('还没唱到第一句，等唱到再复制'); return; }
+    const result = await copyTextToClipboard(
+      formatLyricShare(activeLine.text, song.name, song.artist),
+    );
+    showFsToast(result.ok
+      ? `已复制：${activeLine.text}`
+      : `复制失败：${result.error ?? '未知错误'}`);
+  };
+
+  // 高潮段一键跳：复用进度条的歌词重复估算，跳下一段起点；
+  // 过了最后一段绕回第一段并明说，估算不出也明说。
+  const jumpNextClimax = () => {
+    const segments = estimateClimaxSegments(lines, p.duration);
+    const next = nextClimaxStart(segments, p.currentTime);
+    if (!next) {
+      showFsToast('这首歌没估算出高潮段（歌词重复估算），没法跳');
+      return;
+    }
+    p.seek(next.start);
+    showFsToast(next.wrapped
+      ? `后面没有高潮段了，已回到第一段 ${formatDuration(next.start)}（歌词重复估算）`
+      : `已跳到高潮段 ${formatDuration(next.start)}（歌词重复估算）`);
+  };
 
   // 顶栏可自定义（captain 定）：常用按钮留在顶栏，其余收进
   // 「更多」菜单；菜单里勾选决定谁留在顶栏，存设置重启恢复。
@@ -1141,29 +1785,232 @@ export default function FullscreenPlayer() {
           </span></>) },
     { id: 'layout', label: '版式', node: (<><span className="fs-layout-wrap">
             <button
-              className={`icon-btn light sm ${menuOpen ? 'active' : ''}`}
-              title="切换全屏版式"
+              className={`icon-btn light sm ${menuOpen || layoutRandomMode ? 'active' : ''}`}
+              title={layoutRandomMode
+                ? `切换全屏版式（版式随机开：本首「${layoutLabelOf(layout)}」，不改歌曲记忆）`
+                : '切换全屏版式'}
               onClick={() => { const v = !menuOpen; closeMenus(true); setMenuOpen(v); }}
             >
-              版式
+              {layoutRandomMode ? '版式·随机' : '版式'}
             </button>
             {menuOpen && (
               <>
                 <span className="fs-layout-overlay" onClick={() => setMenuOpen(false)} />
-                <span className="fs-layout-menu">
-                  {FS_LAYOUTS.map((l) => (
-                    <button
-                      key={l.id}
-                      className={l.id === layout ? 'active' : ''}
-                      onClick={() => { p.setFullscreenLayout(l.id); setMenuOpen(false); }}
-                    >
-                      {l.id === layout ? '✓ ' : ''}{l.label}
-                    </button>
-                  ))}
+                <span className="fs-layout-menu fs-layout-grid-menu">
+                  <button
+                    className={layoutRandomMode ? 'active' : ''}
+                    aria-pressed={layoutRandomMode}
+                    title="版式随机：每切一首随机抽一个版式显示，不改歌曲记忆"
+                    onClick={toggleLayoutRandomMode}
+                  >
+                    {layoutRandomMode ? '✓ ' : ''}版式随机：{layoutRandomMode ? '开' : '关'}
+                  </button>
+                  <span className="fs-color-title">
+                    {layoutRandomMode
+                      ? `本首随机抽到「${layoutLabelOf(layout)}」，原本版式「${layoutLabelOf(p.fullscreenLayout)}」；每切一首重抽，不改歌曲记忆/全局版式，关随机恢复原版式。手动选版式或套预设会关随机；按 L 换一个随机版式。本次打开期间有效，重启失效。`
+                      : '开后每切一首从全部版式随机抽一个显示（只影响全屏，桌面歌词不跟），不改歌曲记忆/全局版式；本次打开期间有效，重启失效。'}
+                  </span>
+                  <span className="fs-layout-grid">
+                  {orderedFsLayouts(p.layoutFavorites, p.layoutRecent).map((l) => {
+                    const fav = p.layoutFavorites.includes(l.id);
+                    const recent = !fav && p.layoutRecent.includes(l.id);
+                    return (
+                      <span key={l.id} className="fs-layout-card-wrap">
+                        <button
+                          className={`fs-layout-card ${l.id === layout ? 'active' : ''}`}
+                          title={`${l.label}${fav ? '（已收藏）' : recent ? '（最近使用）' : ''}`}
+                          onClick={() => {
+                            // 手动选版式即关随机，选的版式照常记入这首歌。
+                            if (layoutRandomMode) { setLayoutRandomMode(false); setLayoutRandomPick(null); }
+                            p.setFullscreenLayout(l.id); setMenuOpen(false);
+                          }}
+                        >
+                          <LayoutPreview layout={l.id} />
+                          <span>{l.id === layout ? '✓ ' : ''}{l.label}{recent ? ' · 最近' : ''}</span>
+                        </button>
+                        <button
+                          className={`fs-layout-star ${fav ? 'active' : ''}`}
+                          title={fav ? `取消收藏「${l.label}」` : `收藏「${l.label}」（收藏排在菜单前面）`}
+                          aria-label={fav ? `取消收藏${l.label}` : `收藏${l.label}`}
+                          aria-pressed={fav}
+                          onClick={() => p.toggleLayoutFavorite(l.id)}
+                        >
+                          {fav ? '★' : '☆'}
+                        </button>
+                      </span>
+                    );
+                  })}
+                  </span>
+                  <span className="fs-color-title">点右上角星标收藏版式；收藏与最近使用排在前面</span>
+                  <span className="fs-color-title">巨字水印浓度 · {p.fullscreenWatermark}%</span>
+                  <input
+                    type="range" min={0} max={60} step={2} value={p.fullscreenWatermark}
+                    className="fs-opacity-range" title="巨字水印浓度（新版式）"
+                    onChange={(e) => p.setFullscreenWatermark(parseInt(e.target.value, 10))}
+                  />
                 </span>
               </>
             )}
           </span></>) },
+    { id: 'preset', label: '氛围预设', node: (<><span className="fs-layout-wrap">
+            <button
+              className={`icon-btn light sm ${presetOpen ? 'active' : ''}`}
+              title="氛围预设：版式+装饰+背景+双色一键套用"
+              onClick={() => { const v = !presetOpen; closeMenus(true); setPresetOpen(v); }}
+            >
+              预设
+            </button>
+            {presetOpen && (
+              <>
+                <span className="fs-layout-overlay" onClick={() => setPresetOpen(false)} />
+                <span className="fs-layout-menu fs-preset-menu">
+                  <span className="fs-color-title">氛围预设（一键套用，记入当前歌）</span>
+                  {p.fullscreenPresets.map((preset) => (
+                    <span key={preset.id} className="fs-preset-row">
+                      <button
+                        className="fs-preset-apply"
+                        onClick={() => {
+                          // 套预设即关版式随机，免得预设版式被随机覆盖看不见。
+                          if (layoutRandomMode) { setLayoutRandomMode(false); setLayoutRandomPick(null); }
+                          const note = p.applyFullscreenPreset(preset);
+                          setPresetMsg(note || `已套用「${preset.name}」${layoutRandomMode ? '（版式随机已关）' : ''}`);
+                        }}
+                      >
+                        {preset.name}
+                        <small>{FS_LAYOUTS.find((l) => l.id === preset.layout)?.label}</small>
+                      </button>
+                      {!preset.builtin && (
+                        <button
+                          className="fs-preset-del" title={`删除预设「${preset.name}」`}
+                          onClick={() => p.deleteFullscreenPreset(preset.id)}
+                        >✕</button>
+                      )}
+                    </span>
+                  ))}
+                  <span className="fs-preset-save">
+                    <input
+                      value={presetName} maxLength={24} placeholder="预设名"
+                      onChange={(e) => setPresetName(e.target.value)}
+                    />
+                    <button
+                      onClick={() => {
+                        if (!presetName.trim()) { setPresetMsg('先给预设起个名'); return; }
+                        p.saveCurrentAsPreset(presetName);
+                        setPresetMsg(`已保存当前为「${presetName.trim()}」`);
+                        setPresetName('');
+                      }}
+                    >保存当前</button>
+                  </span>
+                  {presetMsg && <span className="fs-bg-note">{presetMsg}</span>}
+                </span>
+              </>
+            )}
+          </span></>) },
+    { id: 'export', label: '导出视频', node: (<><span className="fs-layout-wrap">
+            <button
+              className={`icon-btn light sm ${exportOpen || exportState.status !== 'idle' ? 'active' : ''}`}
+              title="导出歌词视频：录制当前全屏歌词画面保存到下载目录"
+              onClick={() => { const v = !exportOpen; closeMenus(true); setExportOpen(v); }}
+            >
+              导出视频
+            </button>
+            {exportOpen && (
+              <>
+                <span className="fs-layout-overlay" onClick={() => setExportOpen(false)} />
+                <span className="fs-layout-menu fs-export-menu">
+                  <span className="fs-color-title">导出歌词视频（存到下载目录）</span>
+                  <span className="fs-decor-density">
+                    {EXPORT_DURATIONS.map((d) => (
+                      <button
+                        key={d} className={exportDur === d ? 'active' : ''}
+                        aria-pressed={exportDur === d}
+                        onClick={() => setExportDur(d)}
+                      >{d} 秒</button>
+                    ))}
+                    {([['landscape', '横屏 16:9'], ['portrait', '竖屏 9:16']] as [ExportAspect, string][]).map(([v, label]) => (
+                      <button
+                        key={v} className={exportAspect === v ? 'active' : ''}
+                        aria-pressed={exportAspect === v}
+                        onClick={() => setExportAspect(v)}
+                      >{label}</button>
+                    ))}
+                  </span>
+                  <span className="fs-decor-density">
+                    {([['current', '从当前进度'], ['climax', '从高潮段开始']] as [ExportStartMode, string][]).map(([v, label]) => (
+                      <button
+                        key={v} className={exportStartMode === v ? 'active' : ''}
+                        aria-pressed={exportStartMode === v}
+                        onClick={() => setExportStartMode(v)}
+                      >{label}</button>
+                    ))}
+                  </span>
+                  {exportState.status === 'idle' ? (
+                    <button className="fs-export-start" onClick={() => void startExport()}>
+                      {exportStartMode === 'climax'
+                        ? `开始录制（跳到高潮段录 ${exportDur} 秒）`
+                        : `开始录制（从当前进度录 ${exportDur} 秒）`}
+                    </button>
+                  ) : (
+                    <button className="fs-export-start" onClick={() => exportAbortRef.current?.abort()}>
+                      取消录制
+                    </button>
+                  )}
+                  <span className="fs-bg-note">
+                    {exportStartMode === 'climax'
+                      ? '高潮段是歌词重复估算：点开始先跳到高潮段段首再录，估算不出会明说不录；高潮靠后凑不满所选秒数会缩短并明说。'
+                      : ''}
+                    {exportLayoutNote(layout)}；带当前歌曲音频，录制时请保持播放、不要切歌。
+                    {exportState.msg}
+                  </span>
+                </span>
+              </>
+            )}
+          </span></>) },
+    { id: 'poster', label: '歌词海报', node: (<><span className="fs-layout-wrap">
+            <button
+              className={`icon-btn light sm ${posterOpen ? 'active' : ''}`}
+              title="歌词海报：当前句+封面+当前装饰生成图片，可保存 PNG 或复制"
+              onClick={() => {
+                const v = !posterOpen;
+                closeMenus(true);
+                setPosterOpen(v);
+                if (v) void makePoster();
+              }}
+            >
+              歌词海报
+            </button>
+            {posterOpen && (
+              <>
+                <span className="fs-layout-overlay" onClick={() => setPosterOpen(false)} />
+                <span className="fs-layout-menu fs-poster-menu">
+                  <span className="fs-color-title">歌词海报（当前句定格）</span>
+                  {posterState.previewUrl
+                    ? <img className="fs-poster-preview" src={posterState.previewUrl} alt="歌词海报预览" onError={() => setPosterState((st) => ({ ...st, previewUrl: '', msg: '预览图显示失败，可直接保存 PNG 查看' }))} />
+                    : <span className="fs-poster-empty">{posterState.status === 'making' ? '生成中…' : '暂无预览'}</span>}
+                  <span className="fs-poster-actions">
+                    <button disabled={posterState.status !== 'ready'} onClick={() => void savePoster()}>保存 PNG</button>
+                    <button disabled={posterState.status !== 'ready'} onClick={() => void copyPoster()}>复制图片</button>
+                    <button disabled={posterState.status === 'making'} onClick={() => void makePoster()}>重新定格当前句</button>
+                  </span>
+                  <span className="fs-bg-note">{posterState.msg || '带当前装饰定格一帧；保存到下载目录，或复制图片直接粘贴分享。'}</span>
+                </span>
+              </>
+            )}
+          </span></>) },
+    { id: 'copyLine', label: '复制一句', node: (<><button
+            className="icon-btn light sm"
+            title="复制当前句歌词（带歌名歌手）"
+            onClick={() => void copyCurrentLine()}
+          >
+            复制一句
+          </button></>) },
+    { id: 'climax', label: '高潮', node: (<><button
+            className="icon-btn light sm"
+            title="跳到下一高潮段（歌词重复估算，过了最后一段绕回第一段）"
+            onClick={jumpNextClimax}
+          >
+            高潮 ⏭
+          </button></>) },
     { id: 'colors', label: '正文/高亮色', node: (<>{(['body', 'highlight'] as const).map((kind) => {
             const isBody = kind === 'body';
             const custom = fsCustomColors(p.fullscreenLyricStyle);
@@ -1287,7 +2134,7 @@ export default function FullscreenPlayer() {
     { id: 'decor', label: '装饰', node: (<><span className="fs-layout-wrap">
             <button
               className={`icon-btn light sm ${decorOpen || p.fullscreenDecor.length ? 'active' : ''}`}
-              title="透明装饰：可多选叠加，素心清空直接看桌面"
+              title="透明装饰：可多选叠加，素心清空直接看桌面；全屏按 Shift+D 轮换单装饰/素心"
               onClick={() => { const v = !decorOpen; closeMenus(true); setDecorOpen(v); }}
             >
               装饰
@@ -1309,6 +2156,18 @@ export default function FullscreenPlayer() {
                       </button>
                     );
                   })}
+                  <span className="fs-color-title">全屏按 Shift+D 轮换单装饰/素心（多选叠加时按它会切成单装饰）</span>
+                  <span className="fs-color-title">装饰密度</span>
+                  <span className="fs-decor-density">
+                    {FS_DECOR_DENSITIES.map((d) => (
+                      <button
+                        key={d.id}
+                        className={p.fullscreenDecorDensity === d.id ? 'active' : ''}
+                        aria-pressed={p.fullscreenDecorDensity === d.id}
+                        onClick={() => p.setFullscreenDecorDensity(d.id)}
+                      >{d.label}</button>
+                    ))}
+                  </span>
                 </span>
               </>
             )}
@@ -1390,11 +2249,18 @@ export default function FullscreenPlayer() {
             窗口
           </button></>) },
     { id: 'songMemory', label: '歌曲记忆', node: (<><button
-            className={`icon-btn light sm ${p.songMemory ? 'active' : ''}`}
-            title={p.songMemory ? '歌曲记忆：开（这首歌的配置自动记，下次播套用；点击关闭）' : '歌曲记忆：关（点击开启）'}
+            className={`icon-btn light sm ${p.songMemory && !p.globalMode ? 'active' : ''}`}
+            title={p.globalMode ? '歌曲记忆：全局模式开着，暂不套用（关全局模式后恢复）' : p.songMemory ? '歌曲记忆：开（这首歌的配置自动记，下次播套用；点击关闭）' : '歌曲记忆：关（点击开启）'}
             onClick={() => p.setSongMemory(!p.songMemory)}
           >
             歌曲记忆
+          </button></>) },
+    { id: 'globalMode', label: '全局模式', node: (<><button
+            className={`icon-btn light sm ${p.globalMode ? 'active' : ''}`}
+            title={p.globalMode ? '全局模式：开（所有歌都用当前选定的版式/装饰/背景，不被歌曲记忆覆盖；点击关闭）' : '全局模式：关（点击开启，当前选定整套变全局、所有歌都用）'}
+            onClick={() => p.setGlobalMode(!p.globalMode)}
+          >
+            全局模式
           </button></>) },
     { id: 'minimize', label: '最小化', node: (<><button
             className="icon-btn light sm"
@@ -1431,6 +2297,14 @@ export default function FullscreenPlayer() {
           >
             音
           </button></>) },
+    { id: 'pinyin', label: '拼音注音', node: (<><button
+            className={`icon-btn light sm ${p.fullscreenPinyin ? 'active' : ''}`}
+            title={p.fullscreenPinyin ? '拼音注音：开（点击关闭）' : '拼音注音：关（点击开启，汉字上方标拼音）'}
+            aria-pressed={p.fullscreenPinyin}
+            onClick={() => p.setFullscreenPinyin(!p.fullscreenPinyin)}
+          >
+            拼
+          </button></>) },
     { id: 'transSize', label: '译文字号', node: (<><span className="fs-spacing" title={`译文字号 ${p.fullscreenLyricTranslationFontSize}px`}>
             <button
               className="icon-btn light sm"
@@ -1447,6 +2321,78 @@ export default function FullscreenPlayer() {
               译+
             </button>
           </span></>) },
+    { id: 'duet', label: '合唱模式', node: (<><button
+            className={`icon-btn light sm ${p.duetMode ? 'active' : ''}`}
+            title={p.duetMode ? '合唱模式：开（双人分色，点击关闭）' : '合唱模式：关（点击开启双人分色）'}
+            aria-pressed={p.duetMode}
+            onClick={() => p.setDuetMode(!p.duetMode)}
+          >
+            合唱
+          </button></>) },
+    { id: 'lyricOffset', label: '歌词微调', node: (<><span
+            className="fs-spacing"
+            title={`歌词时间微调 ${formatLyricTimeOffsetMs(p.lyricTimeOffsetMs)}（+ 提前 / − 延后，步进 0.1 秒，记歌曲记忆，桌面歌词同步）`}
+          >
+            <button
+              className="icon-btn light sm"
+              title="歌词延后 0.1 秒"
+              onClick={() => p.setLyricTimeOffsetMs(stepLyricTimeOffsetMs(p.lyricTimeOffsetMs, -1))}
+            >
+              −0.1
+            </button>
+            <span className="fs-offset-value">{formatLyricTimeOffsetMs(p.lyricTimeOffsetMs)}</span>
+            <button
+              className="icon-btn light sm"
+              title="歌词提前 0.1 秒"
+              onClick={() => p.setLyricTimeOffsetMs(stepLyricTimeOffsetMs(p.lyricTimeOffsetMs, 1))}
+            >
+              +0.1
+            </button>
+            {p.lyricTimeOffsetMs !== 0 && (
+              <button
+                className="icon-btn light sm"
+                title="歌词微调归零"
+                onClick={() => p.setLyricTimeOffsetMs(0)}
+              >
+                归零
+              </button>
+            )}
+          </span></>) },
+    { id: 'multiLyric', label: '多屏歌词', node: (<><button
+            className={`icon-btn light sm ${p.multiLyric ? 'active' : ''}`}
+            disabled={p.multiLyricPending}
+            title={p.multiLyricPending ? '多屏歌词：处理中…' : p.multiLyric ? '多屏歌词：开（点击关闭）' : '多屏歌词：关（点击在第二块屏打开，选屏在设置页）'}
+            onClick={() => void p.setMultiLyric(!p.multiLyric)}
+          >
+            多屏
+          </button></>) },
+    { id: 'focus', label: '专注计时', node: (<><span className="fs-layout-wrap">
+            <button
+              className={`icon-btn light sm ${focusOpen || p.focus.status === 'running' ? 'active' : ''}`}
+              title="专注计时（番茄钟 25/45/60 分钟）"
+              aria-expanded={focusOpen}
+              onClick={() => { const v = !focusOpen; closeMenus(true); setFocusOpen(v); }}
+            >
+              {p.focus.status === 'running' && p.focusRemaining !== null
+                ? `专注 ${Math.ceil(p.focusRemaining / 60000)}分`
+                : p.focus.status === 'paused' ? '专注 已暂停' : '专注'}
+            </button>
+            {focusOpen && (
+              <>
+                <span className="fs-layout-overlay" onClick={() => setFocusOpen(false)} />
+                <span className="fs-layout-menu batch4-focus-pop">
+                  <FocusMenu />
+                </span>
+              </>
+            )}
+          </span></>) },
+    { id: 'story', label: '歌曲故事卡', node: (<><button
+            className={`icon-btn light sm ${storyOpen ? 'active' : ''}`}
+            title="歌曲故事卡：作词/作曲/编曲/专辑/发行年份"
+            onClick={() => { closeMenus(); setStoryOpen(true); }}
+          >
+            故事卡
+          </button></>) },
     { id: 'quality', label: '音质', node: (<><span className="fs-quality">
             {qualityText ? `音质：${qualityText}` : ''}
             {resolvedOpt?.vip ? ' · VIP' : ''}
@@ -1467,9 +2413,10 @@ export default function FullscreenPlayer() {
 
   return (
     <div
-      className={`fullscreen fs-layout-${layout}${chromeHidden ? ' chrome-hidden' : ''}`}
+      ref={fsRootRef}
+      className={`fullscreen fs-layout-${layout}${chromeHidden ? ' chrome-hidden' : ''}${cursorHidden ? ' fs-cursor-hidden' : ''}${p.duetMode ? ' fs-duet' : ''}${p.reduceMotion ? ' fs-reduce-motion' : ''}`}
       style={bgStyle}
-      onMouseMove={() => { if (chromeHidden) wakeRestore(); }}
+      onMouseMove={() => { wakeCursor(); if (chromeHidden) wakeRestore(); }}
     >
       <div className="fs-bg-layer" style={bgLayerStyle} aria-hidden="true">
         {customBg
@@ -1481,8 +2428,10 @@ export default function FullscreenPlayer() {
           )}
         {(customBg || !plainBg) && <div className={`fs-bg-shade${customBg ? ' fs-custom-shade' : ''}`} aria-hidden="true" />}
       </div>
-      {layout === 'petals' && <Petals playing={p.playing} />}
-      <FullscreenDecor decor={p.fullscreenDecor} playing={p.playing} />
+      {layout === 'petals' && !p.reduceMotion && <Petals playing={p.playing} />}
+      {!p.reduceMotion && (
+        <FullscreenDecor decor={p.fullscreenDecor} density={p.fullscreenDecorDensity} playing={p.playing} />
+      )}
       <div className="fs-top fs-chrome" data-tauri-drag-region>
         <button className="icon-btn light" onClick={() => p.setFullscreen(false)}>﹀ 收起</button>
         <span className="fs-top-right">
@@ -1500,21 +2449,45 @@ export default function FullscreenPlayer() {
               <>
                 <span className="fs-layout-overlay" onClick={() => setMoreOpen(false)} />
                 <span className="fs-layout-menu fs-more-menu">
-                  <span className="fs-color-title">收进菜单的按钮</span>
-                  <span className="fs-more-items">
-                    {topItems.filter((it) => !pinned.includes(it.id)).map((it) => <span key={it.id} className="fs-top-item">{it.node}</span>)}
-                    {topItems.every((it) => pinned.includes(it.id)) && <span className="fs-more-empty">全部都在顶栏了</span>}
-                  </span>
-                  <span className="fs-color-title">自定义顶栏（勾选 = 留在顶栏）</span>
-                  <span className="fs-more-custom">
-                    {topItems.map((it) => (
-                      <label key={it.id} className="fs-more-check">
-                        <input type="checkbox" checked={pinned.includes(it.id)} onChange={() => togglePinned(it.id)} />
-                        {it.label}
-                      </label>
-                    ))}
-                  </span>
-                  <button onClick={resetPinned}>恢复默认顶栏</button>
+                  {FS_MORE_GROUPS.map((g) => {
+                    const items = g.ids
+                      .map((id) => topItems.find((it) => it.id === id))
+                      .filter((it) => it && !pinned.includes(it.id));
+                    if (!items.length) return null;
+                    return (
+                      <span key={g.title} className="fs-more-group">
+                        <span className="fs-more-group-title">{g.title}</span>
+                        <span className="fs-more-grid">
+                          {items.map((it) => (
+                            <span key={it!.id} className={`fs-top-item${FS_MORE_WIDE.has(it!.id) ? ' fs-more-wide' : ''}`}>{it!.node}</span>
+                          ))}
+                        </span>
+                      </span>
+                    );
+                  })}
+                  {topItems.every((it) => pinned.includes(it.id)) && <span className="fs-more-empty">全部都在顶栏了</span>}
+                  <button
+                    className="fs-more-custom-toggle"
+                    aria-expanded={moreCustomOpen}
+                    onClick={() => setMoreCustomOpen(!moreCustomOpen)}
+                  >
+                    <span>自定义顶栏</span>
+                    <span aria-hidden="true">{moreCustomOpen ? '⌄' : '›'}</span>
+                  </button>
+                  {moreCustomOpen && (
+                    <>
+                      <span className="fs-color-title">勾选 = 留在顶栏</span>
+                      <span className="fs-more-custom">
+                        {topItems.map((it) => (
+                          <label key={it.id} className="fs-more-check">
+                            <input type="checkbox" checked={pinned.includes(it.id)} onChange={() => togglePinned(it.id)} />
+                            {it.label}
+                          </label>
+                        ))}
+                      </span>
+                      <button onClick={resetPinned}>恢复默认顶栏</button>
+                    </>
+                  )}
                 </span>
               </>
             )}
@@ -1522,6 +2495,16 @@ export default function FullscreenPlayer() {
         </span>
       </div>
       {body}
+      {/* 睡前渐暗遮罩：z-index 3 盖住装饰层（z 1）与歌词层
+          （z 2），装饰随歌词一起渐暗；顶栏/底栏/菜单在
+          遮罩之上仍可操作。层序断言在 test-sleep-timer。 */}
+      {p.sleep.bedtime && p.sleepRemaining !== null && (
+        <div
+          className="fs-bedtime-dim"
+          aria-hidden="true"
+          style={{ opacity: bedtimeDimRatio(p.sleepRemaining, p.sleep.totalMs ?? 0) }}
+        />
+      )}
       <button
         className={`fs-spectrum-toggle fs-chrome ${p.fullscreenSpectrum ? 'active' : ''}`}
         title={p.fullscreenSpectrum ? '律动条：开（点击关闭）' : '律动条：关（点击开启）'}
@@ -1538,7 +2521,35 @@ export default function FullscreenPlayer() {
           显示组件
         </button>
       )}
-      {p.error && <div className="fs-error">{p.error}</div>}
+      {exportState.status !== 'idle' && (
+        <div className="fs-export-progress" role="status">
+          <span>{exportState.status === 'saving' ? '保存视频中…' : `录制歌词视频 ${Math.round(exportState.frac * 100)}%`}</span>
+          <span className="fs-export-bar"><i style={{ width: `${Math.round(exportState.frac * 100)}%` }} /></span>
+          {exportState.status === 'recording' && (
+            <button onClick={() => exportAbortRef.current?.abort()}>取消</button>
+          )}
+        </div>
+      )}
+      {fsToast && (
+        <div className="fs-layout-notice fs-toast" role="status">
+          <span>{fsToast}</span>
+          <button title="关闭提示" onClick={() => setFsToast('')}>×</button>
+        </div>
+      )}
+      {p.layoutNotice && p.layoutNotice.songId === (p.current?.id ?? '') && (
+        <div className="fs-layout-notice" role="status">
+          <span>{p.layoutNotice.text}</span>
+          <button title="关闭提示" onClick={p.dismissLayoutNotice}>×</button>
+        </div>
+      )}
+      {storyOpen && <StoryCard song={song} onClose={() => setStoryOpen(false)} />}
+      {p.focus.status === 'done' && (
+        <div className="fs-layout-notice fs-toast" role="status">
+          <span>专注计时结束，休息一下吧。</span>
+          <button title="关闭提示" onClick={p.dismissFocusDone}>×</button>
+        </div>
+      )}
+      <ErrorBanner variant="fs" />
     </div>
   );
 }

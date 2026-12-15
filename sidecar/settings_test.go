@@ -643,3 +643,55 @@ func TestSettingsDisclaimerAcceptedVersionKey(t *testing.T) {
 		t.Fatalf("同意版本应可存 1，code=%d", rec.Code)
 	}
 }
+
+// 新手引导标记：全新用户默认空（首次弹）；存 1 后往返不再弹；
+// 老用户（已有免责同意）无此键时读设置直接标完成并落盘；
+// 设置页重新看清成空串后不被自动标回。
+func TestSettingsOnboardingDoneKey(t *testing.T) {
+	srv := newTestServer(t, "")
+	get := func() map[string]string {
+		req := httptest.NewRequest(http.MethodGet, "/api/settings", nil)
+		rec := httptest.NewRecorder()
+		srv.handleSettings(rec, req)
+		var envelope struct {
+			Data map[string]string `json:"data"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &envelope); err != nil {
+			t.Fatal(err)
+		}
+		return envelope.Data
+	}
+	post := func(kv map[string]string) {
+		body, _ := json.Marshal(kv)
+		req := httptest.NewRequest(http.MethodPost, "/api/settings", bytes.NewReader(body))
+		rec := httptest.NewRecorder()
+		srv.handleSettings(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("保存 %v 应返回 200，得到 %d: %s", kv, rec.Code, rec.Body.String())
+		}
+	}
+	if got := get()["onboarding_done"]; got != "" {
+		t.Fatalf("全新用户 onboarding_done 应为空，得到 %q", got)
+	}
+	post(map[string]string{"onboarding_done": "1"})
+	if got := get()["onboarding_done"]; got != "1" {
+		t.Fatalf("跳过/完成后应存 1，得到 %q", got)
+	}
+	post(map[string]string{"onboarding_done": ""})
+	if got := get()["onboarding_done"]; got != "" {
+		t.Fatalf("重新看清标记后应保持空，得到 %q", got)
+	}
+	// 老用户：直写免责同意、删引导键模拟升级上来。
+	if err := srv.store.setSetting("disclaimer_accepted_version", "3"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.store.db.Exec(`DELETE FROM settings WHERE key='onboarding_done'`); err != nil {
+		t.Fatal(err)
+	}
+	if got := get()["onboarding_done"]; got != "1" {
+		t.Fatalf("老用户应直接标完成，得到 %q", got)
+	}
+	if persisted := srv.store.getSetting("onboarding_done", ""); persisted != "1" {
+		t.Fatalf("老用户标记应落盘，库里是 %q", persisted)
+	}
+}

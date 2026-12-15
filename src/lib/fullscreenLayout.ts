@@ -2,6 +2,8 @@
 // + 172 字海漫游 / 173 光河逐字 / 181 浮生若梦）。
 // captain 2026-12-12 定诗意显示名，内部 id 保留兼容旧设置/歌曲记忆。
 // 纯逻辑：版式表、非法值回默认、整行已唱比例（平滑填充用）。
+import { timedLyricUnits } from './lyrics.js';
+
 export type FsLayout =
   | 'ambience' // 57 雾里看花
   | 'bigline' // 58 对影成双
@@ -15,7 +17,17 @@ export type FsLayout =
   | 'bubble' // 181 浮生若梦·关键字
   | 'tilt' // 262 侧倾时光（3D透视内嵌，captain 批准保留）
   | 'tiltmirror' // 268 镜面时光（262镜像，captain 批准）
-  | 'scatter'; // 284 漫天星词（真随机位置+关键词放大，captain 批准）
+  | 'scatter' // 284 漫天星词（真随机位置+关键词放大，captain 批准）
+  | 'starletter' // 星轨折信（captain 2026-12-15 定型）
+  | 'rainpoem' // 雨落成诗
+  | 'fallflower' // 落花化蝶
+  | 'deepspace' // 深空掠影（透视空间，captain 2026-12-15 定）
+  | 'starcluster' // 星团环绕
+  | 'twilightrise' // 暮光旋升
+  | 'tidedust'; // 潮汐星尘
+// 星河落字 captain 2026-12-15 定不要了，已删注册项：旧设置/
+// 歌曲记忆/预设存的 'starriver' 经 normalizeFsLayout 回退
+// 默认素心如简，不白屏。
 
 export const FS_LAYOUTS: { id: FsLayout; label: string }[] = [
   { id: 'ambience', label: '雾里看花' },
@@ -31,31 +43,44 @@ export const FS_LAYOUTS: { id: FsLayout; label: string }[] = [
   { id: 'tilt', label: '侧倾时光' },
   { id: 'tiltmirror', label: '镜面时光' },
   { id: 'scatter', label: '漫天星词' },
+  { id: 'starletter', label: '星轨折信' },
+  { id: 'rainpoem', label: '雨落成诗' },
+  { id: 'fallflower', label: '落花化蝶' },
+  { id: 'deepspace', label: '深空掠影' },
+  { id: 'starcluster', label: '星团环绕' },
+  { id: 'twilightrise', label: '暮光旋升' },
+  { id: 'tidedust', label: '潮汐星尘' },
 ];
 
-export const FS_DEFAULT_LAYOUT: FsLayout = 'ambience';
+// captain 2026-12-15 定：版式默认素心如简（原默认雾里看花）。
+export const FS_DEFAULT_LAYOUT: FsLayout = 'minimal';
 
-// 各全屏版式定版代表色（captain 纠正：版式默认就跟随版式
-// 默认，不要七版式统一樱粉）：未自定义双色时各版式用自己
-// 的饱和定版色粗字（91 颜色提亮保留：亮壁纸不描黑无衬底
-// 也看得清），圆点/色板/主题色同一定版色。自定义后跟随
-// 自定义色，点版式默认色块清标记即回该版式定版；白/蓝
-// 主动选了真生效。桌面歌词双色存储值不动。
+// 各全屏版式定版代表色（captain 2026-12-15 定）：版式
+// 默认正文色白色、高亮色保留各版式定版色。
+// 未自定义时圆点/色板/主题色同此；自定义后跟随自定义色，
+// 点版式默认色块清标记即回定版。桌面歌词双色存储值不动。
 export interface FsColorPair { body: string; highlight: string }
 export const FS_LAYOUT_DEFAULT_COLORS: Record<FsLayout, FsColorPair> = {
-  ambience: { body: '#4da3ff', highlight: '#2e7eff' }, // 氛围蓝
-  bigline: { body: '#4da3ff', highlight: '#2e7eff' }, // 双行蓝
-  petals: { body: '#ff6b9d', highlight: '#ff2e7e' }, // 粒子樱粉
-  vinyl: { body: '#4da3ff', highlight: '#2e7eff' }, // 唱片蓝
-  vertical: { body: '#38b6ff', highlight: '#00a8ff' }, // 竖排冰蓝
-  karaoke: { body: '#cbbfa5', highlight: '#f5b95f' }, // 卡拉OK电影金（143）
-  minimal: { body: '#74c0fc', highlight: '#4dabf7' }, // 极简浅蓝白（饱和版）
-  wordsea: { body: '#e8e6ff', highlight: '#ffc94d' }, // 字海白字金填（172）
-  lightriver: { body: '#e6f6ff', highlight: '#39c6ff' }, // 光河白字冰蓝填（173）
-  bubble: { body: '#334155', highlight: '#00a86b' }, // 浮生若梦深灰字绿填（181，白气泡底）
-  tilt: { body: '#dbe7ff', highlight: '#7cc4ff' }, // 侧倾时光白字冰蓝填（262）
-  tiltmirror: { body: '#dbe7ff', highlight: '#7cc4ff' }, // 镜面时光同262定版（268）
-  scatter: { body: '#dbe7ff', highlight: '#7cc4ff' }, // 漫天星词白字冰蓝辉光填（284）
+  ambience: { body: '#ffffff', highlight: '#2e7eff' }, // 氛围蓝
+  bigline: { body: '#ffffff', highlight: '#2e7eff' }, // 双行蓝
+  petals: { body: '#ffffff', highlight: '#ff2e7e' }, // 粒子樱粉
+  vinyl: { body: '#ffffff', highlight: '#2e7eff' }, // 唱片蓝
+  vertical: { body: '#ffffff', highlight: '#00a8ff' }, // 竖排冰蓝
+  karaoke: { body: '#ffffff', highlight: '#f5b95f' }, // 卡拉OK电影金（143）
+  minimal: { body: '#ffffff', highlight: '#4dabf7' }, // 极简浅蓝白（饱和版）
+  wordsea: { body: '#ffffff', highlight: '#ffc94d' }, // 字海白字金填（172）
+  lightriver: { body: '#ffffff', highlight: '#39c6ff' }, // 光河白字冰蓝填（173）
+  bubble: { body: '#ffffff', highlight: '#fff0d6' }, // 浮生若梦聊天气泡群唱（568，白亮高亮 captain 定）
+  tilt: { body: '#ffffff', highlight: '#7cc4ff' }, // 侧倾时光白字冰蓝填（262）
+  tiltmirror: { body: '#ffffff', highlight: '#7cc4ff' }, // 镜面时光同262定版（268）
+  scatter: { body: '#ffffff', highlight: '#7cc4ff' }, // 漫天星词白字冰蓝辉光填（284）
+  starletter: { body: '#ffffff', highlight: '#ffd98a' }, // 星轨折信月白字星金填
+  rainpoem: { body: '#ffffff', highlight: '#8fd0ff' }, // 雨落成诗雨蓝
+  fallflower: { body: '#ffffff', highlight: '#ff9ec4' }, // 落花化蝶樱粉
+  deepspace: { body: '#ffffff', highlight: '#8fb4ff' }, // 深空掠影深空蓝
+  starcluster: { body: '#ffffff', highlight: '#b39dff' }, // 星团环绕星云紫
+  twilightrise: { body: '#ffffff', highlight: '#ffb08a' }, // 暮光旋升暮光橙
+  tidedust: { body: '#ffffff', highlight: '#7fd8c8' }, // 潮汐星尘潮汐青
 };
 
 // 181 浮生若梦关键字：圈里放当前句最戳人的一个字（captain
@@ -66,6 +91,42 @@ export function fsKeywordChar(text: string): string {
   const chars = [...(text ?? '')].filter((c) => !/[\s\p{P}\p{S}]/u.test(c));
   if (chars.length === 0) return '♪';
   return FS_KEYWORD_PRIORITY.find((c) => chars.includes(c)) ?? chars[Math.floor(chars.length / 2)];
+}
+
+// 568 浮生若梦聊天气泡群唱：左右随机（按句索引+开始
+// 时间种子，同一句稳定不跳、不同句随机），头像字取本句
+// 唱得最久的重音单位首字（外文按单词不拆，头像只放首字）。
+export function fsBubbleSide(index: number, startMs: number): 'left' | 'right' {
+  let h = ((Math.max(0, Math.floor(index)) + 1) * 2654435761 ^ Math.floor(startMs)) >>> 0;
+  h ^= h << 13; h ^= h >>> 17; h ^= h << 5; h >>>= 0;
+  return h / 4294967296 < 0.5 ? 'left' : 'right';
+}
+export function fsStressedChar(line: { text: string; start: number; end: number; words: { start: number; end: number; text: string }[] }): string {
+  const units = timedLyricUnits(line.words.length ? line.words : [{ start: line.start, end: line.end, text: line.text }])
+    .filter((u) => u.text.trim());
+  if (!units.length) return '♪';
+  let best = units[0];
+  for (const u of units) if (u.end - u.start > best.end - best.start) best = u;
+  return [...best.text.trim()][0] ?? '♪';
+}
+
+// 气泡长句自适应（captain 2026-12-15 建议检查）：同屏 5 句
+// 全长句时气泡换行撑高、旧气泡被挤出顶部裁掉。按最近
+// 句总字数收可见句数并缩字号，当前句永远完整显示；
+// 短句保持 5 句原样。返回可见句数与字号倍率。
+export function fsBubbleFit(lengths: number[]): { visible: number; fontScale: number } {
+  const recent = lengths.slice(-5);
+  const total = recent.reduce((a, b) => a + b, 0);
+  const longest = Math.max(0, ...recent);
+  if (total <= 70 && longest <= 26) return { visible: 5, fontScale: 1 };
+  if (total <= 105 && longest <= 40) return { visible: 4, fontScale: 0.88 };
+  if (total <= 140) return { visible: 3, fontScale: 0.8 };
+  return { visible: 2, fontScale: 0.72 };
+}
+
+export function fsBubbleTimeLabel(startMs: number): string {
+  const sec = Math.max(0, Math.floor(startMs / 1000));
+  return `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
 }
 
 // 主题色（按钮/进度/律动 --fs-accent）：captain 改色就跟改色，
@@ -104,6 +165,19 @@ export function fsDisplayColors(
 
 export function normalizeFsLayout(v: unknown): FsLayout {
   return FS_LAYOUTS.some((l) => l.id === v) ? (v as FsLayout) : FS_DEFAULT_LAYOUT;
+}
+
+// 快捷键轮换版式（全屏时 L 下一个、Shift+L 上一个）：按
+// FS_LAYOUTS 注册顺序循环，当前值非法（版式被删后存档残留）
+// 先回默认再轮换，不卡死在不存在的版式上。
+export function cycleFsLayout(current: unknown, dir: 1 | -1): FsLayout {
+  const idx = FS_LAYOUTS.findIndex((l) => l.id === normalizeFsLayout(current));
+  const next = (idx + dir + FS_LAYOUTS.length) % FS_LAYOUTS.length;
+  return FS_LAYOUTS[next].id;
+}
+
+export function fsLayoutLabel(id: unknown): string {
+  return FS_LAYOUTS.find((l) => l.id === id)?.label ?? FS_LAYOUTS[0].label;
 }
 
 // 全屏律动条开关：默认开，只有明确存 '0'/false 才关
@@ -326,4 +400,145 @@ export function clampFsLyricOffset(
     x: Math.min(maxX, Math.max(-maxX, nx)),
     y: Math.min(maxY, Math.max(-maxY, ny)),
   };
+}
+
+// 新版式（captain 2026-12-15 定型四版）纯逻辑：逐字拆分、
+// 最久字水印、文本种子随机、四版式坐标。坐标为舞台百分比，
+// 同句形状固定（种子=歌词文本），字距保底推开不挨近。
+export interface FsCharCell { ch: string; start: number; end: number }
+export function fsCharCells(line: { start: number; end: number; text: string; words: { start: number; end: number; text: string }[] }): FsCharCell[] {
+  // 中文逐字、其他语言按单词/词组（captain 定，不拆字母）。
+  const words = line.words?.length ? line.words : [{ start: line.start, end: line.end, text: line.text }];
+  const cells = timedLyricUnits(words).map((u) => ({ ch: u.text, start: u.start, end: u.end }));
+  if (!cells.length && line.text.trim()) {
+    return timedLyricUnits([{ start: line.start, end: line.end || line.start + [...line.text.trim()].length, text: line.text.trim() }])
+      .map((u) => ({ ch: u.text, start: u.start, end: u.end }));
+  }
+  return cells;
+}
+
+// 巨字水印取字（captain 定）：每句唱得最久的字。
+export function fsLongestChar(line: { start: number; end: number; text: string; words: { start: number; end: number; text: string }[] }): string {
+  const cells = fsCharCells(line);
+  if (!cells.length) return '';
+  const best = cells.reduce((b, c) => (c.end - c.start > b.end - b.start ? c : b), cells[0]);
+  return [...best.ch][0] ?? ''; // 外文整词单位水印取首字母，保持巨字单字
+}
+
+// 水印浓度百分比：0 关，默认 18，钳 0–60。
+export const FS_WATERMARK_DEFAULT = 18;
+export function normalizeFsWatermark(v: unknown): number {
+  const n = typeof v === 'number' ? v : parseInt(String(v ?? ''), 10);
+  if (!Number.isFinite(n)) return FS_WATERMARK_DEFAULT;
+  return Math.min(60, Math.max(0, Math.round(n)));
+}
+
+// 装饰密度档位（captain 定）：疏/正常/密，粒子倍率。
+export type FsDecorDensity = 'sparse' | 'normal' | 'dense';
+export const FS_DECOR_DENSITIES: { id: FsDecorDensity; label: string; scale: number }[] = [
+  { id: 'sparse', label: '疏', scale: 0.6 },
+  { id: 'normal', label: '正常', scale: 1 },
+  { id: 'dense', label: '密', scale: 1.5 },
+];
+export function normalizeFsDecorDensity(v: unknown): FsDecorDensity {
+  return v === 'sparse' || v === 'dense' ? v : 'normal';
+}
+export function fsDecorDensityScale(v: FsDecorDensity): number {
+  return FS_DECOR_DENSITIES.find((d) => d.id === v)?.scale ?? 1;
+}
+
+// 文本种子随机（FNV 哈希 + mulberry32）：同句形状固定。
+export function fsSeededRandom(text: string): () => number {
+  let h = 2166136261 >>> 0;
+  for (const ch of text) { h ^= ch.codePointAt(0) ?? 0; h = Math.imul(h, 16777619) >>> 0; }
+  return () => {
+    h = (h + 0x6d2b79f5) >>> 0;
+    let t = h;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export interface FsCharPos { x: number; y: number; scale: number; rot: number }
+export const FS_NEW_LAYOUTS: FsLayout[] = ['starletter', 'rainpoem', 'fallflower'];
+// 透视空间四版（554–557 定型，无圈无光晕、唱到放大转正）：
+// 与新版式同走 FullscreenNewLayout 分发；导出视频走
+// lib/perspective 同一份真绘制，不再降级。
+export const FS_PERSPECTIVE_LAYOUTS: FsLayout[] = ['deepspace', 'starcluster', 'twilightrise', 'tidedust'];
+
+// 四版式逐字坐标：长句靠组件缩字号，坐标本身全屏铺开；
+// 一两字短句居中放大不硬套路径。
+export function fsNewLayoutPositions(
+  layout: FsLayout,
+  line: { start: number; end: number; text: string; words: { start: number; end: number; text: string }[] },
+  lineIndex: number,
+): FsCharPos[] {
+  const cells = fsCharCells(line);
+  const n = cells.length;
+  if (!n) return [];
+  if (n <= 2) return cells.map((_, i) => ({ x: n === 1 ? 50 : 42 + i * 16, y: 46, scale: 1.9, rot: 0 }));
+  const rnd = fsSeededRandom(line.text);
+  const pos: FsCharPos[] = [];
+  if (layout === 'starletter') {
+    const mode = ((lineIndex % 4) + 4) % 4; // 折痕/公转/波浪/螺旋轮换
+    for (let i = 0; i < n; i++) {
+      const t = n === 1 ? 0.5 : i / (n - 1);
+      if (mode === 0) { // 折痕：沿信纸折线 zigzag 收拢
+        pos.push({ x: 14 + t * 72, y: 46 + (i % 2 ? -1 : 1) * (13 - t * 6) + (rnd() - 0.5) * 3, scale: 1 + (1 - t) * 0.25, rot: (i % 2 ? -1 : 1) * 7 });
+      } else if (mode === 1) { // 公转：椭圆轨道绕中心
+        const a = Math.PI * (0.95 - t * 1.9);
+        pos.push({ x: 50 + Math.cos(a) * 37, y: 46 + Math.sin(a) * 27, scale: 0.95 + Math.sin(t * Math.PI) * 0.35, rot: Math.cos(a) * 10 });
+      } else if (mode === 2) { // 波浪丝带
+        pos.push({ x: 10 + t * 80, y: 46 + Math.sin(t * Math.PI * 2.4) * 17, scale: 1 + Math.sin(t * Math.PI) * 0.2, rot: Math.cos(t * Math.PI * 2.4) * 12 });
+      } else { // 螺旋旋入中心
+        const a = t * Math.PI * 3.4 + 0.6;
+        const r = 38 * (1 - t * 0.72);
+        pos.push({ x: 50 + Math.cos(a) * r, y: 46 + Math.sin(a) * r * 0.62, scale: 1.15 - t * 0.3, rot: (rnd() - 0.5) * 14 });
+      }
+    }
+  } else if (layout === 'rainpoem') {
+    // 雨滴错落高度凝结：横向铺开、纵向微随机、大小微随机。
+    for (let i = 0; i < n; i++) {
+      const t = n === 1 ? 0.5 : i / (n - 1);
+      pos.push({ x: 10 + t * 80 + (rnd() - 0.5) * 4, y: 30 + rnd() * 34, scale: 0.85 + rnd() * 0.45, rot: (rnd() - 0.5) * 5 });
+    }
+  } else { // fallflower：位置大小随机，一大一小
+    for (let i = 0; i < n; i++) {
+      pos.push({ x: 9 + rnd() * 82, y: 15 + rnd() * 58, scale: 0.62 + rnd() * 0.85, rot: (rnd() - 0.5) * 16 });
+    }
+  }
+  // 字距保底：任意两字推开到最小距离（长句放宽），不挨太近。
+  const minD = n > 18 ? 6.5 : n > 12 ? 8.5 : 11;
+  for (let iter = 0; iter < 80; iter++) {
+    let moved = false;
+    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+      let dx = pos[j].x - pos[i].x;
+      let dy = (pos[j].y - pos[i].y) * 1.7;
+      const d = Math.hypot(dx, dy);
+      if (d < minD && d > 0.001) {
+        const push = (minD - d) / 2; dx /= d; dy /= d;
+        pos[i].x -= dx * push; pos[i].y -= dy * push / 1.7;
+        pos[j].x += dx * push; pos[j].y += dy * push / 1.7;
+        moved = true;
+      }
+    }
+    if (!moved) break;
+  }
+  for (const p of pos) {
+    p.x = Math.min(94, Math.max(6, p.x));
+    p.y = Math.min(82, Math.max(10, p.y));
+  }
+  return pos;
+}
+
+// 新版式字号基准（px，乘 font-scale）：字数越多越小，长句不溢出。
+export function fsNewLayoutFontPx(charCount: number): number {
+  const n = Math.max(1, charCount);
+  if (n <= 2) return 84;
+  if (n <= 8) return 62;
+  if (n <= 12) return 50;
+  if (n <= 18) return 40;
+  if (n <= 26) return 32;
+  return 26;
 }

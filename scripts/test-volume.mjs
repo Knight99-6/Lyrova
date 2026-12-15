@@ -57,8 +57,12 @@ check(volumeAfterWheel(0.5, 0) === 0.5, '无滚动音量不变');
 const player = readFileSync('src/lib/player.tsx', 'utf8');
 check(player.includes('parseVolumeSettings(st)'), '启动从设置恢复全局音量');
 check(player.includes('songMemoryFromSettings(st)'), '全局配置拼装不带音量');
-check(player.includes("dispatch({ type: 'SET_VOLUME', volume: savedVolume.volume })"), '恢复音量进界面状态');
-check(player.includes('lastVolumeRef.current = savedVolume.lastVolume'), '静音前音量恢复');
+// 第 3 批音量分设备：恢复先认上次设备、没记过用全局
+// savedVolume 兜底，静音前音量随设备恢复。
+check(player.includes('deviceVolumeFor(') && player.includes('savedVolume)'),
+  '恢复音量按设备（全局兜底）');
+check(player.includes("dispatch({ type: 'SET_VOLUME', volume: deviceVolume.volume })"), '恢复音量进界面状态');
+check(player.includes('lastVolumeRef.current = deviceVolume.lastVolume'), '静音前音量恢复');
 check(!player.includes('recordCovered({ volume'), '改音量不记歌曲记忆');
 check((player.match(/scheduleVolumeSave\(\)/g) || []).length >= 2, 'setVolume/toggleMute 都落盘');
 check(player.includes('volumeSettingsPatch(stateRef.current.volume, lastVolumeRef.current)'),

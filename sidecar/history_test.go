@@ -3,6 +3,7 @@ package main
 import (
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 // captain 要播放历史+搜索历史：两样原本就有（侧栏入口+搜索页 chips，
@@ -125,5 +126,82 @@ func TestStoreMigratesOldHistoryTable(t *testing.T) {
 	items, err := st2.listHistory(50)
 	if err != nil || len(items) != 1 || items[0]["source"] != "kugou" {
 		t.Fatalf("迁移后旧历史应保留: %v %v", items, err)
+	}
+}
+
+// 听歌周报（队列第 1 批）：history 每次播放一行，周报按
+// 窗口聚合真实次数；窗口外不算，估算时长按歌曲全长累计。
+func TestWeeklyStats(t *testing.T) {
+	st, err := openStore(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.db.Close()
+
+	now := time.Now().Unix()
+	since := now - 7*86400
+	insert := func(hash, name, artist string, duration int, playedAt int64) {
+		t.Helper()
+		if _, err := st.db.Exec(
+			`INSERT INTO history(hash,name,artist,album,cover,duration,extra,played_at)
+			 VALUES(?,?,?,?,?,?,?,?)`,
+			hash, name, artist, "专辑", "cover-"+hash, duration, "", playedAt,
+		); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 窗口内：歌一 3 次、歌二 1 次（同歌手）、歌三 2 次（另一歌手）。
+	insert("h1", "歌一", "歌手甲", 200, now-3600)
+	insert("h1", "歌一", "歌手甲", 200, now-7200)
+	insert("h1", "歌一", "歌手甲", 200, now-86400)
+	insert("h2", "歌二", "歌手甲", 180, now-3600)
+	insert("h3", "歌三", "歌手乙", 240, now-3600)
+	insert("h3", "歌三", "歌手乙", 240, now-2*86400)
+	// 窗口外：不算。
+	insert("h1", "歌一", "歌手甲", 200, since-3600)
+	insert("h9", "旧歌", "歌手丙", 300, since-86400)
+
+	stats, err := st.weeklyStats(since, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats["total_plays"] != int64(6) {
+		t.Fatalf("总次数应 6，得到 %v", stats["total_plays"])
+	}
+	if stats["distinct_songs"] != int64(3) || stats["distinct_artists"] != int64(2) {
+		t.Fatalf("歌曲/歌手数不对: %v %v", stats["distinct_songs"], stats["distinct_artists"])
+	}
+	// 估算时长 = 200*3 + 180 + 240*2 = 1260。
+	if stats["estimated_seconds"] != int64(1260) {
+		t.Fatalf("估算时长应 1260，得到 %v", stats["estimated_seconds"])
+	}
+	topSongs := stats["top_songs"].([]map[string]any)
+	if len(topSongs) != 3 || topSongs[0]["hash"] != "h1" || topSongs[0]["plays"] != int64(3) {
+		t.Fatalf("常听歌曲排序不对: %v", topSongs)
+	}
+	if topSongs[1]["hash"] != "h3" || topSongs[2]["hash"] != "h2" {
+		t.Fatalf("常听歌曲次序不对: %v", topSongs)
+	}
+	topArtists := stats["top_artists"].([]map[string]any)
+	if len(topArtists) != 2 || topArtists[0]["artist"] != "歌手甲" ||
+		topArtists[0]["plays"] != int64(4) || topArtists[0]["songs"] != int64(2) {
+		t.Fatalf("常听歌手不对: %v", topArtists)
+	}
+	daily := stats["daily"].([]map[string]any)
+	dailyTotal := int64(0)
+	for _, d := range daily {
+		dailyTotal += d["plays"].(int64)
+	}
+	if dailyTotal != 6 {
+		t.Fatalf("每日次数合计应 6，得到 %d (%v)", dailyTotal, daily)
+	}
+
+	// 空窗口：全零、空列表不报错。
+	empty, err := st.weeklyStats(now+86400, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if empty["total_plays"] != int64(0) || len(empty["top_songs"].([]map[string]any)) != 0 {
+		t.Fatalf("空窗口应全零: %v", empty)
 	}
 }

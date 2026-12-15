@@ -17,7 +17,7 @@ execFileSync(process.execPath, ['node_modules/typescript/bin/tsc',
   '--ignoreConfig',
 ], { stdio: 'inherit' });
 
-const { parseLyric, activeLineIndex, activeWordIndex, isLyricCreditLine, verticalSubTokens, verticalTranslationChars, normalizeTranslationFontSize } = await import(pathToFileURL(path.join(os.tmpdir(), 'lyrics-out', 'lyrics.js')).href);
+const { parseLyric, activeLineIndex, activeWordIndex, isLyricCreditLine, verticalSubTokens, verticalTranslationChars, normalizeTranslationFontSize, lyricTextUnits, timedLyricUnits } = await import(pathToFileURL(path.join(os.tmpdir(), 'lyrics-out', 'lyrics.js')).href);
 
 let failures = 0;
 function check(cond, msg) {
@@ -154,5 +154,16 @@ check(normalizeTranslationFontSize('16') === 16 && normalizeTranslationFontSize(
   && normalizeTranslationFontSize(1) === 10 && normalizeTranslationFontSize(undefined) === 16,
   '译文字号应钳制 10-32 默认 16');
 
-if (failures > 0) { console.error(`${failures} 项失败`); process.exit(1); }
 console.log('歌词解析器测试全部通过');
+
+// 分词单位：中文逐字、其他语言按单词/词组不拆字母。
+check(JSON.stringify(lyricTextUnits('把夜晚折成')) === JSON.stringify(['把','夜','晚','折','成']), '中文逐字');
+check(JSON.stringify(lyricTextUnits("don't stop, believin'")) === JSON.stringify(["don't",' ','stop,',' ',"believin'"]), '英文整词标点贴词');
+check(JSON.stringify(lyricTextUnits('너의 이름은 희망')) === JSON.stringify(['너의',' ','이름은',' ','희망']), '韩语按词组');
+check(lyricTextUnits('君の名は希望です').join('|') === '君|の|名|は|希望|です', '日语按词组分词');
+check(JSON.stringify(lyricTextUnits('Привет мир')) === JSON.stringify(['Привет',' ','мир']), '俄语整词');
+check(JSON.stringify(lyricTextUnits('ฉันรักเธอ')) === JSON.stringify(['ฉัน','รัก','เธอ']), '泰语按词组');
+const enUnits = timedLyricUnits([{start:0,end:100,text:'l'},{start:100,end:200,text:'o'},{start:200,end:300,text:'v'},{start:300,end:400,text:'e'},{start:400,end:500,text:' '},{start:500,end:900,text:'you'}]);
+check(enUnits.length === 2 && enUnits[0].text === 'love' && enUnits[0].start === 0 && enUnits[0].end === 400, 'KRC逐字母跨词合并整词时间');
+check(enUnits[1].text === 'you' && enUnits[1].start === 500, '英文第二词时间');
+if (failures > 0) { console.error(`${failures} 项失败`); process.exit(1); }

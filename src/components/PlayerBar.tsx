@@ -1,18 +1,19 @@
 import { useEffect, useState } from 'react';
 import { api } from '../lib/api';
 import { usePlayer } from '../lib/player';
-import { SLEEP_MINUTE_OPTIONS, formatSleepRemaining } from '../lib/sleepTimer';
+import { BEDTIME_MINUTE_OPTIONS, SLEEP_MINUTE_OPTIONS, formatSleepRemaining } from '../lib/sleepTimer';
 import { normalizeQuality, qualityLabel } from '../lib/quality';
 import { sourcePlatformLabel } from '../lib/sourcePlatform';
 import { pressHandlers } from '../lib/pressAction';
 import type { QualityOption, Song } from '../lib/types';
-import { fsCustomColors } from '../lib/desktopLyricStyle';
-import { fsThemeAccent } from '../lib/fullscreenLayout';
 import type { CSSProperties } from 'react';
 import PlayPauseButton, { RepeatIcon, ShuffleIcon } from './PlayPauseButton';
 import VolumeControl from './VolumeControl';
 import QueuePanel from './QueuePanel';
 import ProgressBar from './ProgressBar';
+import { FocusMenu } from './Batch4';
+import { formatFocusRemaining } from '../lib/batch4';
+import ErrorBanner from './ErrorBanner';
 
 export default function PlayerBar({ onArtist, onSimilar }: {
   onArtist?: (song: Song) => void;
@@ -25,10 +26,14 @@ export default function PlayerBar({ onArtist, onSimilar }: {
   const [menuOpen, setMenuOpen] = useState(false);
   const [sleepOpen, setSleepOpen] = useState(false);
   const [queueOpen, setQueueOpen] = useState(false);
+  const [focusOpen, setFocusOpen] = useState(false);
   const song = p.current;
-  // 播放栏主题色同全屏：captain 改色跟改色，默认版式定版。
+  // 播放栏主题色跟主界面主题（--app-accent，自定义背景取
+  // 背景主色、取不到中性），不跟全屏歌词高亮色——captain
+  // 实报换主题播放栏还是粉（粉是全屏高亮自定义色）。
+  // 栏内 CSS 沿用 --fs-accent 名，这里只换来源。
   const barStyle = {
-    '--fs-accent': fsThemeAccent(p.fullscreenLayout, p.fullscreenLyricStyle, fsCustomColors(p.fullscreenLyricStyle)),
+    '--fs-accent': 'var(--app-accent, var(--btn-bg, #7d8fd0))',
   } as CSSProperties;
 
   useEffect(() => {
@@ -103,11 +108,39 @@ export default function PlayerBar({ onArtist, onSimilar }: {
     </div>
   );
 
+  // 专注计时（第 4 批）：播放栏小字常显剩余，点开可选
+  // 25/45/60、暂停/继续/取消；结束出提示（提示音在
+  // player 上下文响），不停歌。
+  const focusButton = (
+    <div className="pb-quality-wrap">
+      <button
+        className={`quality-tag pb-focus-btn ${p.focus.status === 'running' ? 'sleep-on' : ''}`}
+        title="专注计时（番茄钟 25/45/60 分钟）"
+        aria-expanded={focusOpen}
+        onClick={() => setFocusOpen((v) => !v)}
+      >
+        {p.focus.status === 'running' && p.focusRemaining !== null
+          ? `🍅 ${formatFocusRemaining(p.focusRemaining)}`
+          : p.focus.status === 'paused'
+            ? `🍅 暂停 ${formatFocusRemaining(p.focus.remainingMs)}`
+            : p.focus.status === 'done' ? '🍅 已结束' : '🍅 专注'}
+      </button>
+      {focusOpen && (
+        <>
+          <div className="pb-quality-overlay" onClick={() => setFocusOpen(false)} />
+          <div className="pb-quality-menu batch4-focus-pop">
+            <FocusMenu onDone={() => setFocusOpen(false)} />
+          </div>
+        </>
+      )}
+    </div>
+  );
+
   if (!song) {
     return (
       <footer className="playerbar empty" style={barStyle}>
         <span className="pb-empty-hint">还没有播放的歌 — 去首页或搜索一首吧</span>
-        <div className="pb-right"><VolumeControl volume={p.volume} setVolume={p.setVolume} toggleMute={p.toggleMute} />{qualityButton}</div>
+        <div className="pb-right">{focusButton}<VolumeControl volume={p.volume} setVolume={p.setVolume} toggleMute={p.toggleMute} />{qualityButton}</div>
       </footer>
     );
   }
@@ -169,14 +202,15 @@ export default function PlayerBar({ onArtist, onSimilar }: {
         </span>
         {qualityButton}
         <VolumeControl volume={p.volume} setVolume={p.setVolume} toggleMute={p.toggleMute} />
+        {focusButton}
         <div className="pb-quality-wrap">
           <button
             className={`quality-tag pb-sleep-btn ${p.sleep.mode !== 'off' ? 'sleep-on' : ''}`}
-            title="睡眠定时"
+            title={p.sleep.bedtime ? '睡前模式：音量渐弱、全屏歌词变暗，到期暂停' : '睡眠定时 / 睡前模式'}
             onClick={() => setSleepOpen((v) => !v)}
           >
             {p.sleep.mode === 'minutes' && p.sleepRemaining !== null
-              ? `⏲ ${formatSleepRemaining(p.sleepRemaining)}`
+              ? `${p.sleep.bedtime ? '🌙' : '⏲'} ${formatSleepRemaining(p.sleepRemaining)}`
               : p.sleep.mode === 'song' ? '⏲ 播完' : '⏲'}
           </button>
           {sleepOpen && (
@@ -203,6 +237,16 @@ export default function PlayerBar({ onArtist, onSimilar }: {
                 >
                   {p.sleep.mode === 'song' ? '✓ ' : ''}播完当前歌曲
                 </button>
+                <div className="pb-sleep-head">睡前模式（渐弱 + 全屏变暗）</div>
+                {BEDTIME_MINUTE_OPTIONS.map((m) => (
+                  <button
+                    key={`bedtime-${m}`}
+                    className={p.sleep.bedtime && p.sleep.totalMs === m * 60_000 ? 'active' : ''}
+                    onClick={() => { setSleepOpen(false); p.setSleepTimer(m, { bedtime: true }); }}
+                  >
+                    {p.sleep.bedtime && p.sleep.totalMs === m * 60_000 ? '✓ ' : ''}🌙 {m} 分钟睡前
+                  </button>
+                ))}
               </div>
             </>
           )}
@@ -233,7 +277,13 @@ export default function PlayerBar({ onArtist, onSimilar }: {
           onSimilar={onSimilar}
         />
       )}
-      {p.error && <div className="pb-error">{p.error} <button onClick={p.clearError}>✕</button></div>}
+      {p.focus.status === 'done' && (
+        <div className="pb-error batch4-focus-done" role="status">
+          专注计时结束，休息一下吧。
+          <button onClick={p.dismissFocusDone}>知道了</button>
+        </div>
+      )}
+      <ErrorBanner variant="bar" />
     </footer>
   );
 }

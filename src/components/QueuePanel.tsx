@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { usePlayer } from '../lib/player';
 import { markDisliked } from '../lib/dislikedStore';
 import { AddToPlaylistButton, DownloadButton } from './SongActions';
@@ -24,6 +24,9 @@ export default function QueuePanel({ queue, index, onPick, onClose, onSimilar, p
 }) {
   const p = usePlayer();
   const activeRef = useRef<HTMLButtonElement | null>(null);
+  // 拖拽排序：拖手柄起拖，悬停行上沿/下沿提示落点，放下重排。
+  const [dragFrom, setDragFrom] = useState<number | null>(null);
+  const [dropAt, setDropAt] = useState<number | null>(null);
   useEffect(() => {
     // block nearest 只滚面板自身，不带动外层页面/歌词列。
     activeRef.current?.scrollIntoView({ block: 'nearest' });
@@ -32,22 +35,40 @@ export default function QueuePanel({ queue, index, onPick, onClose, onSimilar, p
     <>
       <div className={overlayClassName ?? 'pb-quality-overlay'} onClick={onClose} />
       <div className={`pb-queue-panel ${panelClassName ?? ''}`} role="dialog" aria-label="播放列表">
-        <div className="pb-queue-head">播放列表（{queue.length} 首）</div>
+        <div className="pb-queue-head">播放列表（{queue.length} 首）<span className="pb-queue-drag-hint">拖 ⠿ 排序</span></div>
         {queue.length === 0 && <p className="hint">队列是空的</p>}
         {queue.map((s, i) => (
           <div
             key={s.id + i}
-            className={`pb-queue-item ${i === index ? 'active' : ''}`}
+            className={`pb-queue-item ${i === index ? 'active' : ''}${dragFrom === i ? ' dragging' : ''}${dropAt === i && dragFrom !== null && dragFrom !== i ? ' drop-target' : ''}`}
+            onDragOver={(e) => { if (dragFrom !== null) { e.preventDefault(); setDropAt(i); } }}
+            onDrop={(e) => {
+              e.preventDefault();
+              if (dragFrom !== null) p.reorderQueue(dragFrom, i);
+              setDragFrom(null); setDropAt(null);
+            }}
           >
+            <span
+              className="pb-queue-drag"
+              title="拖动排序"
+              draggable
+              onDragStart={(e) => { setDragFrom(i); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(i)); }}
+              onDragEnd={() => { setDragFrom(null); setDropAt(null); }}
+            >⠿</span>
             <button
               ref={i === index ? activeRef : undefined}
               className="pb-queue-pick"
               aria-current={i === index ? 'true' : undefined}
               onClick={() => { onClose(); onPick(i); }}
             >
-              <span className="pb-queue-idx">{i === index ? '▶' : i + 1}</span>
+              {i === index
+                ? <span className={`song-vinyl pb-queue-vinyl${p.playing ? ' spinning' : ''}`} aria-hidden="true"><i>▶</i></span>
+                : <span className="pb-queue-idx">{i + 1}</span>}
               <span className="pb-queue-name">{s.name}</span>
               <span className="pb-queue-artist">{s.artist}</span>
+              {i === index && p.playing && (
+                <span className="song-bars pb-queue-bars" aria-hidden="true"><i /><i /><i /></span>
+              )}
             </button>
             {/* 歌曲行功能按钮与列表一致（captain 定）：相似/
                 不感兴趣/＋加入本地歌单/下载/收藏，点了不关

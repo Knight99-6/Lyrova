@@ -20,6 +20,9 @@ export interface LyricWord {
   text: string;
 }
 
+// 声部标记（合唱模式分色用）：男/女/合唱，没标记缺省。
+export type LyricVoice = 'male' | 'female' | 'chorus';
+
 export interface LyricLine {
   start: number; // ms
   end: number; // ms
@@ -28,6 +31,9 @@ export interface LyricLine {
   // 附属文本（KRC language 轨道）：翻译 / 罗马音，没有则缺省。
   translation?: string;
   roma?: string;
+  // 行首「男：/女：/合：」等声部标记解析结果：标记文本
+  // 照旧从正文剥掉不显示，声部留在这里给合唱模式分色。
+  voice?: LyricVoice;
 }
 
 export interface ParsedLyric {
@@ -58,14 +64,41 @@ export function isLyricCreditLine(text: string): boolean {
 // 带时间戳的行，或缀在歌词行首。独立残行不是歌词（captain
 // 截图竖排次行只剩「合：」），过滤掉；缀在行首的剥掉标记
 // 保留正文。只认行首标记+冒号，正文不误伤。
+// 第 2 批合唱模式：标记文本照旧不显示，但声部记到行上
+// （男/女/合唱），独立标记行记给紧跟的下一行正文。
 const VOICE_MARKER_RE = /^(合唱|合|男声|女声|男|女|对唱|齐唱|伴唱|领唱)\s*[:：]\s*/;
 export function stripVoiceMarker(text: string): string {
   return text.replace(VOICE_MARKER_RE, '');
 }
-function cleanVoiceMarkerLine(line: LyricLine): LyricLine | null {
+export function voiceOfMarker(marker: string): LyricVoice | undefined {
+  if (marker === '男' || marker === '男声') return 'male';
+  if (marker === '女' || marker === '女声') return 'female';
+  if (marker === '合' || marker === '合唱' || marker === '齐唱') return 'chorus';
+  // 对唱/伴唱/领唱分不清具体声部：不记，合唱模式按行交替。
+  return undefined;
+}
+function voiceMarkerOf(text: string): LyricVoice | undefined {
+  const m = VOICE_MARKER_RE.exec(text.trimStart());
+  return m ? voiceOfMarker(m[1]) : undefined;
+}
+// 返回清洗后的行；独立标记行返回 null，声部经 pending
+// 传给下一行（调用方处理）。
+function cleanVoiceMarkerLine(
+  line: LyricLine,
+  pending: LyricVoice | undefined,
+): { line: LyricLine | null; pending: LyricVoice | undefined } {
+  const markerVoice = voiceMarkerOf(line.text);
   const rest = stripVoiceMarker(line.text.trimStart());
-  if (rest === line.text.trimStart()) return line;
-  if (!rest.trim()) return null;
+  if (rest === line.text.trimStart()) {
+    return {
+      line: pending && !line.voice ? { ...line, voice: pending } : line,
+      pending: undefined,
+    };
+  }
+  if (!rest.trim()) {
+    // 独立标记行：不显示，声部留给下一行正文。
+    return { line: null, pending: markerVoice ?? pending };
+  }
   // 剥掉标记占的字符数，words 同步去掉对应前缀。
   let drop = line.text.length - rest.length;
   const words: LyricWord[] = [];
@@ -74,7 +107,15 @@ function cleanVoiceMarkerLine(line: LyricLine): LyricLine | null {
     words.push(drop > 0 ? { ...w, text: w.text.slice(drop) } : w);
     drop = 0;
   }
-  return { ...line, text: rest, words: words.length ? words : [{ start: line.start, end: line.end, text: rest }] };
+  const voice = markerVoice ?? pending;
+  return {
+    line: {
+      ...line, text: rest,
+      words: words.length ? words : [{ start: line.start, end: line.end, text: rest }],
+      ...(voice ? { voice } : {}),
+    },
+    pending: undefined,
+  };
 }
 
 export function parseLyric(raw: string): ParsedLyric {
@@ -121,9 +162,14 @@ export function parseLyric(raw: string): ParsedLyric {
   // 《小半》实证，歌词本身对版、名单占了顶部）。解析层统一
   // 过滤，全屏与桌面同一份 lines 一起干净；全过滤完会空的
   // 极端情况保留原行，不把歌词滤没。
+  let pendingVoice: LyricVoice | undefined;
   const merged = mergedAll
     .filter((l) => !isLyricCreditLine(l.text))
-    .map(cleanVoiceMarkerLine)
+    .map((l) => {
+      const out = cleanVoiceMarkerLine(l, pendingVoice);
+      pendingVoice = out.pending;
+      return out.line;
+    })
     .filter((l): l is LyricLine => l !== null)
     .map((l) => {
       // 附属行（翻译/罗马音）里的标记残行同样清掉，
@@ -275,4 +321,75 @@ export function normalizeTranslationFontSize(v: unknown): number {
  */
 export function verticalTranslationChars(text: string): string[] {
   return [...text.trim()];
+}
+
+// 逐字版式分词单位（captain 2026-12-15 定）：中文逐字，
+// 其他语言按单词/词组，不拆字母——英文等空格语言整词
+// 一个单位，日语按词组分词（Intl.Segmenter），韩语按
+// 空格词组，泰语等无空格语言按分词器。标点贴前词。
+const TRAILING_PUNCT_RE = /^['’ʼ,.!?;:%）)\]}>、。，！？；：」』】〉》…·]+$/u;
+export function lyricTextUnits(text: string): string[] {
+  if (!text) return [];
+  let raw: string[];
+  const segLocale = /[\u3040-\u30ff]/.test(text) ? 'ja'
+    : /[\u0e00-\u0e7f]/.test(text) ? 'th'
+    : /[\u0e80-\u0eff]/.test(text) ? 'lo'
+    : /[\u1780-\u17ff]/.test(text) ? 'km'
+    : /[\u1000-\u109f]/.test(text) ? 'my' : '';
+  const Segmenter = (Intl as unknown as { Segmenter?: new (l: string, o: object) => { segment(t: string): Iterable<{ segment: string }> } }).Segmenter;
+  if (segLocale && Segmenter) {
+    const seg = new Segmenter(segLocale, { granularity: 'word' });
+    raw = [...seg.segment(text)].map((s) => s.segment);
+  } else {
+    const re = /\p{Script=Han}|\p{Script=Hangul}+|(?:(?!\p{Script=Han}|\p{Script=Hangul}|\p{Script=Hiragana}|\p{Script=Katakana})[\p{L}\p{M}])+(?:['’ʼ-](?:(?!\p{Script=Han}|\p{Script=Hangul})[\p{L}\p{M}])+)*|\p{N}+(?:[.,]\p{N}+)*|\s+|./gsu;
+    raw = text.match(re) ?? [];
+  }
+  const units: string[] = [];
+  for (const tok of raw) {
+    if (units.length && TRAILING_PUNCT_RE.test(tok) && units[units.length - 1].trim()) {
+      units[units.length - 1] += tok;
+    } else {
+      units.push(tok);
+    }
+  }
+  return units;
+}
+
+export interface TimedLyricUnit { text: string; start: number; end: number }
+
+// 带时间的分词单位：先把每字时间铺开（词内均分），再按
+// lyricTextUnits 切单位，单位起止 = 首尾字起止——英文词
+// 即使被 KRC 拆成逐字母的 word 也能跨词合并回整词，
+// 时间按字母原时间合并。keepSpaces 时空格保留占位
+// （双层对齐用），否则空格不占槽位。
+export function timedLyricUnits(
+  words: { start: number; end: number; text: string }[],
+  keepSpaces = false,
+): TimedLyricUnit[] {
+  const chars: { ch: string; start: number; end: number }[] = [];
+  for (const w of words) {
+    const cs = [...w.text];
+    if (!cs.length) continue;
+    const dur = Math.max(0, w.end - w.start) / cs.length;
+    cs.forEach((ch, i) => {
+      chars.push({ ch, start: w.start + dur * i, end: w.start + dur * (i + 1) });
+    });
+  }
+  if (!chars.length) return [];
+  const units: TimedLyricUnit[] = [];
+  let at = 0;
+  for (const tok of lyricTextUnits(chars.map((c) => c.ch).join(''))) {
+    const n = [...tok].length;
+    const slice = chars.slice(at, at + n);
+    at += n;
+    if (!slice.length) continue;
+    if (!keepSpaces && tok.trim() === '') continue;
+    // 保留空格时空格逐个占位，与旧逐字对齐口径一致。
+    if (keepSpaces && tok.trim() === '' && n > 1) {
+      for (const c of slice) units.push({ text: c.ch, start: c.start, end: c.end });
+      continue;
+    }
+    units.push({ text: tok, start: slice[0].start, end: slice[slice.length - 1].end });
+  }
+  return units;
 }

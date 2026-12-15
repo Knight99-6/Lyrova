@@ -202,6 +202,7 @@ func TestLocalPlaylistImport(t *testing.T) {
 			{ID: "qq1", Name: "晴天", Artist: "周杰伦", Duration: 269, Source: "qq"},
 			{ID: "", Name: "无标识", Artist: "x"},
 			{ID: "qq2", Name: "江南", Artist: "林俊杰", Duration: 268},
+			{ID: "qq1", Name: "晴天", Artist: "周杰伦", Duration: 269, Source: "qq"},
 		}, nil
 	}
 	defer func() { importSongsForTest = nil }()
@@ -215,7 +216,7 @@ func TestLocalPlaylistImport(t *testing.T) {
 	var env map[string]any
 	_ = json.Unmarshal(rec.Body.Bytes(), &env)
 	data := env["data"].(map[string]any)
-	if data["added"].(float64) != 2 || data["skipped"].(float64) != 1 {
+	if data["added"].(float64) != 2 || data["skipped"].(float64) != 1 || data["duplicates"].(float64) != 1 {
 		t.Fatalf("added/skipped 不对: %v", data)
 	}
 	items, err := srv.store.listLocalPlaylistItems(int64(data["id"].(float64)))
@@ -230,5 +231,79 @@ func TestLocalPlaylistImport(t *testing.T) {
 	srv.handleLocalPlaylistImport(rec, req)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("不合法平台应 400，得到 %d", rec.Code)
+	}
+}
+
+// 导入合并进已有本地歌单（第 2 项）：target_id 指向已有
+// 歌单时不新建、同标识去重计数、歌单名不改；全重复也
+// 算成功；目标不存在 404 且不新建顶替。
+func TestLocalPlaylistImportMerge(t *testing.T) {
+	srv := newTestServer(t, "")
+	targetID, err := srv.store.createLocalPlaylist("我的合集")
+	if err != nil {
+		t.Fatalf("建目标歌单失败: %v", err)
+	}
+	if _, err := srv.store.addLocalPlaylistItem(targetID, model.Song{
+		ID: "qq1", Name: "晴天", Artist: "周杰伦", Duration: 269, Source: "qq",
+	}); err != nil {
+		t.Fatalf("预置歌曲失败: %v", err)
+	}
+	importSongsForTest = func(platform, playlistID string) ([]model.Song, error) {
+		return []model.Song{
+			{ID: "qq1", Name: "晴天", Artist: "周杰伦", Duration: 269, Source: "qq"},
+			{ID: "qq2", Name: "江南", Artist: "林俊杰", Duration: 268, Source: "qq"},
+			{ID: "", Name: "无标识", Artist: "x"},
+			{ID: "qq2", Name: "江南", Artist: "林俊杰", Duration: 268, Source: "qq"},
+		}, nil
+	}
+	defer func() { importSongsForTest = nil }()
+
+	call := func(body string) (int, map[string]any) {
+		req := httptest.NewRequest(http.MethodPost, "/api/local-playlists/import",
+			bytes.NewReader([]byte(body)))
+		rec := httptest.NewRecorder()
+		srv.handleLocalPlaylistImport(rec, req)
+		var env map[string]any
+		_ = json.Unmarshal(rec.Body.Bytes(), &env)
+		return rec.Code, env
+	}
+
+	code, env := call(fmt.Sprintf(
+		`{"platform":"qq","playlist_id":"123","name":"不该改名","target_id":%d}`, targetID))
+	if code != http.StatusOK {
+		t.Fatalf("合并导入应 200，得到 %d: %v", code, env)
+	}
+	data := env["data"].(map[string]any)
+	if data["merged"] != true || int64(data["id"].(float64)) != targetID ||
+		int64(data["target_id"].(float64)) != targetID || data["name"] != "我的合集" {
+		t.Fatalf("合并响应不对: %v", data)
+	}
+	if data["added"].(float64) != 1 || data["duplicates"].(float64) != 2 ||
+		data["skipped"].(float64) != 1 || data["total"].(float64) != 4 {
+		t.Fatalf("合并计数不对: %v", data)
+	}
+	if lists, _ := srv.store.listLocalPlaylists(); len(lists) != 1 {
+		t.Fatalf("合并不应新建歌单，现有 %d 个", len(lists))
+	}
+	if items, _ := srv.store.listLocalPlaylistItems(targetID); len(items) != 2 {
+		t.Fatalf("合并后应 2 首，得到 %d", len(items))
+	}
+
+	// 再导一遍：全重复（added=0、duplicates=3）仍成功。
+	code, env = call(fmt.Sprintf(
+		`{"platform":"qq","playlist_id":"123","target_id":"%d"}`, targetID))
+	data = env["data"].(map[string]any)
+	if code != http.StatusOK || data["added"].(float64) != 0 ||
+		data["duplicates"].(float64) != 3 {
+		t.Fatalf("全重复合并应 200 且计数对: %d %v", code, env)
+	}
+
+	// 目标不存在：404，且不新建歌单顶替。
+	code, _ = call(`{"platform":"qq","playlist_id":"123","target_id":99999}`)
+	if code != http.StatusNotFound {
+		t.Fatalf("目标不存在应 404，得到 %d", code)
+	}
+	if lists, _ := srv.store.listLocalPlaylists(); len(lists) != 1 {
+		t.Fatalf("404 后不应新建歌单，现有 %d 个", len(lists))
 	}
 }

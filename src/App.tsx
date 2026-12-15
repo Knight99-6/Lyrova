@@ -1,15 +1,18 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import FullscreenPlayer from './components/FullscreenPlayer';
 import LoginModal from './components/LoginModal';
 import DisclaimerGate from './components/DisclaimerGate';
+import Onboarding from './components/Onboarding';
 import PlayerBar from './components/PlayerBar';
-import { ArtistView, CachedView, DailyView, FavoritesView, FmView, HistoryView, HomeView, ListView, LocalMusicView, LocalPlaylistsView, MyView, SearchView, SettingsView, SimilarView, goSimilar } from './components/Views';
+import { ArtistView, CachedView, DailyView, FavoritesView, FmView, HistoryView, HomeView, ListView, LocalMusicView, LocalPlaylistsView, MyView, SearchView, SettingsView, SimilarView, TimelineView, WeeklyView, goSimilar } from './components/Views';
 import type { View } from './components/Views';
 import { api } from './lib/api';
 import { PlayerProvider, usePlayer } from './lib/player';
 import type { AuthStatus } from './lib/types';
 import { aiThemeVars, dominantColor, softButtonVars } from './lib/appTheme';
 import { popNav, pushNav } from './lib/navStack';
+import { ViewScrollMemory, viewScrollKey } from './lib/viewScroll';
+import { formatResumeTime } from './lib/batch3';
 import type { CSSProperties } from 'react';
 
 // 自绘顶栏融入主题（captain 定 240）：主窗无框，侧栏渐变
@@ -49,7 +52,7 @@ function TitleBar() {
 }
 
 function Layout() {
-  const { fullscreen, appTheme, appThemeBgType, appThemeBgTick, current, playing, next, prev, togglePlay } = usePlayer();
+  const { fullscreen, appTheme, appThemeBgType, appThemeBgTick, appThemeBgShade, current, playing, next, prev, togglePlay, resumeHint, dismissResumeHint, continueResume } = usePlayer();
   const [themeBgUrl, setThemeBgUrl] = useState('');
   const [customBtnVars, setCustomBtnVars] = useState<Record<string, string>>({});
   const [aiVars, setAiVars] = useState<Record<string, string>>({});
@@ -193,16 +196,35 @@ function Layout() {
   }, [next, prev, togglePlay]);
 
   useEffect(() => { if (view.name === 'search') setSearchVisited(true); }, [view.name]);
+  // 错误提示「重登录」按钮派事件开登录窗（播放栏/全屏共用）。
+  useEffect(() => {
+    const open = () => setLoginOpen(true);
+    window.addEventListener('lyrova-open-login', open);
+    return () => window.removeEventListener('lyrova-open-login', open);
+  }, []);
+  // 每页独立滚动位置：.main 是所有页面共用的滚动容器，
+  // 不分开记的话在私人 FM 滚下去，切到首页也停在半截。
+  const mainRef = useRef<HTMLElement>(null);
+  const scrollMemRef = useRef(new ViewScrollMemory());
+  const viewKey = viewScrollKey(view as { name: string; id?: string; title?: string });
+  useEffect(() => {
+    const el = mainRef.current;
+    if (el) el.scrollTop = scrollMemRef.current.restore(viewKey);
+  }, [viewKey]);
   const go = (v: View) => { setNavStack((s) => pushNav(s, view, v)); setView(v); };
   const back = () => { const r = popNav(navStack, { name: 'home' } as View); setNavStack(r.stack); setView(r.view); };
   const nav = (name: View['name']) => () => { setNavStack([]); setView({ name } as View); };
 
   return (
-    <div className={`app${fullscreen ? ' app-fs' : ''}`} data-theme={appTheme} style={(appTheme === 'custom' ? customBtnVars : appTheme === 'ai-cover' ? aiVars : undefined) as CSSProperties}>
+    <div className={`app${fullscreen ? ' app-fs' : ''}${appTheme === 'custom' && themeBgUrl && !fullscreen ? ' app-has-custom-bg' : ''}`} data-theme={appTheme} style={(appTheme === 'custom' ? { ...customBtnVars, '--app-bg-shade': String(appThemeBgShade / 100) } : appTheme === 'ai-cover' ? aiVars : undefined) as CSSProperties}>
       {appTheme === 'custom' && themeBgUrl && !fullscreen && (
-        appThemeBgType === 'video'
-          ? <video className="app-theme-bg" src={themeBgUrl} autoPlay loop muted playsInline crossOrigin="anonymous" onLoadedData={(e) => sampleBgColor(e.currentTarget)} />
-          : <img className="app-theme-bg" src={themeBgUrl} alt="" crossOrigin="anonymous" onLoad={(e) => sampleBgColor(e.currentTarget)} />
+        <>
+          {appThemeBgType === 'video'
+            ? <video className="app-theme-bg" src={themeBgUrl} autoPlay loop muted playsInline crossOrigin="anonymous" onLoadedData={(e) => sampleBgColor(e.currentTarget)} />
+            : <img className="app-theme-bg" src={themeBgUrl} alt="" crossOrigin="anonymous" onLoad={(e) => sampleBgColor(e.currentTarget)} />}
+          {/* 暗遮罩压在背景上、界面下，亮背景白字才看得清 */}
+          <div className="app-theme-shade" aria-hidden="true" />
+        </>
       )}
       <TitleBar />
       <aside className="sidebar">
@@ -218,6 +240,8 @@ function Layout() {
           <button className={view.name === 'localMusic' ? 'active' : ''} onClick={nav('localMusic')}>本地音乐</button>
           <button className={view.name === 'favorites' ? 'active' : ''} onClick={nav('favorites')}>收藏</button>
           <button className={view.name === 'history' ? 'active' : ''} onClick={nav('history')}>播放历史</button>
+          <button className={view.name === 'timeline' ? 'active' : ''} onClick={nav('timeline')}>听歌足迹</button>
+          <button className={view.name === 'weekly' ? 'active' : ''} onClick={nav('weekly')}>听歌周报</button>
           <button className={view.name === 'cached' ? 'active' : ''} onClick={nav('cached')}>已缓存</button>
           <button className={view.name === 'settings' ? 'active' : ''} onClick={nav('settings')}>设置</button>
         </nav>
@@ -236,7 +260,7 @@ function Layout() {
           <p className="hint small">音源：酷狗音乐</p>
         </div>
       </aside>
-      <main className="main">
+      <main className="main" ref={mainRef} onScroll={(e) => scrollMemRef.current.save(viewKey, e.currentTarget.scrollTop)}>
         {shortcutConflicts.length > 0 && (
           <div className="banner">
             全局快捷键冲突：{shortcutConflicts.join('、')} 注册失败，可能被其他软件占用。去设置页换一组。
@@ -246,6 +270,25 @@ function Layout() {
         {sidecarDown && (
           <div className="banner">
             连不上本地音源服务（sidecar）。先启动 sidecar（开发时跑 scripts/dev.sh），再刷新。
+          </div>
+        )}
+        {resumeHint && !fullscreen && (
+          <div className="resume-banner" role="status">
+            <span className="resume-glow" aria-hidden="true" />
+            <span className="resume-vinyl" aria-hidden="true"><span className="resume-vinyl-core">▶</span></span>
+            <span className="resume-copy">
+              <span className="resume-kicker">上次的故事还没听完</span>
+              <span className="resume-title">《{resumeHint.songName}》</span>
+              <span className="resume-meta">
+                停在 {formatResumeTime(resumeHint.currentTime)}
+                {resumeHint.duration > resumeHint.currentTime
+                  ? ` · 还剩 ${formatResumeTime(resumeHint.duration - resumeHint.currentTime)}`
+                  : ''}
+              </span>
+            </span>
+            <span className="resume-bars" aria-hidden="true"><i /><i /><i /><i /><i /></span>
+            <button className="resume-play" onClick={continueResume}>接着听</button>
+            <button className="resume-close" aria-label="不用了" title="不用了" onClick={dismissResumeHint}>×</button>
           </div>
         )}
         {view.name === 'home' && <HomeView go={go} />}
@@ -261,6 +304,8 @@ function Layout() {
         {view.name === 'my' && <MyView go={go} onLogin={() => setLoginOpen(true)} />}
         {view.name === 'favorites' && <FavoritesView go={go} />}
         {view.name === 'history' && <HistoryView go={go} />}
+        {view.name === 'timeline' && <TimelineView go={go} />}
+        {view.name === 'weekly' && <WeeklyView go={go} />}
         {view.name === 'cached' && <CachedView go={go} />}
         {view.name === 'localPlaylists' && <LocalPlaylistsView go={go} />}
         {view.name === 'localMusic' && <LocalMusicView />}
@@ -277,6 +322,10 @@ function Layout() {
       />
       <FullscreenPlayer />
       <DisclaimerGate />
+      <Onboarding
+        onOpenLogin={() => setLoginOpen(true)}
+        onGoSettings={() => nav('settings')()}
+      />
       <LoginModal
         open={loginOpen}
         onClose={() => setLoginOpen(false)}

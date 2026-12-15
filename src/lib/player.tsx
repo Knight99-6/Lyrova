@@ -5,25 +5,49 @@ import type { CustomFont } from './api';
 import { loadAndRegisterCustomFonts, registerCustomFonts } from './customFonts';
 import { TRANSLATION_FONT_DEFAULT, activeLineIndex, normalizeTranslationFontSize, parseLyric } from './lyrics';
 import { inAppActionForKey } from './inAppShortcuts';
-import { SLEEP_OFF, sleepFadeRatio, sleepForMinutes, sleepRemainingMs } from './sleepTimer';
+import { SLEEP_OFF, sleepForMinutes, sleepRemainingMs, sleepVolumeRatio } from './sleepTimer';
 import type { SleepState } from './sleepTimer';
 import { parsePlaybackState, serializePlaybackState } from './playbackState';
 import { isAutoSkippablePlaybackError, isInterruptedPlayError, isRetryableMediaError, isRetryablePlaybackError, playbackErrorMessage } from './playbackError';
 import { AUTO_SKIP_DELAY_MS, autoSkipExhausted, nextAutoSkipIndex, songFailureKey } from './autoSkip';
 import { platformDisplayName } from './sourcePlatform';
 import { crossfadeGains, effectiveFadeSeconds, fadeDurationSeconds, nextAutoIndex, normalizeCrossfadeSeconds, retryDelayMs, shouldPreload, shouldRetryPlayback } from './crossfade';
-import { normalizeQuality } from './quality';
+import { applyNetworkQuality, currentNetworkInfo, normalizeQuality } from './quality';
 import { parseVolumeSettings, volumeSettingsPatch } from './volume';
-import { SONG_MEMORY_DEFAULT, normalizeSongMemory, songMemoryFromSettings } from './songMemory';
+import { SONG_MEMORY_DEFAULT, normalizeSongMemory, songMemoryFromSettings, withDefaultLayoutDecor, perSongMemoryActive, globalConfigToSettings } from './songMemory';
 import type { SongMemoryConfig } from './songMemory';
 import { EQ_FREQUENCIES, isFlatGains, normalizeGains, parseEqGains } from './equalizer';
-import { DL_DEFAULT_STYLE, FS_LYRIC_DEFAULT_STYLE, dlStyleToSettings, fsLyricStyleToSettings, mergeDlStylePatch, mergeFsLyricStylePatch, parseDlStyle, parseFsLyricStyle } from './desktopLyricStyle';
+import { DL_DEFAULT_STYLE, DL_VARIANT_DEFAULT_COLORS, FS_LYRIC_DEFAULT_STYLE, dlFontFamily, dlStyleToSettings, fsLyricStyleToSettings, mergeDlStylePatch, mergeFsLyricStylePatch, parseDlStyle, parseFsLyricStyle } from './desktopLyricStyle';
 import type { DesktopLyricStyle, DlVariant, FsLyricStyle } from './desktopLyricStyle';
-import { FS_DEFAULT_LAYOUT, FS_FONT_SCALE_DEFAULT, FS_OPACITY_DEFAULT, normalizeFsDecors, serializeFsDecors, normalizeFsFontScale, normalizeFsLayout, clampFsLyricOffset, normalizeFsLyricOffset, normalizeFsOpacity, normalizeFsSpectrum } from './fullscreenLayout';
-import type { FsDecorSet, FsLayout } from './fullscreenLayout';
+import { FS_DEFAULT_LAYOUT, FS_FONT_SCALE_DEFAULT, FS_OPACITY_DEFAULT, normalizeFsDecors, serializeFsDecors, normalizeFsFontScale, normalizeFsLayout, clampFsLyricOffset, normalizeFsLyricOffset, normalizeFsOpacity, normalizeFsSpectrum, FS_WATERMARK_DEFAULT, normalizeFsWatermark, normalizeFsDecorDensity, cycleFsLayout, fsDisplayColors, fsLayoutLabel } from './fullscreenLayout';
+import { recommendLayout } from './layoutRecommend';
+import { moveQueueItem } from './batch7';
+import { LYRIC_ANIM_DEFAULT, normalizeLyricAnim } from './lyricAnim';
+import {
+  duetLineColor, effectiveLyricTimeMs, normalizeFsWheelAction,
+  normalizeLayoutIdList, normalizeLyricTimeOffsetMs, normalizeMultiMonitorIndex,
+  serializeLayoutIdList, toggleLayoutFavorite as toggleLayoutFavoritePure,
+  touchLayoutRecent,
+} from './batch2';
+import type { FsWheelAction } from './batch2';
+import {
+  buildSmtcState, deviceVolumeFor, effectiveLyricAnim, normalizeDeviceId,
+  parseDeviceVolumes, pickDefaultOutputDevice, resumeHintText,
+  serializeDeviceVolumes, withDeviceVolume, DEFAULT_DEVICE_ID, DEFAULT_DEVICE_LABEL,
+} from './batch3';
+import type { DeviceVolumeMap } from './batch3';
+import {
+  FOCUS_IDLE, focusRemainingMs, pauseFocus, resumeFocus,
+  startFocus, tickFocus,
+} from './batch4';
+import type { FocusState } from './batch4';
+import type { LyricAnimStyle } from './lyricAnim';
+import type { FsDecorDensity, FsDecorSet, FsLayout } from './fullscreenLayout';
 import type { ParsedLyric } from './lyrics';
 import type { DesktopLyricUpdate, Song } from './types';
-import { normalizeAppTheme } from './appTheme';
+import { normalizeAppBgShade, normalizeAppTheme, APP_BG_SHADE_DEFAULT } from './appTheme';
+import { FS_BUILTIN_PRESETS, fsPresetFromCurrent, normalizeFsPresets, serializeFsPresets } from './fsPresets';
+import type { FsPreset } from './fsPresets';
 import type { AppTheme } from './appTheme';
 
 export type RepeatMode = 'off' | 'all' | 'one';
@@ -163,16 +187,37 @@ interface PlayerApi extends PlayerState {
   toggleWindowFullscreen: () => void;
   fullscreenDecor: FsDecorSet; // 透明装饰多选叠加，空集=素心透桌面
   setFullscreenDecor: (decor: FsDecorSet) => void;
+  fullscreenDecorDensity: FsDecorDensity; // 装饰密度疏/正常/密
+  setFullscreenDecorDensity: (d: FsDecorDensity) => void;
+  fullscreenWatermark: number; // 新版式巨字水印浓度百分比 0–60
+  setFullscreenWatermark: (pct: number) => void;
+  fullscreenPresets: FsPreset[]; // 内置四套 + 自建氛围预设
+  applyFullscreenPreset: (preset: FsPreset) => string; // 返回提示（背景缺失等），空串=无
+  saveCurrentAsPreset: (name: string) => void;
+  deleteFullscreenPreset: (id: string) => void;
+  getExportAudioStream: () => MediaStream | null; // 导出视频抓当前音频轨
   fullscreenLyricOffset: { x: number; y: number }; // 歌词位置偏移 px（居中基准）
   setFullscreenLyricOffset: (x: number, y: number) => void;
   songMemory: boolean; // 歌曲记忆开关，默认开
   setSongMemory: (on: boolean) => void;
+  globalMode: boolean; // 全局模式：选定配置所有歌都用，不被歌曲记忆覆盖
+  setGlobalMode: (on: boolean) => void;
+  autoRecommendLayout: boolean; // 新歌自动推荐版式，默认关（captain 定默认素心如简+素心）
+  setAutoRecommendLayout: (on: boolean) => void;
+  dlSyncFsColor: boolean; // 桌面歌词同步全屏配色，默认开
+  setDlSyncFsColor: (on: boolean) => void;
+  lyricAnim: LyricAnimStyle; // 歌词动画样式（桌面+全屏通用），默认点亮
+  setLyricAnim: (style: LyricAnimStyle) => void;
+  layoutNotice: { songId: string; text: string } | null; // 全屏短暂提示（推荐/轮换版式）
+  dismissLayoutNotice: () => void;
   appTheme: AppTheme;
   setAppTheme: (t: AppTheme) => void;
   appThemeBgType: string; // '' | image | video
   appThemeBgName: string;
   appThemeBgTick: number; // 上传后刷新背景 URL
   refreshAppThemeBg: (type: string, name: string) => void;
+  appThemeBgShade: number; // 自定义背景暗遮罩 0–80，默认 40
+  setAppThemeBgShade: (v: number) => void;
   fullscreenBgEnabled: boolean; // 全屏自定义背景开关，上传后开
   setFullscreenBgEnabled: (on: boolean) => void;
   fullscreenBgType: string;
@@ -186,13 +231,55 @@ interface PlayerApi extends PlayerState {
   setEqualizer: (preset: string, gains: number[]) => void;
   sleep: SleepState;
   sleepRemaining: number | null; // 毫秒，mode=minutes 时有值
-  setSleepTimer: (option: number | 'song' | null) => void;
+  // bedtime=true 为睡前模式：整段渐弱 + 全屏变暗，到期暂停；
+  // 不传就是原睡眠定时（最后 1 分钟渐弱），行为不变。
+  setSleepTimer: (option: number | 'song' | null, opts?: { bedtime?: boolean }) => void;
   crossfadeSeconds: number; // 无缝淡变秒数，0=关（默认），存设置 crossfade_seconds
   setCrossfadeSeconds: (sec: number) => void;
   miniPlayer: boolean;
   setMiniPlayer: (on: boolean) => Promise<void>;
+  // 第 2 批：全屏滚轮动作（默认关，不改变现有行为）、
+  // 合唱模式（默认关）、歌词时间偏移（记歌曲记忆）、
+  // 版式收藏/最近使用、多屏歌词（默认关）。
+  fullscreenWheelAction: FsWheelAction;
+  setFullscreenWheelAction: (action: FsWheelAction) => void;
+  duetMode: boolean;
+  setDuetMode: (on: boolean) => void;
+  lyricTimeOffsetMs: number;
+  setLyricTimeOffsetMs: (ms: number) => void;
+  qualityNetworkAuto: boolean; // 弱网自动降音质（默认开）
+  setQualityNetworkAuto: (on: boolean) => void;
+  layoutFavorites: FsLayout[];
+  toggleLayoutFavorite: (layout: FsLayout) => void;
+  layoutRecent: FsLayout[];
+  multiLyric: boolean;
+  multiLyricPending: boolean;
+  setMultiLyric: (on: boolean) => Promise<void>;
+  multiMonitorIndex: number; // -1=自动选非主屏
+  setMultiMonitorIndex: (index: number) => void;
+  // 第 3 批：全屏拼音注音（默认关）、减少动画（默认关）、
+  // 智能续播提示、当前输出设备名（音量分设备记忆）。
+  fullscreenPinyin: boolean;
+  setFullscreenPinyin: (on: boolean) => void;
+  reduceMotion: boolean;
+  setReduceMotion: (on: boolean) => void;
+  resumeHint: { songId: string; songName: string; currentTime: number; duration: number } | null;
+  dismissResumeHint: () => void;
+  continueResume: () => void;
+  audioOutputLabel: string;
+  // 第 4 批：专注计时（番茄钟）。状态放这里，关全屏/
+  // 关菜单不停；结束响提示音并置 done，播放栏与全屏
+  // 出提示，dismiss 后回 idle。不持久化，重启失效。
+  focus: FocusState;
+  focusRemaining: number | null; // 毫秒，running/paused 时有值
+  startFocusTimer: (minutes: number) => void;
+  pauseFocusTimer: () => void;
+  resumeFocusTimer: () => void;
+  cancelFocusTimer: () => void;
+  dismissFocusDone: () => void;
   appendQueue: (songs: Song[], keepHistory?: number) => void;
   removeFromQueue: (songId: string) => void; // 不感兴趣：移出队列，当前歌则跳下一首
+  reorderQueue: (from: number, to: number) => void; // 拖拽排序，当前歌跟着走
 }
 
 // 无缝淡变预载状态：下一首已抽定（随机提前抽、手动切歌作废），
@@ -208,6 +295,7 @@ interface PreloadState {
   sourceKind: string;
   status: 'loading' | 'ready' | 'failed';
   token: number;
+  recommended?: string; // 无记忆新歌自动推荐的版式名，淡变套用时提示+存记忆
 }
 
 // 淡变进行中：out 是旧歌 deck、inn 是新歌 deck（UI 已切到新歌）；
@@ -247,13 +335,21 @@ export type PlayerSettingsApi = Pick<PlayerApi,
   | 'fullscreenLyricTranslation' | 'setFullscreenLyricTranslation'
   | 'fullscreenLyricTranslationFontSize' | 'setFullscreenLyricTranslationFontSize'
   | 'fullscreenLyricFontScale' | 'setFullscreenLyricFontScale'
-  | 'fullscreenLyricRoma' | 'setFullscreenLyricRoma' | 'songMemory' | 'setSongMemory'
-  | 'appTheme' | 'setAppTheme' | 'appThemeBgName' | 'refreshAppThemeBg'
+  | 'fullscreenLyricRoma' | 'setFullscreenLyricRoma' | 'songMemory' | 'setSongMemory' | 'globalMode' | 'setGlobalMode'
+  | 'autoRecommendLayout' | 'setAutoRecommendLayout' | 'dlSyncFsColor' | 'setDlSyncFsColor'
+  | 'lyricAnim' | 'setLyricAnim'
+  | 'appTheme' | 'setAppTheme' | 'appThemeBgName' | 'refreshAppThemeBg' | 'appThemeBgShade' | 'setAppThemeBgShade'
   | 'fullscreenBgEnabled' | 'setFullscreenBgEnabled' | 'fullscreenBgType'
   | 'fullscreenBgName' | 'uploadFullscreenBg' | 'clearFullscreenBg'
   | 'eqPreset' | 'eqGains' | 'setEqualizer' | 'crossfadeSeconds'
   | 'setCrossfadeSeconds' | 'miniPlayer' | 'setMiniPlayer'
-  | 'customFonts' | 'importCustomFont' | 'deleteCustomFont'>;
+  | 'fullscreenWheelAction' | 'setFullscreenWheelAction'
+  | 'duetMode' | 'setDuetMode' | 'multiLyric' | 'multiLyricPending'
+  | 'setMultiLyric' | 'multiMonitorIndex' | 'setMultiMonitorIndex'
+  | 'fullscreenPinyin' | 'setFullscreenPinyin'
+  | 'reduceMotion' | 'setReduceMotion' | 'audioOutputLabel'
+  | 'customFonts' | 'importCustomFont' | 'deleteCustomFont'
+  | 'qualityNetworkAuto' | 'setQualityNetworkAuto'>;
 const PlayerSettingsContext = createContext<PlayerSettingsApi | null>(null);
 export function usePlayerSettings(): PlayerSettingsApi {
   const ctx = useContext(PlayerSettingsContext);
@@ -305,6 +401,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   // 点顶栏「窗口」才切，收起/Esc 退出歌词页时一并恢复窗口。
   const [windowFullscreen, setWindowFullscreenState] = useState(false);
   const [fullscreenDecor, setFullscreenDecorState] = useState<FsDecorSet>([]);
+  const [fullscreenDecorDensity, setFullscreenDecorDensityState] = useState<FsDecorDensity>('normal');
+  const [fullscreenWatermark, setFullscreenWatermarkState] = useState(FS_WATERMARK_DEFAULT);
+  const [customPresets, setCustomPresets] = useState<FsPreset[]>([]);
   const [fullscreenLyricOffset, setFullscreenLyricOffsetState] = useState({ x: 0, y: 0 });
   // 歌曲记忆（captain 定）：每首歌记版式/装饰/透明度/位置/
   // 双色/字间距/音质/音量/桌面歌词样式，调好自动存，下次播
@@ -313,6 +412,55 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   // 有当前歌时调整只写这首歌，不污染全局；切到没记过的歌
   // 套回 globalRef。
   const [songMemory, setSongMemoryState] = useState(true);
+  // 全局模式（captain 2026-12-15 定）：开则当前选定整套成
+  // 全局、所有歌都用选定的，歌曲记忆不套用不记录；关回
+  // 歌曲记忆。存设置表 global_config_mode，默认关。
+  const [globalMode, setGlobalModeState] = useState(false);
+  // 新歌自动推荐版式默认关（会覆盖默认素心如简+素心），手动开才推荐；
+  // 桌面歌词同步全屏配色默认开。都存设置表。
+  const [autoRecommendLayout, setAutoRecommendLayoutState] = useState(false);
+  const autoRecommendRef = useRef(false);
+  const [dlSyncFsColor, setDlSyncFsColorState] = useState(true);
+  const dlSyncFsColorRef = useRef(true);
+  // 歌词动画样式（桌面横排+全屏普通行式通用）：默认点亮
+  // 保持原观感，存设置表 lyric_anim_style 重启恢复；桌面窗
+  // 靠 200ms 推送带过去，改完即时生效。
+  const [lyricAnim, setLyricAnimState] = useState<LyricAnimStyle>(LYRIC_ANIM_DEFAULT);
+  const lyricAnimRef = useRef<LyricAnimStyle>(LYRIC_ANIM_DEFAULT);
+  // 第 2 批状态：全部默认关/零，不改变现有观感与行为。
+  const [fullscreenWheelAction, setFullscreenWheelActionState] = useState<FsWheelAction>('off');
+  const [duetMode, setDuetModeState] = useState(false);
+  const duetModeRef = useRef(false);
+  const [lyricTimeOffsetMs, setLyricTimeOffsetMsState] = useState(0);
+  const [qualityNetworkAuto, setQualityNetworkAutoState] = useState(true);
+  const qualityNetworkAutoRef = useRef(true);
+  const lyricTimeOffsetRef = useRef(0);
+  const [layoutFavorites, setLayoutFavoritesState] = useState<FsLayout[]>([]);
+  const layoutFavoritesRef = useRef<FsLayout[]>([]);
+  const [layoutRecent, setLayoutRecentState] = useState<FsLayout[]>([]);
+  const layoutRecentRef = useRef<FsLayout[]>([]);
+  const [multiLyric, setMultiLyricState] = useState(false);
+  const multiLyricRef = useRef(false);
+  const [multiLyricPending, setMultiLyricPending] = useState(false);
+  const multiLyricPendingRef = useRef(false);
+  const [multiMonitorIndex, setMultiMonitorIndexState] = useState(-1);
+  const multiMonitorIndexRef = useRef(-1);
+  // 第 3 批状态：拼音注音/减少动画默认关，不改变现有观感；
+  // 续播提示只在重启恢复听到一半时出现；输出设备默认
+  // 「默认输出设备」，枚举到真名后更新（音量按设备记）。
+  const [fullscreenPinyin, setFullscreenPinyinState] = useState(false);
+  const [reduceMotion, setReduceMotionState] = useState(false);
+  const reduceMotionRef = useRef(false);
+  const [resumeHint, setResumeHint] = useState<{ songId: string; songName: string; currentTime: number; duration: number } | null>(null);
+  const [audioOutputLabel, setAudioOutputLabel] = useState(DEFAULT_DEVICE_LABEL);
+  const audioDeviceRef = useRef<{ id: string; label: string }>({
+    id: DEFAULT_DEVICE_ID, label: DEFAULT_DEVICE_LABEL,
+  });
+  const deviceVolumesRef = useRef<DeviceVolumeMap>({});
+  // 全屏短暂提示（已为这首歌推荐：XX / 轮换到的版式名），
+  // 4 秒自动消失，可点 × 关；带 songId 防切歌后串提示。
+  const [layoutNotice, setLayoutNotice] = useState<{ songId: string; text: string } | null>(null);
+  const layoutNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [appTheme, setAppThemeState] = useState<AppTheme>('blue-purple');
   const [appThemeBgType, setAppThemeBgType] = useState('');
   const [appThemeBgName, setAppThemeBgName] = useState('');
@@ -325,12 +473,21 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setAppThemeBgType(type); setAppThemeBgName(name);
     setAppThemeBgTick((v) => v + 1); setAppThemeState('custom');
   }, []);
+  const [appThemeBgShade, setAppThemeBgShadeState] = useState(APP_BG_SHADE_DEFAULT);
+  const setAppThemeBgShade = useCallback((v: number) => {
+    const n = normalizeAppBgShade(v);
+    setAppThemeBgShadeState(n);
+    void api.saveSettings({ app_theme_bg_shade: String(n) }).catch(() => undefined);
+  }, []);
   const [fullscreenBgEnabled, setFullscreenBgEnabledState] = useState(false);
   const [fullscreenBgType, setFullscreenBgType] = useState('');
   const [fullscreenBgName, setFullscreenBgName] = useState('');
   const [fullscreenBgFile, setFullscreenBgFile] = useState('');
   const [fullscreenBgTick, setFullscreenBgTick] = useState(0);
   const songMemoryRef = useRef(true);
+  const globalModeRef = useRef(false);
+  // 歌曲记忆是否实际生效（全局模式开时不生效）。
+  const perSongActive = () => perSongMemoryActive(songMemoryRef.current, globalModeRef.current);
   const coveredRef = useRef<SongMemoryConfig>(SONG_MEMORY_DEFAULT);
   const globalRef = useRef<SongMemoryConfig>(SONG_MEMORY_DEFAULT);
   const songMemorySaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -346,6 +503,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [desktopLyricRoma, setDesktopLyricRomaState] = useState(false);
   const [fullscreenLyricRoma, setFullscreenLyricRomaState] = useState(false);
   const [sleep, setSleepState] = useState<SleepState>(SLEEP_OFF);
+  const [focus, setFocusState] = useState<FocusState>(FOCUS_IDLE);
+  const [focusRemaining, setFocusRemaining] = useState<number | null>(null);
+  const focusRef = useRef<FocusState>(FOCUS_IDLE);
   const [sleepRemaining, setSleepRemaining] = useState<number | null>(null);
   const sleepRef = useRef<SleepState>(SLEEP_OFF);
   // 重启恢复：settingsLoaded 前不保存，免得空初始状态盖掉存档；
@@ -357,6 +517,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [eqGains, setEqGains] = useState<number[]>(() => normalizeGains(null));
   const eqGainsRef = useRef<number[]>(normalizeGains(null));
   const eqGraphRef = useRef<{ ctx: AudioContext; filters: BiquadFilterNode[] } | null>(null);
+  const eqExportDestRef = useRef<MediaStreamAudioDestinationNode | null>(null);
   const eqFailedRef = useRef(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const stateRef = useRef(state);
@@ -540,9 +701,62 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }, []);
 
 
+  const showLayoutNotice = useCallback((songId: string, text: string) => {
+    if (layoutNoticeTimerRef.current) clearTimeout(layoutNoticeTimerRef.current);
+    setLayoutNotice({ songId, text });
+    layoutNoticeTimerRef.current = setTimeout(() => setLayoutNotice(null), 4000);
+  }, []);
+  const dismissLayoutNotice = useCallback(() => {
+    if (layoutNoticeTimerRef.current) clearTimeout(layoutNoticeTimerRef.current);
+    setLayoutNotice(null);
+  }, []);
+  const setAutoRecommendLayout = useCallback((on: boolean) => {
+    autoRecommendRef.current = on;
+    setAutoRecommendLayoutState(on);
+    void api.saveSettings({ fullscreen_auto_recommend: on ? '1' : '0' }).catch(() => undefined);
+  }, []);
+  const setDlSyncFsColor = useCallback((on: boolean) => {
+    dlSyncFsColorRef.current = on;
+    setDlSyncFsColorState(on);
+    void api.saveSettings({ desktop_lyric_sync_fs_color: on ? '1' : '0' }).catch(() => undefined);
+  }, []);
+  const setLyricAnim = useCallback((style: LyricAnimStyle) => {
+    const next = normalizeLyricAnim(style);
+    lyricAnimRef.current = next;
+    setLyricAnimState(next);
+    void api.saveSettings({ lyric_anim_style: next }).catch(() => undefined);
+  }, []);
+  const setFullscreenWheelAction = useCallback((action: FsWheelAction) => {
+    const next = normalizeFsWheelAction(action);
+    setFullscreenWheelActionState(next);
+    void api.saveSettings({ fullscreen_wheel_action: next }).catch(() => undefined);
+  }, []);
+  const setDuetMode = useCallback((on: boolean) => {
+    duetModeRef.current = on;
+    setDuetModeState(on);
+    void api.saveSettings({ fullscreen_duet: on ? '1' : '0' }).catch(() => undefined);
+  }, []);
+  const setFullscreenPinyin = useCallback((on: boolean) => {
+    setFullscreenPinyinState(on);
+    void api.saveSettings({ fullscreen_pinyin: on ? '1' : '0' }).catch(() => undefined);
+  }, []);
+  const setReduceMotion = useCallback((on: boolean) => {
+    reduceMotionRef.current = on;
+    setReduceMotionState(on);
+    void api.saveSettings({ reduce_motion: on ? '1' : '0' }).catch(() => undefined);
+  }, []);
+  const dismissResumeHint = useCallback(() => setResumeHint(null), []);
+  const toggleLayoutFavorite = useCallback((layout: FsLayout) => {
+    const next = toggleLayoutFavoritePure(layoutFavoritesRef.current, layout);
+    layoutFavoritesRef.current = next;
+    setLayoutFavoritesState(next);
+    void api.saveSettings({ fullscreen_layout_favorites: serializeLayoutIdList(next) })
+      .catch(() => undefined);
+  }, []);
+
   // 歌曲记忆：当前歌调整防抖自动存这首歌的完整配置快照。
   const scheduleSongMemorySave = useCallback(() => {
-    if (!songMemoryRef.current || !stateRef.current.current) return;
+    if (!perSongActive() || !stateRef.current.current) return;
     if (songMemorySaveTimerRef.current) clearTimeout(songMemorySaveTimerRef.current);
     const hash = stateRef.current.current.id;
     songMemorySaveTimerRef.current = setTimeout(() => {
@@ -554,7 +768,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   // 否则写全局（globalSave 是原有存设置动作）。
   const recordCovered = useCallback((patch: Partial<SongMemoryConfig>, globalSave?: () => void) => {
     coveredRef.current = normalizeSongMemory({ ...coveredRef.current, ...patch });
-    if (songMemoryRef.current && stateRef.current.current) {
+    if (perSongActive() && stateRef.current.current) {
       scheduleSongMemorySave();
     } else {
       globalRef.current = normalizeSongMemory({ ...globalRef.current, ...patch });
@@ -570,9 +784,20 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     if (!settingsLoadedRef.current) return;
     if (volumeSaveTimerRef.current) clearTimeout(volumeSaveTimerRef.current);
     volumeSaveTimerRef.current = setTimeout(() => {
-      void api.saveSettings(
-        volumeSettingsPatch(stateRef.current.volume, lastVolumeRef.current),
-      ).catch(() => undefined);
+      // 音量分设备记忆（第 3 批）：全局两键照旧写（兼容
+      // 旧版/拿不到设备名时），同时把当前音量记到当前
+      // 输出设备名下，切换设备时恢复该设备上次音量。
+      const device = audioDeviceRef.current;
+      deviceVolumesRef.current = withDeviceVolume(deviceVolumesRef.current, device.id, {
+        volume: stateRef.current.volume,
+        lastVolume: lastVolumeRef.current,
+      });
+      void api.saveSettings({
+        ...volumeSettingsPatch(stateRef.current.volume, lastVolumeRef.current),
+        volume_by_device: serializeDeviceVolumes(deviceVolumesRef.current),
+        volume_device_id: device.id,
+        volume_device_label: device.label,
+      }).catch(() => undefined);
     }, 300);
   }, []);
 
@@ -586,26 +811,28 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }, [recordCovered]);
   const uploadFullscreenBg = useCallback(async (file: File) => {
     const song = stateRef.current.current;
-    const perSong = songMemoryRef.current && !!song;
+    const perSong = perSongActive() && !!song;
     const r = await api.uploadFullscreenBackground(file, perSong ? song!.id : undefined);
     setFullscreenBgType(r.type); setFullscreenBgName(r.name);
     setFullscreenBgFile(r.file || ''); setFullscreenBgEnabledState(true);
     setFullscreenBgTick((v) => v + 1);
     recordCovered(
       { fsBgEnabled: true, fsBgType: r.type, fsBgName: r.name, fsBgFile: r.file || '' },
-      () => undefined, // 全局上传 sidecar 已落设置
+      // 全局上传 sidecar 已落 type/name/enabled；清掉可能残留的
+      // 专属文件指向，免得重启又指回旧歌的背景文件。
+      () => { void api.saveSettings({ fullscreen_bg_file: '' }).catch(() => undefined); },
     );
   }, [recordCovered]);
   const clearFullscreenBg = useCallback(async () => {
     const song = stateRef.current.current;
-    const perSong = songMemoryRef.current && !!song;
+    const perSong = perSongActive() && !!song;
     await api.clearFullscreenBackground(perSong ? song!.id : undefined);
     setFullscreenBgType(''); setFullscreenBgName(''); setFullscreenBgFile('');
     setFullscreenBgEnabledState(false);
     setFullscreenBgTick((v) => v + 1);
     recordCovered(
       { fsBgEnabled: false, fsBgType: '', fsBgName: '', fsBgFile: '' },
-      () => undefined,
+      () => { void api.saveSettings({ fullscreen_bg_file: '' }).catch(() => undefined); },
     );
   }, [recordCovered]);
 
@@ -642,12 +869,23 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setFullscreenLyricRomaState(c.fsRoma);
     setFullscreenLyricTranslationFontSizeState(c.fsTranslationFontSize);
     setFullscreenLyricFontScaleState(c.fsFontScale);
+    lyricTimeOffsetRef.current = c.lyricTimeOffsetMs;
+    setLyricTimeOffsetMsState(c.lyricTimeOffsetMs);
     setFullscreenBgEnabledState(c.fsBgEnabled);
     setFullscreenBgType(c.fsBgType);
     setFullscreenBgName(c.fsBgName);
     setFullscreenBgFile(c.fsBgFile);
     setFullscreenBgTick((v) => v + 1);
     dispatch({ type: 'SET_QUALITY', quality: c.quality, resolved: stateRef.current.qualityResolved });
+    // 均衡器按歌记：套这首的预设/增益；图已建就平滑改滤波器，
+    // 没建图等播放手势 ensureEqGraph 按 eqGainsRef 建（平直不建）。
+    eqGainsRef.current = c.eqGains;
+    setEqPreset(c.eqPreset);
+    setEqGains(c.eqGains);
+    if (eqGraphRef.current) {
+      const { ctx, filters } = eqGraphRef.current;
+      filters.forEach((f, i) => f.gain.setTargetAtTime(c.eqGains[i] || 0, ctx.currentTime, 0.03));
+    }
     // 音量全局，切歌套用配置不动音量。
   }, []);
 
@@ -657,26 +895,69 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const prepareSongMemory = useCallback(async (song: Song): Promise<SongMemoryConfig | null> => {
     const seq = ++songSeqRef.current;
     let cfg = globalRef.current;
-    if (songMemoryRef.current) {
+    let found = false;
+    if (perSongActive()) {
       try {
         const res = await api.songMemory(song.id);
         if (seq !== songSeqRef.current) return null;
-        if (res.found) cfg = normalizeSongMemory(res.config);
+        if (res.found) { cfg = normalizeSongMemory(res.config); found = true; }
       } catch { /* 读不到按全局，不挡播放 */ }
     }
     if (seq !== songSeqRef.current) return null;
+    // 无记忆新歌：版式默认素心如简、装饰默认素心（captain
+    // 2026-12-15 定），不带上一首的版式装饰；记忆关套全局不动。
+    if (!found && perSongActive()) cfg = withDefaultLayoutDecor(cfg);
+    // 新歌自动推荐版式：歌曲记忆开且这首没记过才推荐（记忆关
+    // 时用全局，不许推荐反复覆盖用户全局选择）；推荐结果存成
+    // 这首歌的记忆，之后手动改版式走原记录路、不再自动覆盖。
+    // 拿不准 recommendLayout 回 null，照常套全局。
+    let recommended = '';
+    if (!found && perSongActive() && autoRecommendRef.current) {
+      const rec = recommendLayout(song);
+      if (rec) {
+        cfg = normalizeSongMemory({
+          ...cfg, layout: rec.layout,
+          ...(rec.decor ? { decor: rec.decor } : {}),
+        });
+        recommended = fsLayoutLabel(rec.layout);
+      }
+    }
     applySongConfig(cfg);
+    if (recommended) {
+      showLayoutNotice(song.id, `已为这首歌推荐：${recommended}`);
+      void api.saveSongMemory(song.id, coveredRef.current).catch(() => undefined);
+    }
     return coveredRef.current;
-  }, [applySongConfig]);
+  }, [applySongConfig, showLayoutNotice]);
 
   const setSongMemory = useCallback((on: boolean) => {
     songMemoryRef.current = on;
     setSongMemoryState(on);
     void api.saveSettings({ song_memory: on ? '1' : '0' }).catch(() => undefined);
     // 中途打开：把当前歌现在的样子记下来；关闭不改当前界面，
-    // 下一首起套全局、不再记录。
+    // 下一首起套全局、不再记录。全局模式开时打开也不记。
     if (on) scheduleSongMemorySave();
   }, [scheduleSongMemorySave]);
+
+  const setGlobalMode = useCallback((on: boolean) => {
+    globalModeRef.current = on;
+    setGlobalModeState(on);
+    void api.saveSettings({ global_config_mode: on ? '1' : '0' }).catch(() => undefined);
+    // 预载的下一首配置是按旧模式算的，作废重算，免得淡变
+    // 时旧歌曲记忆盖掉全局（或反过来）。
+    invalidatePreload();
+    if (on) {
+      // 当前选定的整套（版式/装饰/背景/双色等）写成全局，
+      // 之后所有歌都用这套，调整也只改全局。
+      if (songMemorySaveTimerRef.current) clearTimeout(songMemorySaveTimerRef.current);
+      globalRef.current = normalizeSongMemory(coveredRef.current);
+      void api.saveSettings(globalConfigToSettings(globalRef.current)).catch(() => undefined);
+    } else if (songMemoryRef.current) {
+      // 关全局回歌曲记忆：当前样子记回这首歌，下一首起
+      // 各套各的记录。
+      scheduleSongMemorySave();
+    }
+  }, [invalidatePreload, scheduleSongMemorySave]);
 
   // 桌面歌词开关：状态存 sidecar 设置表（重启恢复），
   // 窗口的创建/隐藏走 Rust 命令 set_desktop_lyric。
@@ -725,6 +1006,14 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }, [applyDecorations]);
 
   const setDesktopLyricStyle = useCallback((patch: Partial<DesktopLyricStyle>) => {
+    // 手动改桌面双色（工具条/设置页）以手动为准：自动关同步，
+    // 不然推送层同步色盖住手动色、点了没反应。只改样式/字号/
+    // 字距不关。设置页说明写清，重新打开同步即恢复跟随全屏。
+    if (dlSyncFsColorRef.current
+      && ('color' in patch || 'highlightColor' in patch
+        || 'colorCustom' in patch || 'highlightCustom' in patch)) {
+      setDlSyncFsColor(false);
+    }
     const nextStyle = mergeDlStylePatch(desktopLyricStyleRef.current, patch);
     desktopLyricStyleRef.current = nextStyle;
     setDesktopLyricStyleState(nextStyle);
@@ -743,9 +1032,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     }
     if ('letterSpacing' in patch) coveredPatch.dlLetterSpacing = nextStyle.letterSpacing;
     const hasCovered = Object.keys(coveredPatch).length > 0;
-    const hasGlobal = 'font' in patch || 'fontSize' in patch || 'opacity' in patch;
+    const hasGlobal = 'font' in patch || 'fontSize' in patch || 'opacity' in patch || 'badge' in patch;
     if (hasCovered) recordCovered(coveredPatch);
-    if (hasGlobal || !hasCovered || !(songMemoryRef.current && stateRef.current.current)) {
+    if (hasGlobal || !hasCovered || !(perSongActive() && stateRef.current.current)) {
       // 滑杆拖动会连发，存设置防抖 300ms；状态本身立即生效，
       // 推送带新样式，歌词窗不用等存盘就变。
       if (dlStyleSaveTimerRef.current) clearTimeout(dlStyleSaveTimerRef.current);
@@ -760,7 +1049,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         })).catch(() => undefined);
       }, 300);
     }
-  }, [recordCovered]);
+  }, [recordCovered, setDlSyncFsColor]);
 
   const setDesktopLyricLocked = useCallback(async (locked: boolean) => {
     const inTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -870,10 +1159,34 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const setFullscreenLayout = useCallback((layout: FsLayout) => {
     const next = normalizeFsLayout(layout);
     setFullscreenLayoutState(next);
+    // 最近使用排前（第 2 批）：手动切版式才记，切歌套
+    // 歌曲记忆不算使用，免得最近列表被自动推荐刷掉。
+    const recent = touchLayoutRecent(layoutRecentRef.current, next);
+    layoutRecentRef.current = recent;
+    setLayoutRecentState(recent);
+    void api.saveSettings({ fullscreen_layout_recent: serializeLayoutIdList(recent) })
+      .catch(() => undefined);
     recordCovered({ layout: next }, () => {
       void api.saveSettings({ fullscreen_layout: next }).catch(() => undefined);
     });
   }, [recordCovered]);
+
+  // 歌词时间轴微调：记歌曲记忆分流同字号缩放；全屏/桌面/
+  // 多屏都读同一偏移（推送 tMs 已含偏移）。
+  const setLyricTimeOffsetMs = useCallback((ms: number) => {
+    const next = normalizeLyricTimeOffsetMs(ms);
+    lyricTimeOffsetRef.current = next;
+    setLyricTimeOffsetMsState(next);
+    recordCovered({ lyricTimeOffsetMs: next }, () => {
+      void api.saveSettings({ lyric_time_offset_ms: String(next) }).catch(() => undefined);
+    });
+  }, [recordCovered]);
+
+  const setQualityNetworkAuto = useCallback((on: boolean) => {
+    qualityNetworkAutoRef.current = on;
+    setQualityNetworkAutoState(on);
+    void api.saveSettings({ quality_network_auto: on ? '1' : '0' }).catch(() => undefined);
+  }, []);
 
   const setFullscreenSpectrum = useCallback((on: boolean) => {
     setFullscreenSpectrumState(on);
@@ -899,6 +1212,90 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       void api.saveSettings({ fullscreen_decor: serializeFsDecors(next) }).catch(() => undefined);
     });
   }, [recordCovered]);
+
+  const setFullscreenDecorDensity = useCallback((d: FsDecorDensity) => {
+    const next = normalizeFsDecorDensity(d);
+    setFullscreenDecorDensityState(next);
+    void api.saveSettings({ fullscreen_decor_density: next }).catch(() => undefined);
+  }, []);
+
+  const setFullscreenWatermark = useCallback((pct: number) => {
+    const next = normalizeFsWatermark(pct);
+    setFullscreenWatermarkState(next);
+    void api.saveSettings({ fullscreen_watermark: String(next) }).catch(() => undefined);
+  }, []);
+
+  // 氛围预设：应用走现有 setter 逐项套用，歌曲记忆分流自动
+  // 生效（记忆开+有当前歌记入这首歌，否则写全局）。
+  const applyFullscreenPreset = useCallback((preset: FsPreset): string => {
+    setFullscreenLayout(preset.layout);
+    setFullscreenDecor(preset.decor);
+    setFullscreenLyricStyle({
+      color: preset.body, highlightColor: preset.highlight,
+      colorCustom: preset.bodyCustom, highlightCustom: preset.highlightCustom,
+    });
+    let note = '';
+    if (preset.bg === 'custom') {
+      if (coveredRef.current.fsBgType) setFullscreenBgEnabled(true);
+      else note = '还没有上传自定义背景，已用版式默认背景';
+    } else {
+      setFullscreenBgEnabled(false);
+    }
+    setFullscreenOpacity(preset.bg === 'transparent' ? 0 : preset.opacity);
+    return note;
+  }, [setFullscreenLayout, setFullscreenDecor, setFullscreenLyricStyle, setFullscreenBgEnabled, setFullscreenOpacity]);
+
+  const saveCurrentAsPreset = useCallback((name: string) => {
+    const trimmed = name.trim().slice(0, 24);
+    if (!trimmed) return;
+    const c = coveredRef.current;
+    const preset = fsPresetFromCurrent(
+      `preset-${Date.now().toString(36)}`, trimmed,
+      {
+        layout: c.layout, decor: c.decor, bgEnabled: c.fsBgEnabled, opacity: c.opacity,
+        body: c.fsColor, highlight: c.fsHighlightColor,
+        bodyCustom: c.fsColorCustom, highlightCustom: c.fsHighlightCustom,
+      },
+    );
+    setCustomPresets((prev) => {
+      const next = normalizeFsPresets([...prev.filter((x) => x.name !== trimmed), preset]);
+      void api.saveSettings({ fullscreen_presets: serializeFsPresets(next) }).catch(() => undefined);
+      return next;
+    });
+  }, []);
+
+  const deleteFullscreenPreset = useCallback((id: string) => {
+    setCustomPresets((prev) => {
+      const next = prev.filter((x) => x.id !== id);
+      void api.saveSettings({ fullscreen_presets: serializeFsPresets(next) }).catch(() => undefined);
+      return next;
+    });
+  }, []);
+
+  // 导出视频抓音频轨：EQ 图已建时从滤波链尾分一路到
+  // MediaStreamDestination（双 deck 淡变都进得来）；没建图
+  // 直接 audio.captureStream。抓不到回 null，导出只录画面
+  // 并在界面明说，不假装有声。
+  const getExportAudioStream = useCallback((): MediaStream | null => {
+    const graph = eqGraphRef.current;
+    if (graph) {
+      try {
+        if (!eqExportDestRef.current) {
+          eqExportDestRef.current = graph.ctx.createMediaStreamDestination();
+          graph.filters[graph.filters.length - 1].connect(eqExportDestRef.current);
+        }
+        void graph.ctx.resume().catch(() => undefined);
+        return eqExportDestRef.current.stream;
+      } catch { return null; }
+    }
+    const deck = currentDeck() as (HTMLAudioElement & {
+      captureStream?: () => MediaStream;
+      mozCaptureStream?: () => MediaStream;
+    }) | null;
+    try {
+      return deck?.captureStream?.() ?? deck?.mozCaptureStream?.() ?? null;
+    } catch { return null; }
+  }, [currentDeck]);
 
   const setFullscreenLyricOffset = useCallback((x: number, y: number) => {
     // 按当前窗口半宽/半高钳制：能移到边缘、不越界，存值也不
@@ -956,14 +1353,17 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     })();
   }, [applyDecorations]);
 
-  // 睡眠定时：不持久化，重启失效。到期前 3 秒淡出再暂停，
+  // 睡眠定时：不持久化，重启失效。到期前最后 1 分钟渐弱再暂停，
   // 暂停后恢复原音量；「播完当前歌曲」在 onEnded 里拦。
-  const setSleepTimer = useCallback((option: number | 'song' | null) => {
+  // 睡前模式（bedtime）复用同一套定时：音量整段渐弱、
+  // 全屏歌词变暗（FullscreenPlayer 读 sleep.bedtime），
+  // 到期同样暂停并恢复原音量。
+  const setSleepTimer = useCallback((option: number | 'song' | null, opts?: { bedtime?: boolean }) => {
     const next: SleepState = option === null
       ? SLEEP_OFF
       : option === 'song'
         ? { mode: 'song', endsAt: null }
-        : sleepForMinutes(option, Date.now());
+        : sleepForMinutes(option, Date.now(), !!opts?.bedtime);
     sleepRef.current = next;
     setSleepState(next);
     setSleepRemaining(sleepRemainingMs(next, Date.now()));
@@ -998,13 +1398,71 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         sleepRatioRef.current = 1;
         if (audioRef.current) audioRef.current.volume = stateRef.current.volume;
       } else if (audio) {
-        sleepRatioRef.current = sleepFadeRatio(remaining);
+        // 睡前整段渐弱 / 原睡眠最后 1 分钟渐弱，纯逻辑分发。
+        sleepRatioRef.current = sleepVolumeRatio(sleepRef.current, remaining);
         if (fadeRef.current) applyVolumes();
         else audio.volume = stateRef.current.volume * sleepRatioRef.current;
       }
     }, 500);
     return () => clearInterval(timer);
   }, [sleep.mode, sleep.endsAt, applyVolumes, cancelRetry, cancelAutoSkip]);
+
+  // 专注计时（第 4 批）：与睡眠定时互不影响，不停歌。
+  // 现有代码没有系统通知（无通知插件），结束用 WebAudio
+  // 提示音 + 播放栏/全屏内提示；提示音失败也不吞 done 状态。
+  const applyFocus = useCallback((next: FocusState) => {
+    focusRef.current = next;
+    setFocusState(next);
+    setFocusRemaining(
+      next.status === 'running' || next.status === 'paused'
+        ? focusRemainingMs(next, Date.now())
+        : null,
+    );
+  }, []);
+  const startFocusTimer = useCallback((minutes: number) => {
+    applyFocus(startFocus(minutes, Date.now()));
+  }, [applyFocus]);
+  const pauseFocusTimer = useCallback(() => {
+    applyFocus(pauseFocus(focusRef.current, Date.now()));
+  }, [applyFocus]);
+  const resumeFocusTimer = useCallback(() => {
+    applyFocus(resumeFocus(focusRef.current, Date.now()));
+  }, [applyFocus]);
+  const cancelFocusTimer = useCallback(() => applyFocus(FOCUS_IDLE), [applyFocus]);
+  const dismissFocusDone = useCallback(() => {
+    if (focusRef.current.status === 'done') applyFocus(FOCUS_IDLE);
+  }, [applyFocus]);
+
+  useEffect(() => {
+    if (focus.status !== 'running') return;
+    const timer = setInterval(() => {
+      const next = tickFocus(focusRef.current, Date.now());
+      if (next.status === 'done') {
+        applyFocus(next);
+        try {
+          const Ctx = window.AudioContext
+            || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+          if (Ctx) {
+            const ctx = new Ctx();
+            [0, 0.35, 0.7].forEach((offset) => {
+              const osc = ctx.createOscillator();
+              const gain = ctx.createGain();
+              osc.frequency.value = 880;
+              gain.gain.setValueAtTime(0.12, ctx.currentTime + offset);
+              gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + offset + 0.3);
+              osc.connect(gain).connect(ctx.destination);
+              osc.start(ctx.currentTime + offset);
+              osc.stop(ctx.currentTime + offset + 0.32);
+            });
+            window.setTimeout(() => void ctx.close().catch(() => undefined), 1500);
+          }
+        } catch { /* 提示音放不出，done 提示照常显示 */ }
+      } else {
+        setFocusRemaining(focusRemainingMs(focusRef.current, Date.now()));
+      }
+    }, 500);
+    return () => clearInterval(timer);
+  }, [focus.status, focus.endsAt, applyFocus]);
 
   if (!audioRef.current && typeof Audio !== 'undefined') {
     audioRef.current = new Audio();
@@ -1102,10 +1560,14 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     eqGainsRef.current = normalized;
     setEqPreset(preset);
     setEqGains(normalized);
-    void api.saveSettings({
-      eq_preset: preset,
-      eq_gains: JSON.stringify(normalized),
-    }).catch(() => undefined);
+    // 均衡按歌记：记忆开+有当前歌只记这首，不污染全局；
+    // 记忆关/全局模式/没歌才写全局设置（recordCovered 分流）。
+    recordCovered({ eqPreset: preset, eqGains: normalized }, () => {
+      void api.saveSettings({
+        eq_preset: preset,
+        eq_gains: JSON.stringify(normalized),
+      }).catch(() => undefined);
+    });
     if (eqGraphRef.current) {
       const { ctx, filters } = eqGraphRef.current;
       connectDeckToEq(audioRef.current);
@@ -1114,7 +1576,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     } else if (!isFlatGains(normalized)) {
       void ensureEqGraph();
     }
-  }, [ensureEqGraph, connectDeckToEq]);
+  }, [ensureEqGraph, connectDeckToEq, recordCovered]);
 
   // 无缝淡变秒数：设置页（主线）调这里，存设置表重启恢复。
   // 关淡变不作废预载：提前缓存下一首照常，只是不再淡入。
@@ -1139,6 +1601,56 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     void api.saveSettings({ mini_player: on ? '1' : '0' }).catch(() => undefined);
   }, []);
 
+  // 多屏歌词开关（第 2 批）：Rust 命令 set_multi_lyric 在
+  // 选定显示器上开全屏歌词窗（async 建窗，理由同桌面歌词）；
+  // 状态同步复用 desktop-lyric-update 推送通道。失败回滚
+  // 并在播放条报错，不静默装成功；5 秒无响应按失败处理。
+  const setMultiLyric = useCallback(async (on: boolean) => {
+    if (multiLyricPendingRef.current) return;
+    const inTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+    if (!inTauri) {
+      dispatch({ type: 'SET_ERROR', error: '多屏歌词需要在桌面应用里打开，浏览器预览开不了第二块屏的窗口。' });
+      return;
+    }
+    multiLyricPendingRef.current = true;
+    setMultiLyricPending(true);
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      await Promise.race([
+        invoke('set_multi_lyric', { enabled: on, monitorIndex: multiMonitorIndexRef.current }),
+        new Promise((_, reject) => {
+          setTimeout(() => reject(new Error('5 秒无响应，建窗可能挂住了')), 5000);
+        }),
+      ]);
+      multiLyricRef.current = on;
+      setMultiLyricState(on);
+      void api.saveSettings({
+        multi_lyric: on ? '1' : '0',
+        multi_lyric_monitor: String(multiMonitorIndexRef.current),
+      }).catch(() => undefined);
+    } catch (e) {
+      multiLyricRef.current = false;
+      setMultiLyricState(false);
+      void api.saveSettings({ multi_lyric: '0' }).catch(() => undefined);
+      dispatch({
+        type: 'SET_ERROR',
+        error: `多屏歌词${on ? '打开' : '关闭'}失败：${e instanceof Error ? e.message : String(e)}`,
+      });
+    } finally {
+      multiLyricPendingRef.current = false;
+      setMultiLyricPending(false);
+    }
+  }, []);
+
+  // 选屏：存设置；多屏开着时立即把窗口挪到新屏。
+  const setMultiMonitorIndex = useCallback((index: number) => {
+    const next = normalizeMultiMonitorIndex(index);
+    multiMonitorIndexRef.current = next;
+    setMultiMonitorIndexState(next);
+    void api.saveSettings({ multi_lyric_monitor: String(next) }).catch(() => undefined);
+    if (multiLyricRef.current) void setMultiLyric(true);
+  }, [setMultiLyric]);
+
   // FM 续拉入队：追加到队列尾，不打断当前歌。keepHistory
   // 给了就裁掉当前歌之前更早的历史（FM 无限连播队列不
   // 无限涨，播放状态存档上限 100 首也不会错位），index
@@ -1159,6 +1671,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     api.settings().then(async (st) => {
       if (st.quality) dispatch({ type: 'SET_QUALITY', quality: normalizeQuality(st.quality), resolved: '' });
+      qualityNetworkAutoRef.current = st.quality_network_auto !== '0';
+      setQualityNetworkAutoState(qualityNetworkAutoRef.current);
       crossfadeRef.current = normalizeCrossfadeSeconds(st.crossfade_seconds);
       setCrossfadeSecondsState(crossfadeRef.current);
       const dlStyle = parseDlStyle(st);
@@ -1184,6 +1698,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       setFullscreenSpectrumState(normalizeFsSpectrum(st.fullscreen_spectrum));
       setFullscreenOpacityState(normalizeFsOpacity(st.fullscreen_opacity));
       setFullscreenDecorState(normalizeFsDecors(st.fullscreen_decor));
+      setFullscreenDecorDensityState(normalizeFsDecorDensity(st.fullscreen_decor_density));
+      setFullscreenWatermarkState(normalizeFsWatermark(st.fullscreen_watermark));
+      setCustomPresets(normalizeFsPresets(st.fullscreen_presets));
       setFullscreenLyricOffsetState({
         x: normalizeFsLyricOffset(st.fullscreen_lyric_x, 'x'),
         y: normalizeFsLyricOffset(st.fullscreen_lyric_y, 'y'),
@@ -1193,18 +1710,56 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       setAppThemeState(normalizeAppTheme(st.app_theme));
       setAppThemeBgType(st.app_theme_bg_type || '');
       setAppThemeBgName(st.app_theme_bg_name || '');
+      setAppThemeBgShadeState(normalizeAppBgShade(st.app_theme_bg_shade));
       setFullscreenBgEnabledState(st.fullscreen_bg_enabled === '1');
       setFullscreenBgType(st.fullscreen_bg_type || '');
       setFullscreenBgName(st.fullscreen_bg_name || '');
+      setFullscreenBgFile(st.fullscreen_bg_file || '');
       songMemoryRef.current = st.song_memory !== '0';
       setSongMemoryState(songMemoryRef.current);
+      globalModeRef.current = st.global_config_mode === '1';
+      setGlobalModeState(globalModeRef.current);
+      autoRecommendRef.current = st.fullscreen_auto_recommend === '1';
+      setAutoRecommendLayoutState(autoRecommendRef.current);
+      dlSyncFsColorRef.current = st.desktop_lyric_sync_fs_color !== '0';
+      setDlSyncFsColorState(dlSyncFsColorRef.current);
+      lyricAnimRef.current = normalizeLyricAnim(st.lyric_anim_style);
+      setLyricAnimState(lyricAnimRef.current);
+      // 第 2 批设置恢复：滚轮默认关、合唱默认关、多屏默认关。
+      setFullscreenWheelActionState(normalizeFsWheelAction(st.fullscreen_wheel_action));
+      lyricTimeOffsetRef.current = normalizeLyricTimeOffsetMs(st.lyric_time_offset_ms);
+      setLyricTimeOffsetMsState(lyricTimeOffsetRef.current);
+      duetModeRef.current = st.fullscreen_duet === '1';
+      setDuetModeState(duetModeRef.current);
+      layoutFavoritesRef.current = normalizeLayoutIdList(st.fullscreen_layout_favorites);
+      setLayoutFavoritesState(layoutFavoritesRef.current);
+      layoutRecentRef.current = normalizeLayoutIdList(st.fullscreen_layout_recent, 6);
+      setLayoutRecentState(layoutRecentRef.current);
+      multiMonitorIndexRef.current = normalizeMultiMonitorIndex(st.multi_lyric_monitor);
+      setMultiMonitorIndexState(multiMonitorIndexRef.current);
+      if (st.multi_lyric === '1') void setMultiLyric(true);
+      // 第 3 批设置恢复：拼音注音/减少动画默认关。
+      setFullscreenPinyinState(st.fullscreen_pinyin === '1');
+      reduceMotionRef.current = st.reduce_motion === '1';
+      setReduceMotionState(reduceMotionRef.current);
       // 全局音量重启恢复（静音即 volume=0，静音前音量一并
       // 恢复）；音量不进歌曲记忆，恢复的歌套记忆也不动音量。
       const savedVolume = parseVolumeSettings(st);
-      lastVolumeRef.current = savedVolume.lastVolume;
+      // 音量分设备：先认上次的输出设备，该设备记过音量
+      // 就用记的，没记过用全局音量兜底；随后枚举真实
+      // 设备，认出是另一台再切到那台的记忆（见下方 effect）。
+      deviceVolumesRef.current = parseDeviceVolumes(st.volume_by_device);
+      audioDeviceRef.current = {
+        id: normalizeDeviceId(st.volume_device_id),
+        label: st.volume_device_label || DEFAULT_DEVICE_LABEL,
+      };
+      setAudioOutputLabel(audioDeviceRef.current.label);
+      const deviceVolume = deviceVolumeFor(
+        deviceVolumesRef.current, audioDeviceRef.current.id, savedVolume);
+      lastVolumeRef.current = deviceVolume.lastVolume;
       globalRef.current = songMemoryFromSettings(st);
       coveredRef.current = globalRef.current;
-      dispatch({ type: 'SET_VOLUME', volume: savedVolume.volume });
+      dispatch({ type: 'SET_VOLUME', volume: deviceVolume.volume });
       if (st.eq_preset || st.eq_gains) {
         const gains = parseEqGains(st.eq_gains);
         eqGainsRef.current = gains;
@@ -1224,6 +1779,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           dispatch({ type: 'SET_DURATION', d: song.duration || 0 });
           dispatch({ type: 'SET_QUALITY', quality: normalizeQuality(saved.quality || st.quality || 'auto'), resolved: '' });
           pendingSeekRef.current = saved.currentTime;
+          // 智能续播（第 3 批）：上次听到一半才提示，
+          // 刚开头/快播完不打扰；点继续走 togglePlay
+          // 原恢复路径（pendingSeek 定位），不用了只关提示。
+          const hint = resumeHintText(song.name, saved.currentTime, song.duration || 0);
+          if (hint) setResumeHint({ songId: song.id, songName: song.name, currentTime: saved.currentTime, duration: song.duration || 0 });
           void loadLyric(song);
           // 恢复的歌有歌曲记忆就套用（暂停状态，不出声）。
           void prepareSongMemory(song);
@@ -1332,15 +1892,29 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     preloadRef.current = pre;
     try {
       let cfg = globalRef.current;
-      if (songMemoryRef.current) {
+      let found = false;
+      if (perSongActive()) {
         try {
           const res = await api.songMemory(song.id);
           if (token !== preloadTokenRef.current) return;
-          if (res.found) cfg = normalizeSongMemory(res.config);
+          if (res.found) { cfg = normalizeSongMemory(res.config); found = true; }
         } catch { /* 读不到按全局，不挡预载 */ }
       }
+      if (!found && perSongActive()) cfg = withDefaultLayoutDecor(cfg);
+      // 预载的新歌同样先算好推荐，淡变套用时再提示+存记忆；
+      // 预载作废则什么都不落盘，下次走 prepareSongMemory 重算。
+      if (!found && perSongActive() && autoRecommendRef.current) {
+        const rec = recommendLayout(song);
+        if (rec) {
+          cfg = normalizeSongMemory({
+            ...cfg, layout: rec.layout,
+            ...(rec.decor ? { decor: rec.decor } : {}),
+          });
+          pre.recommended = fsLayoutLabel(rec.layout);
+        }
+      }
       pre.cfg = cfg;
-      const res = await api.songUrl(song, normalizeQuality(cfg.quality));
+      const res = await api.songUrl(song, applyNetworkQuality(cfg.quality, currentNetworkInfo(), qualityNetworkAutoRef.current));
       if (token !== preloadTokenRef.current) return;
       const base = await sidecarBase();
       if (token !== preloadTokenRef.current) return;
@@ -1451,6 +2025,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       };
       fadeRef.current = fade;
       applySongConfig(pre.cfg);
+      if (pre.recommended) {
+        showLayoutNotice(pre.song.id, `已为这首歌推荐：${pre.recommended}`);
+        void api.saveSongMemory(pre.song.id, coveredRef.current).catch(() => undefined);
+      }
       dispatch({ type: 'SET_QUALITY', quality: pre.cfg.quality, resolved: pre.resolvedQuality, sourcePlatform: pre.sourcePlatform, sourceKind: pre.sourceKind });
       void loadLyric(pre.song);
       void api.addHistory(pre.song).catch(() => undefined);
@@ -1460,7 +2038,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     } finally {
       fadeStartingRef.current = false;
     }
-  }, [applySongConfig, applyVolumes, cancelRetry, connectDeckToEq, invalidatePreload, loadLyric, settleFade]);
+  }, [applySongConfig, applyVolumes, cancelRetry, connectDeckToEq, invalidatePreload, loadLyric, settleFade, showLayoutNotice]);
 
   // 预载/淡变时机检查：timeupdate 与 500ms 定时器共用
   //（窗口隐藏到托盘时 timeupdate 可能被节流，定时器兜底）。
@@ -1518,9 +2096,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     dispatch({ type: 'SET_LOADING', loading: true });
     dispatch({ type: 'SET_ERROR', error: null });
     const quality = normalizeQuality(qualityOverride ?? stateRef.current.quality);
+    // 弱网自动降：只封顶这一次取链，不改选档/歌曲记忆。
+    const fetchQuality = applyNetworkQuality(quality, currentNetworkInfo(), qualityNetworkAutoRef.current);
     let resolvedPlatform = '';
     try {
-      const res = await api.songUrl(song, quality);
+      const res = await api.songUrl(song, fetchQuality);
       resolvedPlatform = platformDisplayName(res.source_platform);
       if (seq !== playbackSeqRef.current) return { ok: false }; // 已切到更新的歌，旧链作废
       const base = await sidecarBase();
@@ -1751,6 +2331,19 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const nextSong = filtered[Math.max(0, s.index) % filtered.length];
     void playSong(nextSong, filtered, { source: s.queueSource });
   }, [invalidatePreload, playSong, cancelAutoSkip]);
+
+  // 队列拖拽排序（captain 2026-12-15 定）：只换顺序不切歌，
+  // 当前歌 index 跟着歌走；下一首可能变，作废预载重新判定，
+  // 淡变进行中不许拖（新旧 deck 已定，拖了会串）。
+  const reorderQueue = useCallback((from: number, to: number) => {
+    if (fadeRef.current) return;
+    const s = stateRef.current;
+    const moved = moveQueueItem(s.queue, s.index, from, to);
+    if (moved.queue.every((song, i) => song === s.queue[i])) return;
+    invalidatePreload();
+    targetIndexRef.current = moved.index;
+    dispatch({ type: 'SET_QUEUE', queue: moved.queue, index: moved.index });
+  }, [invalidatePreload]);
 
   // 音频事件：双 deck 都绑，按角色分流——界面当前歌的 deck
   //（淡变中是新歌）驱动进度/缓冲/错误重试，旧歌 deck 播完
@@ -2051,9 +2644,21 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       // 自行忽略重复触发，不会连开连关。
       case 'fullscreen': setFullscreen(!stateRef.current.fullscreen); break;
       case 'desktop-lyric': void setDesktopLyric(!desktopLyric); break;
+      // 全屏时 L/Shift+L 轮换版式（应用内裸键，不动全局快捷键）；
+      // 不在全屏不动作。轮换走 setFullscreenLayout，歌曲记忆
+      // 分流照常（手动改过即记这首歌）。
+      case 'layout-next':
+      case 'layout-prev': {
+        if (!stateRef.current.fullscreen) break;
+        const nextLayout = cycleFsLayout(
+          coveredRef.current.layout, action === 'layout-next' ? 1 : -1);
+        setFullscreenLayout(nextLayout);
+        showLayoutNotice(stateRef.current.current?.id ?? '', fsLayoutLabel(nextLayout));
+        break;
+      }
       default: break;
     }
-  }, [togglePlay, next, prev, setVolume, setFullscreen, setDesktopLyric, desktopLyric]);
+  }, [togglePlay, next, prev, setVolume, setFullscreen, setDesktopLyric, desktopLyric, setFullscreenLayout, showLayoutNotice]);
 
   // 全局快捷键 / 托盘菜单：Rust 侧 emit "player-control" 动作名，
   // 这里复用现成的播放器方法。非 Tauri 环境（浏览器调试/冒烟测试）
@@ -2079,7 +2684,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   // 应用内快捷键：主窗口 keydown 监听，webview 聚焦时才触发，
   // 天然满足「窗口在前」；桌面歌词窗没有 PlayerProvider，不受影响。
-  // 空格=播放/暂停，左右=切歌，上下=音量。打字时（输入框等）
+  // 空格=播放/暂停，左右=切歌，上下=音量，全屏时 L/Shift+L
+  // 轮换版式（不在全屏放行）。打字时（输入框等）
   // 和按住 Ctrl/Alt/Meta 时放行，判断在 inAppShortcuts.ts。
   // 冒泡阶段监听：设置页录制全局快捷键时用捕获+stopPropagation
   // 先截走，不会误触发这里。
@@ -2093,6 +2699,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       const target = e.target as HTMLElement | null;
       const action = inAppActionForKey(e, target);
       if (!action) return;
+      if ((action === 'layout-next' || action === 'layout-prev') && !state.fullscreen) return;
       // 空格防页面滚动、也防焦点在按钮上时误激活按钮；
       // 方向键防页面滚动。
       e.preventDefault();
@@ -2189,14 +2796,16 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     return () => { cancelled = true; unlisteners.forEach((off) => off()); };
   }, [runControlAction, seek, setVolume, setMiniPlayer]);
 
-  // 桌面歌词推送：开着时每 200ms 推一次当前行（含逐字时间戳）
+  // 桌面/多屏歌词推送：任一开着时每 200ms 推一次当前行（含逐字时间戳）
   // 和推送时刻的播放位置，歌词窗用本地时钟插值逐字高亮——
   // 同步精度不靠推送频率，200ms 只是纠偏和换行/切歌的延迟上限。
   // 主窗口隐藏到托盘时这个定时器在 WebView2 里可能被节流，
   // 靠歌词窗插值兜底；节流缓解开关在 Rust 侧启动时已设。
   useEffect(() => {
-    if (!desktopLyric) return;
+    if (!desktopLyric && !multiLyric) return;
     let stopped = false;
+    let coverCache = '';
+    let coverFor = '';
     let emitFn: ((event: string, payload: DesktopLyricUpdate) => Promise<void>) | null = null;
     const push = async () => {
       if (stopped) return;
@@ -2206,26 +2815,56 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           emitFn = mod.emit;
         }
         const s = stateRef.current;
-        const tMs = (currentDeck()?.currentTime ?? s.currentTime) * 1000;
+        // 歌词时间偏移（第 2 批）：推送 tMs 含偏移，桌面/
+        // 多屏选行与逐字填充同全屏一个口径同步挪。
+        const tMs = effectiveLyricTimeMs(
+          (currentDeck()?.currentTime ?? s.currentTime) * 1000,
+          lyricTimeOffsetRef.current,
+        );
+        const cover = s.current?.cover || '';
+        if (multiLyric && cover !== coverFor) {
+          coverFor = cover;
+          coverCache = cover ? await api.coverUrl(cover) : '';
+        }
         const lines = s.lyric?.lines ?? [];
         const idx = activeLineIndex(lines, tMs);
         const line = idx >= 0 ? lines[idx] : null;
         // 下一句：双行/竖排版式次行用；还没唱到第一句时
         // 下一句就是第一句。
         const next = lines[idx >= 0 ? idx + 1 : 0];
+        // 桌面同步全屏配色：推送层把双色换成全屏当前显示色
+        // （版式定版或自定义，fsDisplayColors 与全屏同一算法），
+        // 桌面自己的双色存档不动，关同步即恢复。只同步颜色，
+        // 桌面样式/字号/字距照旧。custom 标记置真，免得竖排
+        // 主题把同步色当未自定义忽略。
+        const c = coveredRef.current;
+        const syncColors = dlSyncFsColorRef.current
+          ? fsDisplayColors(c.layout,
+            { color: c.fsColor, highlightColor: c.fsHighlightColor },
+            { body: c.fsColorCustom, highlight: c.fsHighlightCustom })
+          : null;
         await emitFn('desktop-lyric-update', {
           title: s.current?.name ?? '',
           artist: s.current?.artist ?? '',
           playing: s.playing,
           tMs,
-          style: desktopLyricStyleRef.current,
+          style: syncColors
+            ? {
+              ...desktopLyricStyleRef.current,
+              color: syncColors.body, highlightColor: syncColors.highlight,
+              colorCustom: true, highlightCustom: true,
+            }
+            : desktopLyricStyleRef.current,
           nextLine: next ? next.words.map((w) => w.text).join('') : undefined,
+          prevLine: idx > 0 ? lines[idx - 1].words.map((w) => w.text).join('') : undefined,
           favorite: s.current ? s.favorites.has(s.current.id) : false,
           shuffle: s.shuffle,
           repeat: s.repeat,
           locked: desktopLyricLockedRef.current,
+          anim: effectiveLyricAnim(lyricAnimRef.current, reduceMotionRef.current),
           translationOn: desktopLyricTranslation,
           romaOn: desktopLyricRoma,
+          globalMode: globalModeRef.current,
           line: line
             ? {
                 start: line.start, end: line.end, words: line.words,
@@ -2234,6 +2873,33 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
                 roma: desktopLyricRoma ? line.roma : undefined,
               }
             : null,
+          // 多屏附加：全屏配色/字体/字号 + 上一句 + 全屏开关
+          // 过滤的附属行 + 合唱分色。桌面窗忽略此字段。
+          multi: (() => {
+            const fsColors = fsDisplayColors(c.layout,
+              { color: c.fsColor, highlightColor: c.fsHighlightColor },
+              { body: c.fsColorCustom, highlight: c.fsHighlightCustom });
+            const prev = idx > 0 ? lines[idx - 1] : undefined;
+            const nextIdx = idx >= 0 ? idx + 1 : 0;
+            return {
+              layoutLabel: fsLayoutLabel(c.layout),
+              bodyColor: fsColors.body,
+              highlightColor: fsColors.highlight,
+              font: fullscreenLyricStyleRef.current.font,
+              fontFamily: dlFontFamily(fullscreenLyricStyleRef.current.font),
+              fontScale: c.fsFontScale,
+              letterSpacing: c.fsLetterSpacing,
+              cover: coverCache,
+              prevLine: prev ? prev.words.map((w) => w.text).join('') : undefined,
+              translation: fullscreenLyricTranslation ? line?.translation : undefined,
+              roma: fullscreenLyricRoma ? line?.roma : undefined,
+              ...(duetModeRef.current ? {
+                duetColor: duetLineColor(Math.max(0, idx), line?.voice, fsColors.highlight),
+                duetNextColor: next
+                  ? duetLineColor(nextIdx, next.voice, fsColors.highlight) : undefined,
+              } : {}),
+            };
+          })(),
         });
       } catch { /* 非 Tauri 环境推不出去，忽略 */ }
     };
@@ -2243,7 +2909,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       stopped = true;
       clearInterval(timer);
     };
-  }, [desktopLyric, desktopLyricTranslation, desktopLyricRoma, desktopLyricStyle, currentDeck]);
+  }, [desktopLyric, multiLyric, desktopLyricTranslation, desktopLyricRoma, desktopLyricStyle, currentDeck, dlSyncFsColor, fullscreenLayout, fullscreenLyricStyle, lyricAnim, fullscreenLyricTranslation, fullscreenLyricRoma, duetMode, lyricTimeOffsetMs]);
 
   // 桌面歌词窗被关（× 按钮或 Alt+F4）时同步开关状态。
   useEffect(() => {
@@ -2264,6 +2930,28 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       unlisten?.();
     };
   }, [setDesktopLyric]);
+
+  // 多屏窗被关（Alt+F4 等）时同步开关状态。
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const { listen } = await import('@tauri-apps/api/event');
+        const off = await listen('multi-lyric-closed', () => {
+          multiLyricRef.current = false;
+          setMultiLyricState(false);
+          void api.saveSettings({ multi_lyric: '0' }).catch(() => undefined);
+        });
+        if (cancelled) off();
+        else unlisten = off;
+      } catch { /* 非 Tauri 环境忽略 */ }
+    })();
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, []);
 
   async function refreshFavorites() {
     try {
@@ -2310,6 +2998,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
             case 'lock': void setDesktopLyricLocked(true); break;
             case 'translation': setDesktopLyricTranslation(!desktopLyricTranslationRef.current); break;
             case 'roma': setDesktopLyricRoma(!desktopLyricRomaRef.current); break;
+            // 工具条「全」：与设置页/全屏同一开关，当前整套变全局或回歌曲记忆。
+            case 'global-mode': setGlobalMode(!globalModeRef.current); break;
+            case 'auto-fade': setDesktopLyricStyle({ autoFade: !desktopLyricStyleRef.current.autoFade }); break;
             // 字号/颜色与设置页同一条路：更新样式状态+防抖存盘，
             // 推送带新样式即时生效，设置页滑杆/色块同步。
             case 'font-dec':
@@ -2331,7 +3022,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
                 // 不能再靠写回白色当恢复信号）。
                 setDesktopLyricStyle({ color: DL_DEFAULT_STYLE.color, colorCustom: false });
               } else if (event.payload === 'highlight-default') {
-                setDesktopLyricStyle({ highlightColor: DL_DEFAULT_STYLE.highlightColor, highlightCustom: false });
+                setDesktopLyricStyle({ highlightColor: DL_VARIANT_DEFAULT_COLORS[desktopLyricStyleRef.current.variant].highlight, highlightCustom: false });
               } else if (event.payload.startsWith('color:')) {
                 setDesktopLyricStyle({ color: event.payload.slice('color:'.length) });
               } else if (event.payload.startsWith('highlight:')) {
@@ -2358,7 +3049,150 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       cancelled = true;
       unlisteners.forEach((off) => off());
     };
-  }, [prev, next, togglePlay, toggleFavorite, toggleShuffle, cycleRepeat, setDesktopLyricLocked, setDesktopLyricStyle, setDesktopLyricTranslation, setDesktopLyricRoma]);
+  }, [prev, next, togglePlay, toggleFavorite, toggleShuffle, cycleRepeat, setDesktopLyricLocked, setDesktopLyricStyle, setDesktopLyricTranslation, setDesktopLyricRoma, setGlobalMode]);
+
+  // 音量分设备（第 3 批）：枚举输出设备认当前默认设备，
+  // devicechange（插拔耳机/切默认设备）时重新认；认出
+  // 换了设备就把当前音量存回旧设备、恢复新设备记的
+  // 音量（没记过保持当前不跳变）。拿不到设备名（标签
+  // 为空/接口不可用）统一按默认设备记，设置页明说限制。
+  // 不调 setSinkId 改路由：声音始终跟系统默认设备走，
+  // 这里只做音量记忆，不动出声路径。
+  useEffect(() => {
+    const md = navigator.mediaDevices;
+    if (!md?.enumerateDevices) return;
+    let stopped = false;
+    let retries = 0;
+    const detect = async () => {
+      try {
+        const devices = await md.enumerateDevices();
+        if (stopped) return;
+        const next = pickDefaultOutputDevice(devices);
+        const prev = audioDeviceRef.current;
+        if (next.id === prev.id) {
+          if (next.label !== prev.label) {
+            audioDeviceRef.current = next;
+            setAudioOutputLabel(next.label);
+          }
+          return;
+        }
+        // 设置还没读完不切：免得初始默认盖掉存档设备；
+        // 枚举常比设置先回来，隔 1 秒重试认（最多 10 次），
+        // 不然启动时认不出真设备、要等下次插拔才生效。
+        if (!settingsLoadedRef.current) {
+          if (retries++ < 10) setTimeout(() => void detect(), 1000);
+          return;
+        }
+        deviceVolumesRef.current = withDeviceVolume(deviceVolumesRef.current, prev.id, {
+          volume: stateRef.current.volume,
+          lastVolume: lastVolumeRef.current,
+        });
+        const restored = deviceVolumeFor(deviceVolumesRef.current, next.id, {
+          volume: stateRef.current.volume,
+          lastVolume: lastVolumeRef.current,
+        });
+        audioDeviceRef.current = next;
+        setAudioOutputLabel(next.label);
+        lastVolumeRef.current = restored.lastVolume;
+        dispatch({ type: 'SET_VOLUME', volume: restored.volume });
+        scheduleVolumeSave();
+      } catch { /* 枚举失败按默认设备，不挡播放 */ }
+    };
+    void detect();
+    md.addEventListener?.('devicechange', detect);
+    return () => {
+      stopped = true;
+      md.removeEventListener?.('devicechange', detect);
+    };
+  }, [scheduleVolumeSave]);
+
+  // 续播提示自动收起：开始播放或切了别的歌就不再提示。
+  useEffect(() => {
+    if (!resumeHint) return;
+    if (state.playing || state.current?.id !== resumeHint.songId) setResumeHint(null);
+  }, [resumeHint, state.playing, state.current?.id]);
+
+  const continueResume = useCallback(() => {
+    setResumeHint(null);
+    if (!stateRef.current.playing) togglePlay();
+  }, [togglePlay]);
+
+  // 系统媒体控件 SMTC（第 3 批，锁屏歌词调研结论）：
+  // Windows 锁屏不开放自定义歌词，系统只显示 SMTC 的
+  // 标题/歌手/封面/播放控制。把这四样 + 进度时间线
+  // 同步给 Rust 侧 SMTC（按钮点击经 player-control
+  // 回来），同时给 WebView 的 MediaSession 填同样的
+  // 元数据——两条通道哪条在真机生效，锁屏看到的都是
+  // 齐全信息。切歌/播放暂停立即推，播放中每 5 秒推
+  // 一次进度校准时间线。
+  const smtcCoverRef = useRef<{ cover: string; url: string }>({ cover: '', url: '' });
+  useEffect(() => {
+    let stopped = false;
+    const push = async () => {
+      const song = stateRef.current.current;
+      const cover = song?.cover || '';
+      if (cover !== smtcCoverRef.current.cover) {
+        smtcCoverRef.current = { cover, url: cover ? await api.coverUrl(cover).catch(() => '') : '' };
+      }
+      if (stopped) return;
+      const payload = buildSmtcState(
+        song,
+        stateRef.current.playing,
+        smtcCoverRef.current.url,
+        currentDeck()?.currentTime ?? stateRef.current.currentTime,
+        stateRef.current.duration,
+      );
+      try {
+        const { invoke } = await import('@tauri-apps/api/core');
+        await invoke('set_smtc_state', { ...payload });
+      } catch { /* 非 Tauri 环境忽略 */ }
+      try {
+        if ('mediaSession' in navigator) {
+          navigator.mediaSession.metadata = song
+            ? new MediaMetadata({
+              title: payload.title,
+              artist: payload.artist,
+              album: payload.album,
+              artwork: payload.coverUrl ? [{ src: payload.coverUrl }] : [],
+            })
+            : null;
+          navigator.mediaSession.playbackState = !song
+            ? 'none'
+            : payload.playing ? 'playing' : 'paused';
+        }
+      } catch { /* MediaSession 不可用忽略 */ }
+    };
+    void push();
+    const timer = state.playing ? setInterval(() => void push(), 5000) : null;
+    return () => {
+      stopped = true;
+      if (timer) clearInterval(timer);
+    };
+  }, [state.current?.id, state.playing, currentDeck]);
+
+  // MediaSession 按钮（锁屏/音量浮层）接回播放控制。
+  useEffect(() => {
+    if (!('mediaSession' in navigator)) return;
+    const ms = navigator.mediaSession;
+    try {
+      ms.setActionHandler('play', () => { if (!stateRef.current.playing) togglePlay(); });
+      ms.setActionHandler('pause', () => { if (stateRef.current.playing) togglePlay(); });
+      ms.setActionHandler('previoustrack', () => void prev());
+      ms.setActionHandler('nexttrack', () => void next());
+      ms.setActionHandler('seekto', (details) => {
+        if (typeof details.seekTime === 'number') seek(details.seekTime);
+      });
+    } catch { /* 不支持的动作忽略 */ }
+    return () => {
+      try {
+        ms.setActionHandler('play', null);
+        ms.setActionHandler('pause', null);
+        ms.setActionHandler('previoustrack', null);
+        ms.setActionHandler('nexttrack', null);
+        ms.setActionHandler('seekto', null);
+      } catch { /* 忽略 */ }
+    };
+  }, [togglePlay, prev, next, seek]);
 
   const value = useMemo<PlayerApi>(() => ({
     ...state,
@@ -2390,11 +3224,24 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     toggleWindowFullscreen,
     fullscreenDecor,
     setFullscreenDecor,
+    fullscreenDecorDensity,
+    setFullscreenDecorDensity,
+    fullscreenWatermark,
+    setFullscreenWatermark,
+    fullscreenPresets: [...FS_BUILTIN_PRESETS, ...customPresets],
+    applyFullscreenPreset, saveCurrentAsPreset, deleteFullscreenPreset,
+    getExportAudioStream,
     fullscreenLyricOffset,
     setFullscreenLyricOffset,
     songMemory,
     setSongMemory,
-    appTheme, setAppTheme, appThemeBgType, appThemeBgName, appThemeBgTick, refreshAppThemeBg, fullscreenBgEnabled, setFullscreenBgEnabled, fullscreenBgType, fullscreenBgName, fullscreenBgTick, fullscreenBgFile, uploadFullscreenBg, clearFullscreenBg,
+    globalMode,
+    setGlobalMode,
+    autoRecommendLayout, setAutoRecommendLayout,
+    dlSyncFsColor, setDlSyncFsColor,
+    lyricAnim, setLyricAnim,
+    layoutNotice, dismissLayoutNotice,
+    appTheme, setAppTheme, appThemeBgType, appThemeBgName, appThemeBgTick, refreshAppThemeBg, appThemeBgShade, setAppThemeBgShade, fullscreenBgEnabled, setFullscreenBgEnabled, fullscreenBgType, fullscreenBgName, fullscreenBgTick, fullscreenBgFile, uploadFullscreenBg, clearFullscreenBg,
     eqPreset,
     eqGains,
     setEqualizer,
@@ -2405,8 +3252,20 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setCrossfadeSeconds,
     miniPlayer,
     setMiniPlayer,
-    appendQueue, removeFromQueue,
-  }), [state, playSong, playAt, togglePlay, next, prev, seek, getMediaTimeMs, setVolume, toggleMute, cycleRepeat, toggleShuffle, changeQuality, toggleFavorite, desktopLyric, desktopLyricPending, setDesktopLyric, desktopLyricStyle, setDesktopLyricStyle, desktopLyricLocked, setDesktopLyricLocked, desktopLyricTranslation, setDesktopLyricTranslation, desktopLyricRoma, setDesktopLyricRoma, fullscreenLyricStyle, setFullscreenLyricStyle, customFonts, importCustomFont, deleteCustomFont, fullscreenLyricTranslation, setFullscreenLyricTranslation, fullscreenLyricTranslationFontSize, setFullscreenLyricTranslationFontSize, fullscreenLyricFontScale, setFullscreenLyricFontScale, fullscreenLyricRoma, setFullscreenLyricRoma, fullscreenLayout, setFullscreenLayout, fullscreenSpectrum, setFullscreenSpectrum, fullscreenOpacity, setFullscreenOpacity, windowFullscreen, toggleWindowFullscreen, fullscreenDecor, setFullscreenDecor, fullscreenLyricOffset, setFullscreenLyricOffset, songMemory, setSongMemory, appTheme, setAppTheme, appThemeBgType, appThemeBgName, appThemeBgTick, refreshAppThemeBg, fullscreenBgEnabled, setFullscreenBgEnabled, fullscreenBgType, fullscreenBgName, fullscreenBgTick, fullscreenBgFile, uploadFullscreenBg, clearFullscreenBg, setFullscreen, eqPreset, eqGains, setEqualizer, sleep, sleepRemaining, setSleepTimer, crossfadeSeconds, setCrossfadeSeconds, miniPlayer, setMiniPlayer, appendQueue, removeFromQueue, cancelAutoSkip]);
+    fullscreenWheelAction, setFullscreenWheelAction,
+    duetMode, setDuetMode,
+    lyricTimeOffsetMs, setLyricTimeOffsetMs, qualityNetworkAuto, setQualityNetworkAuto,
+    layoutFavorites, toggleLayoutFavorite, layoutRecent,
+    multiLyric, multiLyricPending, setMultiLyric,
+    multiMonitorIndex, setMultiMonitorIndex,
+    fullscreenPinyin, setFullscreenPinyin,
+    reduceMotion, setReduceMotion,
+    resumeHint, dismissResumeHint, continueResume,
+    audioOutputLabel,
+    focus, focusRemaining, startFocusTimer, pauseFocusTimer,
+    resumeFocusTimer, cancelFocusTimer, dismissFocusDone,
+    appendQueue, removeFromQueue, reorderQueue,
+  }), [state, playSong, playAt, togglePlay, next, prev, seek, getMediaTimeMs, setVolume, toggleMute, cycleRepeat, toggleShuffle, changeQuality, toggleFavorite, desktopLyric, desktopLyricPending, setDesktopLyric, desktopLyricStyle, setDesktopLyricStyle, desktopLyricLocked, setDesktopLyricLocked, desktopLyricTranslation, setDesktopLyricTranslation, desktopLyricRoma, setDesktopLyricRoma, fullscreenLyricStyle, setFullscreenLyricStyle, customFonts, importCustomFont, deleteCustomFont, fullscreenLyricTranslation, setFullscreenLyricTranslation, fullscreenLyricTranslationFontSize, setFullscreenLyricTranslationFontSize, fullscreenLyricFontScale, setFullscreenLyricFontScale, fullscreenLyricRoma, setFullscreenLyricRoma, fullscreenLayout, setFullscreenLayout, fullscreenSpectrum, setFullscreenSpectrum, fullscreenOpacity, setFullscreenOpacity, windowFullscreen, toggleWindowFullscreen, fullscreenDecor, setFullscreenDecor, fullscreenDecorDensity, setFullscreenDecorDensity, fullscreenWatermark, setFullscreenWatermark, customPresets, applyFullscreenPreset, saveCurrentAsPreset, deleteFullscreenPreset, getExportAudioStream, fullscreenLyricOffset, setFullscreenLyricOffset, songMemory, setSongMemory, globalMode, setGlobalMode, autoRecommendLayout, setAutoRecommendLayout, dlSyncFsColor, setDlSyncFsColor, lyricAnim, setLyricAnim, layoutNotice, dismissLayoutNotice, appTheme, setAppTheme, appThemeBgType, appThemeBgName, appThemeBgTick, refreshAppThemeBg, appThemeBgShade, setAppThemeBgShade, fullscreenBgEnabled, setFullscreenBgEnabled, fullscreenBgType, fullscreenBgName, fullscreenBgTick, fullscreenBgFile, uploadFullscreenBg, clearFullscreenBg, setFullscreen, eqPreset, eqGains, setEqualizer, sleep, sleepRemaining, setSleepTimer, crossfadeSeconds, setCrossfadeSeconds, miniPlayer, setMiniPlayer, fullscreenWheelAction, setFullscreenWheelAction, duetMode, setDuetMode, lyricTimeOffsetMs, setLyricTimeOffsetMs, qualityNetworkAuto, setQualityNetworkAuto, layoutFavorites, toggleLayoutFavorite, layoutRecent, multiLyric, multiLyricPending, setMultiLyric, multiMonitorIndex, setMultiMonitorIndex, fullscreenPinyin, setFullscreenPinyin, reduceMotion, setReduceMotion, resumeHint, dismissResumeHint, continueResume, audioOutputLabel, focus, focusRemaining, startFocusTimer, pauseFocusTimer, resumeFocusTimer, cancelFocusTimer, dismissFocusDone, appendQueue, removeFromQueue, reorderQueue, cancelAutoSkip]);
 
   const settingsValue = useMemo<PlayerSettingsApi>(() => ({
     desktopLyric, desktopLyricPending, setDesktopLyric, desktopLyricStyle,
@@ -2417,12 +3276,19 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     fullscreenLyricTranslation, setFullscreenLyricTranslation,
     fullscreenLyricTranslationFontSize, setFullscreenLyricTranslationFontSize,
     fullscreenLyricFontScale, setFullscreenLyricFontScale,
-    fullscreenLyricRoma, setFullscreenLyricRoma, songMemory, setSongMemory,
-    appTheme, setAppTheme, appThemeBgName, refreshAppThemeBg,
+    fullscreenLyricRoma, setFullscreenLyricRoma, songMemory, setSongMemory, globalMode, setGlobalMode,
+    autoRecommendLayout, setAutoRecommendLayout, dlSyncFsColor, setDlSyncFsColor,
+    lyricAnim, setLyricAnim,
+    appTheme, setAppTheme, appThemeBgName, refreshAppThemeBg, appThemeBgShade, setAppThemeBgShade,
     fullscreenBgEnabled, setFullscreenBgEnabled, fullscreenBgType,
     fullscreenBgName, uploadFullscreenBg, clearFullscreenBg,
     eqPreset, eqGains, setEqualizer, crossfadeSeconds, setCrossfadeSeconds,
     miniPlayer, setMiniPlayer,
+    fullscreenWheelAction, setFullscreenWheelAction, duetMode, setDuetMode,
+    multiLyric, multiLyricPending, setMultiLyric,
+    multiMonitorIndex, setMultiMonitorIndex,
+    fullscreenPinyin, setFullscreenPinyin,
+    reduceMotion, setReduceMotion, audioOutputLabel, qualityNetworkAuto, setQualityNetworkAuto,
   }), [desktopLyric, desktopLyricPending, setDesktopLyric, desktopLyricStyle,
     setDesktopLyricStyle, desktopLyricLocked, setDesktopLyricLocked,
     desktopLyricTranslation, setDesktopLyricTranslation, desktopLyricRoma,
@@ -2431,12 +3297,19 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     fullscreenLyricTranslation, setFullscreenLyricTranslation,
     fullscreenLyricTranslationFontSize, setFullscreenLyricTranslationFontSize,
     fullscreenLyricFontScale, setFullscreenLyricFontScale,
-    fullscreenLyricRoma, setFullscreenLyricRoma, songMemory, setSongMemory,
-    appTheme, setAppTheme, appThemeBgName, refreshAppThemeBg,
+    fullscreenLyricRoma, setFullscreenLyricRoma, songMemory, setSongMemory, globalMode, setGlobalMode,
+    autoRecommendLayout, setAutoRecommendLayout, dlSyncFsColor, setDlSyncFsColor,
+    lyricAnim, setLyricAnim,
+    appTheme, setAppTheme, appThemeBgName, refreshAppThemeBg, appThemeBgShade, setAppThemeBgShade,
     fullscreenBgEnabled, setFullscreenBgEnabled, fullscreenBgType,
     fullscreenBgName, uploadFullscreenBg, clearFullscreenBg,
     eqPreset, eqGains, setEqualizer, crossfadeSeconds, setCrossfadeSeconds,
-    miniPlayer, setMiniPlayer]);
+    miniPlayer, setMiniPlayer,
+    fullscreenWheelAction, setFullscreenWheelAction, duetMode, setDuetMode,
+    multiLyric, multiLyricPending, setMultiLyric,
+    multiMonitorIndex, setMultiMonitorIndex,
+    fullscreenPinyin, setFullscreenPinyin,
+    reduceMotion, setReduceMotion, audioOutputLabel, qualityNetworkAuto, setQualityNetworkAuto]);
 
   return (
     <PlayerContext.Provider value={value}>

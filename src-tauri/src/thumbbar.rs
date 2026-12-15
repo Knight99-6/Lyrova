@@ -25,6 +25,8 @@
 // ChangeWindowMessageFilterEx 放行这两条消息；captain 平时
 // 双击普通权限启动放行也无害。
 // 图标自绘 32x32 白色字形 HICON，不依赖外部资源文件。
+// 同一子类化还处理 WM_GETMINMAXINFO：无框主窗最大化按
+// 工作区铺满（任务栏隐藏时工作区等于全屏），见 wnd_proc。
 #![cfg(windows)]
 
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
@@ -33,8 +35,8 @@ use std::sync::OnceLock;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    CreateBitmap, CreateDIBSection, DeleteObject, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS,
-    HBITMAP, HDC,
+    CreateBitmap, CreateDIBSection, DeleteObject, GetMonitorInfoW, MonitorFromWindow, BITMAPINFO,
+    BITMAPINFOHEADER, DIB_RGB_COLORS, HBITMAP, HDC, MONITORINFO, MONITOR_DEFAULTTONEAREST,
 };
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
@@ -46,8 +48,8 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, ChangeWindowMessageFilterEx, CreateIconIndirect, DestroyIcon,
-    RegisterWindowMessageW, SetWindowLongPtrW, GWLP_WNDPROC, HICON, ICONINFO, MSGFLT_ALLOW,
-    WM_COMMAND, WNDPROC,
+    RegisterWindowMessageW, SetWindowLongPtrW, GWLP_WNDPROC, HICON, ICONINFO, MINMAXINFO,
+    MSGFLT_ALLOW, WM_COMMAND, WM_GETMINMAXINFO, WNDPROC,
 };
 
 const ID_PREV: u32 = 1;
@@ -266,7 +268,36 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
     }
     let old = OLD_PROC.load(Ordering::Relaxed);
     let prev: WNDPROC = std::mem::transmute(old);
-    CallWindowProcW(prev, hwnd, msg, wparam, lparam)
+    let result = CallWindowProcW(prev, hwnd, msg, wparam, lparam);
+    if msg == WM_GETMINMAXINFO && lparam.0 != 0 {
+        // 无框主窗最大化铺满工作区（captain 报任务栏隐藏时
+        // 铺不满）：先让原窗口过程填最小尺寸等字段，再把最大
+        // 位置/尺寸改成所在显示器工作区——任务栏隐藏时工作区
+        // 等于全屏正好铺满，任务栏显示时不盖任务栏。只改
+        // ptMaxPosition/ptMaxSize，不动 ptMaxTrackSize，免得
+        // 真全屏歌词被工作区尺寸钳住铺不满整屏。
+        unsafe {
+            let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            let mut info = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            if GetMonitorInfoW(monitor, &mut info).as_bool() {
+                let work = info.rcWork;
+                let mon = info.rcMonitor;
+                let (pos, size) = crate::maximized_geometry(
+                    (work.left, work.top, work.right, work.bottom),
+                    (mon.left, mon.top, mon.right, mon.bottom),
+                );
+                let mmi = &mut *(lparam.0 as *mut MINMAXINFO);
+                mmi.ptMaxPosition.x = pos.0;
+                mmi.ptMaxPosition.y = pos.1;
+                mmi.ptMaxSize.x = size.0;
+                mmi.ptMaxSize.y = size.1;
+            }
+        }
+    }
+    result
 }
 
 /// setup 时安装：子类化主窗口收点击 + 加三按钮。失败静默

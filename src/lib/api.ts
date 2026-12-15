@@ -30,7 +30,49 @@ export function resetSidecarBase() {
 interface ApiEnvelope<T> {
   ok: boolean;
   data: T;
-  error?: { message: string; code?: string };
+  error?: {
+    message: string; code?: string;
+    fallback_attempts?: FallbackAttempt[];
+    fallback_report?: FallbackReport;
+  };
+}
+
+// 补播失败原因面板（第 6 项）：sidecar 全平台竞速的逐平台
+// 尝试。category 分不开无版权/权益不足时合并一类
+// （no_copyright_or_rights），不硬拆。
+export interface FallbackAttempt {
+  platform: string;
+  platform_name: string;
+  kind: 'direct' | 'search' | 'not_logged_in' | string;
+  ok: boolean;
+  category: string;
+  category_label: string;
+  reason: string;
+}
+export interface FallbackReport {
+  song_id: string;
+  song_name: string;
+  artist: string;
+  source: string;
+  quality: string;
+  ok: boolean;
+  winner?: string;
+  summary?: string;
+  attempts: FallbackAttempt[];
+  at: number; // unix 秒
+}
+
+/** 报告是否就是当前这首歌的最近一次失败（面板防串歌：
+ * 旧歌的报告、成功报告、太久以前的都不展示）。 */
+export function fallbackReportMatches(
+  report: FallbackReport | null | undefined,
+  songId: string | null | undefined,
+  nowMs: number = Date.now(),
+): report is FallbackReport {
+  if (!report || report.ok || !Array.isArray(report.attempts) || report.attempts.length === 0) return false;
+  if (songId && report.song_id !== songId) return false;
+  if (typeof report.at === 'number' && report.at > 0 && nowMs - report.at * 1000 > 5 * 60_000) return false;
+  return true;
 }
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
@@ -66,9 +108,16 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
   }
   if (!json.ok || !res.ok) {
     const msg = json.error?.message || `请求失败（HTTP ${res.status}）`;
-    const err = new Error(msg) as Error & { code?: string; status?: number };
+    const err = new Error(msg) as Error & {
+      code?: string; status?: number;
+      fallbackAttempts?: FallbackAttempt[]; fallbackReport?: FallbackReport;
+    };
     err.code = json.error?.code;
     err.status = res.status;
+    // 补播逐平台原因保留在 Error 上，调用方能拿到结构化
+    // 原因，不只剩汇总字符串。
+    if (json.error?.fallback_attempts) err.fallbackAttempts = json.error.fallback_attempts;
+    if (json.error?.fallback_report) err.fallbackReport = json.error.fallback_report;
     throw err;
   }
   return json.data;
@@ -174,6 +223,12 @@ export const api = {
       body: JSON.stringify({ song, quality }),
     }),
 
+  // 最近一次播放取链竞速的逐平台报告（补播失败原因面板）：
+  // player 只存错误字符串，ErrorBanner 报错时靠这个拉
+  // 结构化原因，并用 fallbackReportMatches 防串歌。
+  lastFallbackReport: () =>
+    req<{ found: boolean; report: FallbackReport | null }>('/api/fallback/last'),
+
   lyric: (song: import('./types').Song) =>
     req<{ text: string; cached: boolean; hash: string }>('/api/lyric', {
       method: 'POST',
@@ -248,6 +303,10 @@ export const api = {
     req<{ ok: boolean }>(`/api/search-history?q=${encodeURIComponent(q)}`, { method: 'DELETE' }),
   clearSearchHistory: () => req<{ ok: boolean }>('/api/search-history', { method: 'DELETE' }),
   clearHistory: () => req<{ ok: boolean }>('/api/history', { method: 'DELETE' }),
+  // 听歌周报：最近 days 个自然日的播放次数聚合（时长为
+  // 歌曲全长累计估算，口径见 lib/weeklyReport）。
+  weeklyReport: (days = 7) =>
+    req<import('./weeklyReport').WeeklyReport>(`/api/history/weekly?days=${days}`),
 
   // 缓存 / 设置
   cacheStatus: () => req<import('./types').CacheStatus>('/api/cache/status'),
@@ -258,6 +317,8 @@ export const api = {
   // 歌曲记忆：按 hash 读/存这首歌的配置。
   songMemory: (hash: string) =>
     req<{ found: boolean; config: unknown }>(`/api/song-memory?hash=${encodeURIComponent(hash)}`),
+  songMemoryAll: () => req<{ entries: { hash: string; config: Record<string, unknown> }[] }>('/api/song-memory'),
+  clearSongMemoryAll: () => req<{ ok: boolean; deleted: number }>('/api/song-memory', { method: 'DELETE' }),
   saveSongMemory: (hash: string, config: unknown) =>
     req<{ ok: boolean }>('/api/song-memory', {
       method: 'POST',
@@ -290,10 +351,21 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ playlist_id: playlistId, hash: song.id, song }),
     }),
-  importLocalPlaylist: (platform: string, playlistId: string, name: string) =>
-    req<{ ok: boolean; id: number; name: string; added: number; skipped: number; total: number }>('/api/local-playlists/import', {
+  // 导入平台歌单：不带 targetId 新建本地歌单；带 targetId
+  // 合并进已有本地歌单（同标识去重，added/duplicates/
+  // skipped 分开计数，目标歌单名不改）。合并时 added=0
+  // 且 duplicates>0 也是成功（歌都已在目标歌单里）。
+  importLocalPlaylist: (platform: string, playlistId: string, name: string, targetId?: string | number) =>
+    req<{
+      ok: boolean; id: number; name: string; added: number; skipped: number;
+      duplicates?: number; total: number; merged?: boolean; target_id?: number;
+    }>('/api/local-playlists/import', {
       method: 'POST',
-      body: JSON.stringify({ platform, playlist_id: playlistId, name }),
+      body: JSON.stringify({
+        platform, playlist_id: playlistId, name,
+        ...(targetId !== undefined && targetId !== '' && Number(targetId) > 0
+          ? { target_id: targetId } : {}),
+      }),
     }),
   removeLocalPlaylistItem: (playlistId: string, hash: string) =>
     req<{ ok: boolean }>(
@@ -391,6 +463,29 @@ export const api = {
   fontFileUrl: async (id: string) => `${await sidecarBase()}/api/fonts/file?id=${encodeURIComponent(id)}`,
   saveSettings: (patch: Record<string, string>) =>
     req<{ ok: boolean }>('/api/settings', { method: 'POST', body: JSON.stringify(patch) }),
+  // 导出歌词视频落盘：原始视频字节 POST 给 sidecar，存到
+  // 下载目录（沿用 download_dir 设置），回完整路径。
+  saveExportVideo: async (blob: Blob, filename: string) => {
+    const base = await sidecarBase();
+    const res = await fetch(
+      `${base}/api/export-video?filename=${encodeURIComponent(filename)}`,
+      { method: 'POST', headers: { 'Content-Type': blob.type || 'video/webm' }, body: blob },
+    );
+    const json = await res.json().catch(() => null) as ApiEnvelope<{ path: string }> | null;
+    if (!res.ok || !json?.ok) throw new Error(json?.error?.message || `保存视频失败（HTTP ${res.status}）`);
+    return json.data;
+  },
+  // 歌词海报 PNG 落盘：与导出视频同一通道，存下载目录。
+  savePosterPng: async (blob: Blob, filename: string) => {
+    const base = await sidecarBase();
+    const res = await fetch(
+      `${base}/api/export-file?filename=${encodeURIComponent(filename)}`,
+      { method: 'POST', headers: { 'Content-Type': 'image/png' }, body: blob },
+    );
+    const json = await res.json().catch(() => null) as ApiEnvelope<{ path: string }> | null;
+    if (!res.ok || !json?.ok) throw new Error(json?.error?.message || `保存海报失败（HTTP ${res.status}）`);
+    return json.data;
+  },
 };
 
 export interface CustomFont { id: string; name: string; file: string }

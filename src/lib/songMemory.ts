@@ -6,11 +6,13 @@
 // 选择（开关/类型/文件名/存储文件）也进记忆，上传文件按歌
 // 分开存，互不覆盖。旧快照共享双色/字距迁移到两套。
 
-import { normalizeFsDecors, normalizeFsFontScale, normalizeFsLayout, normalizeFsLyricOffset, normalizeFsOpacity } from './fullscreenLayout.js';
+import { FS_DEFAULT_LAYOUT, FS_LAYOUT_DEFAULT_COLORS, normalizeFsDecors, serializeFsDecors, normalizeFsFontScale, normalizeFsLayout, normalizeFsLyricOffset, normalizeFsOpacity } from './fullscreenLayout.js';
 import type { FsDecorSet, FsLayout } from './fullscreenLayout.js';
-import { normalizeDlColor, normalizeDlVariant, DL_DEFAULT_STYLE, DL_LETTER_SPACING_MAX, DL_LETTER_SPACING_MIN } from './desktopLyricStyle.js';
+import { normalizeDlColor, normalizeDlVariant, DL_DEFAULT_STYLE, DL_LETTER_SPACING_MAX, DL_LETTER_SPACING_MIN, DL_VARIANT_DEFAULT_COLORS } from './desktopLyricStyle.js';
 import type { DlVariant } from './desktopLyricStyle.js';
 import { normalizeQuality } from './quality.js';
+import { normalizeLyricTimeOffsetMs } from './batch2.js';
+import { EQ_PRESETS, normalizeGains, parseEqGains } from './equalizer.js';
 
 export interface SongMemoryConfig {
   layout: FsLayout;
@@ -44,12 +46,19 @@ export interface SongMemoryConfig {
   fsBgName: string;
   fsBgFile: string;
   quality: string;
+  // 歌词时间轴微调（ms，±2000，步进 100）：每首歌单独记，
+  // 全屏/桌面/多屏同步偏移；正值歌词提前显示。
+  lyricTimeOffsetMs: number;
+  // 均衡器按歌记（captain 2026-12-15 定）：每首记预设+10 段增益，
+  // 切歌套这首的；没记过的歌用全局均衡，不带上一首。
+  eqPreset: string;
+  eqGains: number[];
   // 音量全局（captain 2026-12-13 定）：不进歌曲记忆，
   // 切歌不变，旧记录里的 volume 字段归一化时丢弃。
 }
 
 export const SONG_MEMORY_DEFAULT: SongMemoryConfig = {
-  layout: 'ambience',
+  layout: FS_DEFAULT_LAYOUT, // 素心如简（captain 2026-12-15 定）
   decor: [],
   opacity: 100,
   lyricX: 0,
@@ -76,6 +85,9 @@ export const SONG_MEMORY_DEFAULT: SongMemoryConfig = {
   fsBgName: '',
   fsBgFile: '',
   quality: 'auto',
+  lyricTimeOffsetMs: 0,
+  eqPreset: 'flat',
+  eqGains: normalizeGains(null),
 };
 
 function clampNum(v: unknown, min: number, max: number, fallback: number): number {
@@ -125,6 +137,11 @@ export function normalizeSongMemory(raw: unknown): SongMemoryConfig {
     fsBgName: typeof r.fsBgName === 'string' ? r.fsBgName.slice(0, 200) : '',
     fsBgFile: bgType ? bgFile : '',
     quality: normalizeQuality(typeof r.quality === 'string' ? r.quality : 'auto'),
+    lyricTimeOffsetMs: normalizeLyricTimeOffsetMs(r.lyricTimeOffsetMs),
+    eqPreset: r.eqPreset === 'custom' || EQ_PRESETS.some((p) => p.value === r.eqPreset)
+      ? String(r.eqPreset) : 'flat',
+    eqGains: Array.isArray(r.eqGains) ? normalizeGains(r.eqGains as number[])
+      : parseEqGains(typeof r.eqGains === 'string' ? r.eqGains : null),
   };
 }
 
@@ -160,7 +177,85 @@ export function songMemoryFromSettings(
     fsBgEnabled: st?.fullscreen_bg_enabled === '1',
     fsBgType: st?.fullscreen_bg_type,
     fsBgName: st?.fullscreen_bg_name,
-    fsBgFile: '',
+    fsBgFile: st?.fullscreen_bg_file ?? '',
     quality: st?.quality,
+    lyricTimeOffsetMs: st?.lyric_time_offset_ms,
+    eqPreset: st?.eq_preset,
+    eqGains: st?.eq_gains,
   });
+}
+
+// 无记忆新歌的默认：版式素心如简、装饰素心（captain
+// 2026-12-15 定），全屏与桌面双色都套默认并清自定义
+// 标记，不带全局旧存的自定义色（captain 实报换歌版式
+// 默认却是粉色，桌面歌词同样情况）；桌面正文白色、
+// 高亮当前桌面样式定版色，桌面样式本身不换、旧样式
+// 画法不动。其余字段照全局；已存歌曲记忆不走这里，
+// 全局模式也不走这里（选定整套所有歌都用）。
+export function withDefaultLayoutDecor(cfg: SongMemoryConfig): SongMemoryConfig {
+  const def = FS_LAYOUT_DEFAULT_COLORS[FS_DEFAULT_LAYOUT];
+  const dlDef = DL_VARIANT_DEFAULT_COLORS[cfg.dlVariant];
+  return {
+    ...cfg,
+    layout: FS_DEFAULT_LAYOUT,
+    decor: [],
+    fsColor: def.body,
+    fsHighlightColor: def.highlight,
+    fsColorCustom: false,
+    fsHighlightCustom: false,
+    dlColor: dlDef.body,
+    dlHighlightColor: dlDef.highlight,
+    dlColorCustom: false,
+    dlHighlightCustom: false,
+    // 歌词偏移按歌记（captain 2026-12-15 定）：没记过的歌
+    // 从 0 开始，不带上一首/全局的偏移，调过才存进这首记忆。
+    lyricTimeOffsetMs: 0,
+  };
+}
+
+// 全局模式（captain 2026-12-15 定）：除歌曲记忆外可选全局，
+// 选定的版式/装饰/背景等所有歌都用选定的，不被歌曲记忆
+// 覆盖。全局开时歌曲记忆不套用不记录（记录保留、关全局
+// 后恢复），调整一律写全局。
+export function perSongMemoryActive(songMemory: boolean, globalMode: boolean): boolean {
+  return songMemory && !globalMode;
+}
+
+// 全局配置落设置表（开全局时把当前选定整套写成全局、重启
+// 恢复；与 songMemoryFromSettings 互为逆映射）。
+export function globalConfigToSettings(cfg: SongMemoryConfig): Record<string, string> {
+  const c = normalizeSongMemory(cfg);
+  const b = (v: boolean) => (v ? '1' : '0');
+  return {
+    fullscreen_layout: c.layout,
+    fullscreen_decor: serializeFsDecors(c.decor),
+    fullscreen_opacity: String(c.opacity),
+    fullscreen_lyric_x: String(c.lyricX),
+    fullscreen_lyric_y: String(c.lyricY),
+    desktop_lyric_color: c.dlColor,
+    desktop_lyric_highlight_color: c.dlHighlightColor,
+    desktop_lyric_color_custom: b(c.dlColorCustom),
+    desktop_lyric_highlight_custom: b(c.dlHighlightCustom),
+    desktop_lyric_letter_spacing: String(c.dlLetterSpacing),
+    desktop_lyric_style: c.dlVariant,
+    desktop_lyric_translation: b(c.dlTranslation),
+    desktop_lyric_roma: b(c.dlRoma),
+    fullscreen_lyric_color: c.fsColor,
+    fullscreen_lyric_highlight_color: c.fsHighlightColor,
+    fullscreen_lyric_color_custom: b(c.fsColorCustom),
+    fullscreen_lyric_highlight_custom: b(c.fsHighlightCustom),
+    fullscreen_lyric_letter_spacing: String(c.fsLetterSpacing),
+    fullscreen_lyric_translation: b(c.fsTranslation),
+    fullscreen_lyric_roma: b(c.fsRoma),
+    fullscreen_lyric_translation_font_size: String(c.fsTranslationFontSize),
+    fullscreen_lyric_font_scale: String(c.fsFontScale),
+    fullscreen_bg_enabled: b(c.fsBgEnabled),
+    fullscreen_bg_type: c.fsBgType,
+    fullscreen_bg_name: c.fsBgName,
+    fullscreen_bg_file: c.fsBgFile,
+    quality: c.quality,
+    lyric_time_offset_ms: String(c.lyricTimeOffsetMs),
+    eq_preset: c.eqPreset,
+    eq_gains: JSON.stringify(c.eqGains),
+  };
 }

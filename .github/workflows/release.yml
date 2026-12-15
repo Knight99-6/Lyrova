@@ -1,38 +1,54 @@
 name: Build Windows installer and release
+
+# push 到 main、打 v* tag、或手动触发时，在 Windows runner 上
+# 构建 NSIS 安装包并发布到 GitHub Release，供下载安装。
+# 安装包只含源码构建产物，不含任何账号、凭据或本地数据。
 on:
   push:
     branches: [main]
     tags: ["v*"]
   workflow_dispatch:
+
 permissions:
   contents: write
+
 concurrency:
   group: release
   cancel-in-progress: false
+
 jobs:
   build-windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-node@v4
         with:
           node-version: 20
           cache: npm
+
       - uses: actions/setup-go@v5
         with:
           go-version: "1.25"
           cache-dependency-path: sidecar/go.sum
+
       - uses: dtolnay/rust-toolchain@stable
+
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+
       - name: Install frontend dependencies
         run: npm ci
+
       - name: Go tests
         working-directory: sidecar
         run: go test ./...
+
       - name: Frontend tests
         run: npm test
+
+      # 图标二进制以 base64 文本存放在 .github/icons/，构建前还原。
       - name: Restore icons
         shell: pwsh
         run: |
@@ -40,11 +56,14 @@ jobs:
           [IO.File]::WriteAllBytes("src-tauri/icons/icon.png", [Convert]::FromBase64String((Get-Content .github/icons/icon.png.b64 -Raw)))
           [IO.File]::WriteAllBytes("src-tauri/icons/icon.ico", [Convert]::FromBase64String((Get-Content .github/icons/icon.ico.b64 -Raw)))
           [IO.File]::WriteAllBytes("public/favicon.png", [Convert]::FromBase64String((Get-Content .github/icons/favicon.png.b64 -Raw)))
+
       - name: Build sidecar
         shell: cmd
         run: scripts\build-sidecar.bat
+
       - name: Build NSIS installer
         run: npm run tauri build -- --bundles nsis
+
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
@@ -54,9 +73,12 @@ jobs:
           files: src-tauri/target/release/bundle/nsis/*.exe
           body: |
             ## 下载安装（Windows）
+
             下载下面的 `Lyrova_*_x64-setup.exe` 安装包，双击安装即可。
+
             - 安装包未做代码签名，SmartScreen 提示时点「更多信息」→「仍要运行」。
             - 需 WebView2 Runtime（Windows 10/11 一般自带，缺了安装程序会提示）。
             - 打开后先同意免责声明，再扫码登录你自己的平台账号。
             - 安装包由 GitHub Actions 从本仓库源码构建，不含任何账号或本地数据。
+
             功能与使用说明见仓库 README。

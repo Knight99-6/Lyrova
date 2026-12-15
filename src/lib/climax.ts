@@ -106,3 +106,24 @@ export function climaxTitle(segments: ClimaxSegment[], format: (sec: number) => 
   const ranges = segments.map((s) => `${format(s.start)}–${format(s.end)}`).join('、');
   return `高潮段（歌词重复估算）${ranges}`;
 }
+
+// 高潮段一键跳（captain 批准队列第 1 批）：找当前位置之后
+// 的下一段高潮起点。正在某段高潮里时跳再下一段（不原地
+// 重跳本段）；已过最后一段时绕回第一段并标 wrapped，
+// 界面明说。没有高潮段返回 null，界面明说估算不出来。
+export interface NextClimax {
+  start: number; // 秒
+  wrapped: boolean;
+}
+
+export function nextClimaxStart(
+  segments: ClimaxSegment[],
+  currentSec: number,
+): NextClimax | null {
+  if (!segments.length) return null;
+  const sorted = [...segments].sort((a, b) => a.start - b.start);
+  // 留 1 秒余量：刚跳到段首连点时不把本段当「下一段」。
+  const next = sorted.find((s) => s.start > currentSec + 1);
+  if (next) return { start: next.start, wrapped: false };
+  return { start: sorted[0].start, wrapped: true };
+}

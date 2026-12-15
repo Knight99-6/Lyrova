@@ -481,6 +481,7 @@ body {
   gap: 4px; max-width: 100%; padding: 16px 36px 30px; box-sizing: border-box;
 }
 .dl-laser-stage {
+  position: relative;
   display: flex; flex-direction: column; align-items: center;
   gap: 2px; max-width: 100%;
 }
@@ -517,7 +518,7 @@ body {
 }
 .dl-scan {
   position: absolute; top: 0; bottom: 0; width: 90px; left: -120px;
-  background: linear-gradient(100deg, transparent, color-mix(in srgb, var(--dl-laser-color, #b197fc) 16%, transparent), transparent);
+  background: linear-gradient(100deg, transparent, color-mix(in srgb, var(--dl-laser-color, #8fd8ff) 16%, transparent), transparent);
   transform: skewX(-14deg); pointer-events: none;
   animation: dl-scan-sweep 4.6s ease-in-out infinite;
 }
@@ -527,12 +528,12 @@ body {
   92%, 100% { left: calc(100% + 40px); opacity: 0; }
 }
 .dl-laser-char { position: relative; display: inline-block; }
-/* 初始色=统一色未唱淡显，第一帧 rAF 前也不闪异色。 */
-.dl-laser-main { display: inline-block; color: color-mix(in srgb, var(--dl-laser-color, #b197fc) 40%, transparent); }
+/* 初始色=正文白未唱 40%（预览 560），第一帧 rAF 前不闪异色。 */
+.dl-laser-main { display: inline-block; color: color-mix(in srgb, var(--dl-color, #ffffff) 40%, transparent); }
 .dl-laser-reflect {
   display: inline-block;
-  /* 初始色与未唱色一致（统一色 40%），第一帧 rAF 前倒影也在，不闪丢。 */
-  color: color-mix(in srgb, var(--dl-laser-color, #b197fc) 40%, transparent);
+  /* 初始色=高亮色 40%（倒影跟高亮，预览 560），第一帧前倒影也在。 */
+  color: color-mix(in srgb, var(--dl-laser-color, #8fd8ff) 40%, transparent);
   opacity: 0.55;
 }
 /* 144·四角星芒：小尺寸粉白星+伴星点，柔光不刺眼。 */
@@ -543,8 +544,8 @@ body {
 }
 .dl-laser-spark svg { width: 100%; height: 100%; display: block; }
 /* 空闲标题/译文次行跟统一色协调，不再各走正文白。 */
-.dl-laser .dl-flow-idle { color: var(--dl-laser-color, #b197fc); }
-.dl-laser .dl-sub { color: var(--dl-laser-color, #b197fc); }
+.dl-laser .dl-flow-idle { color: var(--dl-laser-color, #8fd8ff); }
+.dl-laser .dl-sub { color: var(--dl-laser-color, #8fd8ff); }
 
 /* ---- 竖排主题（樱花/月亮/冰晶定版） ---- */
 .dl-particles {
@@ -574,10 +575,10 @@ body {
 .dl-variant-v-moon .dl-vcol-sub, .dl-variant-v-moon-random .dl-vcol-sub { color: #dbe9fb; }
 .dl-variant-v-ice .dl-vcol-sub { color: #c4e2fb; }
 
-/* 工具条样式菜单：横排在工具条上方四列两行（八种样式），
+/* 工具条样式菜单：横排在工具条上方五列两行（九种样式），
    菜单高约 65px + bottom 40 < 最小窗高 118，整菜单装进
    窗内不被窗顶裁（之前三列三行约 94px，captain 截图菜单
-   上半被挡）；竖排在工具条右侧一列，八项约 205px < 最小
+   上半被挡）；竖排在工具条右侧一列，九项约 230px < 最小
    窗高 420。点选自动收起，悬停外/锁定不显示。 */
 .dl-style-menu {
   position: absolute;
@@ -585,7 +586,7 @@ body {
   left: 50%;
   transform: translateX(-50%);
   display: grid;
-  grid-template-columns: repeat(4, auto);
+  grid-template-columns: repeat(5, auto);
   gap: 4px;
   padding: 6px;
   border-radius: 12px;
@@ -664,3 +665,71 @@ body {
   letter-spacing: calc(0.35em + var(--dl-letter-spacing, 0em));
   animation: dl-prev-v-out 320ms ease-out forwards;
 }
+
+/* 背景粒子层（星芒星河/双行雨落，独立样式已删并入）：
+   铺满歌词区、字下层，不挡拖拽。 */
+.dl-lines { position: relative; }
+.dl-rain-galaxy {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  pointer-events: none;
+}
+.dl-variant-double .dl-text { position: relative; }
+.dl-variant-double .dl-sub { position: relative; }
+/* 双行星芒式倒影（预览 561）：主行下镜像行，容器 mask
+   0.62 起渐隐到 95% 全隐（同星芒倒影），逐字波纹横移
+   ±1.6px（周期约 2s、逐字相位错开），整体 0.55 浓度。
+   双层正文/高亮与主行同色，高亮层裁切由组件同步。 */
+.dl-double-reflect {
+  position: relative;
+  height: calc(var(--dl-font-size, 34px) * 0.66);
+  margin-top: calc(var(--dl-font-size, 34px) * -0.04);
+  /* 与主行同一半字距补偿，倒影逐字对齐主行。 */
+  margin-left: calc((0.18em + var(--dl-letter-spacing, 0em)) / 2);
+  overflow: hidden;
+  opacity: 0.55;
+  pointer-events: none;
+  -webkit-mask-image: linear-gradient(180deg, rgba(0,0,0,0.62), transparent 95%);
+  mask-image: linear-gradient(180deg, rgba(0,0,0,0.62), transparent 95%);
+}
+.dl-double-reflect-layer {
+  position: absolute; left: 0; top: 0; width: 100%;
+  text-align: center; white-space: nowrap;
+  line-height: 1.15;
+}
+.dl-double-reflect-char {
+  display: inline-block;
+  animation: dl-double-reflect-ripple 2.01s ease-in-out infinite alternate;
+}
+@keyframes dl-double-reflect-ripple {
+  from { transform: translateX(-1.6px) scaleY(-1); }
+  to { transform: translateX(1.6px) scaleY(-1); }
+}
+/* 歌词动画逐字：单行不换行，transform/opacity/filter 驱动，
+   无阴影。升起上跳靠行高余量不裁（dl-line overflow visible）。 */
+.dl-anim-line { white-space: nowrap; }
+.dl-anim-char { display: inline-block; will-change: transform, opacity; }
+
+/* 可选字角标叠加层（横排点亮/普通竖排）：与主行同字号
+   字距逐字对齐，字本身透明只挂角标；角标尺寸位置沿用
+   竖排定版 .dl-vbadge + .dl-corner-1（右上角），不另设。 */
+.dl-badge-layer {
+  position: absolute; left: 0; top: 0; width: 100%; height: 100%;
+  pointer-events: none; color: transparent;
+}
+.dl-badge-char { position: relative; display: inline-block; }
+.dl-vbadge-char {
+  position: relative; display: block; width: 1em; text-align: center;
+  line-height: calc(1.35em + var(--dl-letter-spacing, 0em));
+}
+.dl-vline-badge { overflow: visible; }
+.dl-anim-char { position: relative; }
+/* 角标定版色（与各样式原角标色同值；自定义高亮色时组件
+   内联色覆盖）。星芒跟镭射统一色。 */
+.dl-vbadge.dl-badge-sparkle { color: var(--dl-laser-color, #8fd8ff); }
+.dl-vbadge.dl-badge-petal { color: #ffb7d5; }
+.dl-vbadge.dl-badge-moon { color: #e8f1ff; }
+.dl-vbadge.dl-badge-snow { color: #bfe4ff; }
+
+/* 多行模式前后句：比次行更淡，不抢当前句 */
+.dl-context { opacity: .42; }
+.dl-vcol-sub.dl-context { opacity: .42; }

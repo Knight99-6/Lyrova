@@ -101,6 +101,17 @@ check(commonComboWarning('Ctrl+Alt+Shift+Space') === null, '新默认三修饰�
 check(commonComboWarning('Ctrl+Alt+Shift+KeyF') === null, '新默认全屏不警告');
 check(commonComboWarning('MediaPlayPause') === null, '媒体键不警告');
 
+// 582 冲突提示卡：毛玻璃卡、明说撞谁、换一个/覆盖/取消。
+import { readFileSync } from 'node:fs';
+const shortcutSettings = readFileSync('src/components/ShortcutSettings.tsx', 'utf8');
+const cssText = readFileSync('src/index.css', 'utf8');
+check(shortcutSettings.includes('glass-alert-card shortcut-conflict-card'), '582 毛玻璃冲突卡');
+check(shortcutSettings.includes('快捷键冲突') && shortcutSettings.includes('已被'), '冲突卡明说撞谁');
+check(shortcutSettings.includes('换一个') && shortcutSettings.includes('覆盖') && shortcutSettings.includes('取消'), '换一个/覆盖/取消三按钮');
+check(shortcutSettings.includes('overwriteConflict') && shortcutSettings.includes('dupAction'), '覆盖先清占用槽再绑');
+check(shortcutSettings.includes("e.code === 'Escape'") && shortcutSettings.includes('setConflict(null)'), 'Esc 取消冲突卡');
+check(cssText.includes('.shortcut-conflict-card') && cssText.includes('backdrop-filter'), '冲突卡毛玻璃样式');
+
 if (failures > 0) {
   console.error(`${failures} 个失败`);
   process.exit(1);

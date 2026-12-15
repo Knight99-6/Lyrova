@@ -1,5 +1,6 @@
 // 与 Go sidecar 的 model.Song / Playlist / TopList 对应的类型。
 import type { DesktopLyricStyle } from './desktopLyricStyle';
+import type { LyricAnimStyle } from './lyricAnim';
 export interface Song {
   id: string;
   name: string;
@@ -142,6 +143,7 @@ export interface DesktopLyricUpdate {
   // 次行规则：有译文/罗马音时次行显示译文（与现规则一致），
   // 没有才显示下一句。
   nextLine?: string;
+  prevLine?: string; // 多行模式上一句
   // 工具条状态随推送同步：当前歌收藏、随机开关、循环模式、锁定。
   favorite: boolean;
   shuffle: boolean;
@@ -150,6 +152,10 @@ export interface DesktopLyricUpdate {
   // 翻译/罗马音开关状态随推送，工具条「译/音」高亮用。
   translationOn?: boolean;
   romaOn?: boolean;
+  // 全局模式状态随推送，工具条「全」高亮用。
+  globalMode?: boolean;
+  // 歌词动画样式随推送（桌面横排样式用；镭射/竖排保留自身）。
+  anim?: LyricAnimStyle;
   line: {
     start: number;
     end: number;
@@ -159,6 +165,26 @@ export interface DesktopLyricUpdate {
     translation?: string;
     roma?: string;
   } | null;
+  // 多屏歌词窗附加信息（第 2 批）：复用同一条
+  // desktop-lyric-update 推送通道，桌面窗忽略此字段。
+  // tMs 已含歌词时间偏移，三处显示同一口径。
+  multi?: {
+    layoutLabel: string;
+    bodyColor: string;
+    highlightColor: string;
+    font: string; // 字体 id（自定义字体注册用）
+    fontFamily: string;
+    fontScale: number; // 百分比
+    letterSpacing: number; // 百分之一 em
+    cover: string;
+    prevLine?: string;
+    // 全屏翻译/罗马音开关过滤后的附属行（与桌面开关分开）。
+    translation?: string;
+    roma?: string;
+    // 合唱模式：当前行/下一行分色，未开缺省。
+    duetColor?: string;
+    duetNextColor?: string;
+  };
 }
 
 export function formatDuration(sec: number): string {

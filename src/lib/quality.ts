@@ -23,3 +23,50 @@ export const QUALITY_LABELS: Record<string, string> = {
 export function qualityLabel(quality: string | null | undefined): string {
   return QUALITY_LABELS[normalizeQuality(quality)] ?? '未知音质';
 }
+
+// 音质按网络自动降（captain 2026-12-15 批准）：弱网时取链
+// 档位封顶，少卡顿；只影响这一次取链，不改用户选的档位
+// 与歌曲记忆，网络恢复下首自动回所选档。播放栏左边实际
+// 音质如实显示降后的档。连接信息读 navigator.connection
+// （WebView2 支持）；读不到就不降，不猜。
+export interface NetworkInfoLike {
+  effectiveType?: string;
+  downlink?: number; // Mbps 估算
+  saveData?: boolean;
+}
+
+const QUALITY_RANK: Record<string, number> = {
+  standard: 0, high: 1, lossless: 2, hires: 3, auto: 3,
+};
+
+// 网络允许的最高档；null=不封顶。
+export function networkQualityCap(conn: NetworkInfoLike | null | undefined): string | null {
+  if (!conn) return null;
+  const type = (conn.effectiveType || '').toLowerCase();
+  const down = typeof conn.downlink === 'number' && conn.downlink > 0 ? conn.downlink : null;
+  if (conn.saveData || type === 'slow-2g' || type === '2g' || (down !== null && down < 0.5)) return 'standard';
+  if (type === '3g' || (down !== null && down < 2)) return 'high';
+  if (down !== null && down < 6) return 'lossless';
+  return null;
+}
+
+export function applyNetworkQuality(
+  requested: string | null | undefined,
+  conn: NetworkInfoLike | null | undefined,
+  enabled = true,
+): string {
+  const q = normalizeQuality(requested);
+  if (!enabled) return q;
+  const cap = networkQualityCap(conn);
+  if (!cap) return q;
+  return (QUALITY_RANK[q] ?? 3) > QUALITY_RANK[cap] ? cap : q;
+}
+
+export function currentNetworkInfo(): NetworkInfoLike | null {
+  try {
+    const conn = (navigator as Navigator & { connection?: NetworkInfoLike }).connection;
+    return conn ?? null;
+  } catch {
+    return null;
+  }
+}

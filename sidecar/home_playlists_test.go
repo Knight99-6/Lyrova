@@ -50,3 +50,26 @@ func TestRotatePlaylists(t *testing.T) {
 		t.Fatalf("第 3 页应从 24 绕回，得到 %s/%s", got[0].ID, got[6].ID)
 	}
 }
+
+// 三排序混池：去重打乱随机取 12。
+func TestMixSpecialPlaylists(t *testing.T) {
+	mk := func(prefix string, n int) []model.Playlist {
+		out := make([]model.Playlist, n)
+		for i := range out {
+			out[i] = model.Playlist{ID: fmt.Sprintf("%s%d", prefix, i)}
+		}
+		return out
+	}
+	groups := [][]model.Playlist{mk("a", 30), mk("b", 30), mk("a", 30)}
+	got := mixSpecialPlaylists(groups, 12)
+	if len(got) != 12 {
+		t.Fatalf("应取 12 个，得到 %d", len(got))
+	}
+	seen := map[string]bool{}
+	for _, pl := range got {
+		if seen[pl.ID] {
+			t.Fatalf("混池不应重复: %v", got)
+		}
+		seen[pl.ID] = true
+	}
+}

@@ -15,7 +15,7 @@ execFileSync(process.execPath, ['node_modules/typescript/bin/tsc',
   '--ignoreConfig',
 ], { stdio: 'inherit' });
 
-const { estimateClimaxSegments, climaxTitle } = await import(pathToFileURL(path.join(os.tmpdir(), 'climax-out', 'climax.js')).href);
+const { estimateClimaxSegments, climaxTitle, nextClimaxStart } = await import(pathToFileURL(path.join(os.tmpdir(), 'climax-out', 'climax.js')).href);
 
 let failures = 0;
 function check(cond, msg) {
@@ -70,6 +70,15 @@ check(estimateClimaxSegments(loop, 200).length === 0, '覆盖过高不可信不�
 
 check(climaxTitle(segs, (s) => `${s}s`).includes('高潮段（歌词重复估算）'), '提示明说估算');
 
+// 高潮段一键跳（队列第 1 批）：下一段/段内跳再下一段/绕回/无段。
+check(nextClimaxStart(segs, 0)?.start === 40, '从头跳第一段高潮');
+check(nextClimaxStart(segs, 45)?.start === 110, '正在高潮段内跳再下一段');
+check(nextClimaxStart(segs, 40)?.start === 110, '刚跳到段首连点不原地重跳');
+const wrapped = nextClimaxStart(segs, 190);
+check(wrapped?.start === 40 && wrapped?.wrapped === true, '过了最后一段绕回第一段并标记');
+check(nextClimaxStart(segs, 0)?.wrapped === false, '正常下一段不标绕回');
+check(nextClimaxStart([], 10) === null, '无高潮段返回 null');
+
 // 接线断言：播放栏+全屏共用 ProgressBar，标记不吃点击。
 const pb = readFileSync('src/components/PlayerBar.tsx', 'utf8');
 const fs = readFileSync('src/components/FullscreenPlayer.tsx', 'utf8');
@@ -79,6 +88,8 @@ check(pb.includes('<ProgressBar') && fs.includes('<ProgressBar'), '播放栏+全
 check(bar.includes('estimateClimaxSegments') && bar.includes('climax-mark'), '标记走估算逻辑');
 check(css.includes('.climax-mark') && css.includes('pointer-events: none'), '标记层不挡 seek');
 check(bar.includes("currentTime >= s.start"), '播到高潮段内标记变亮');
+check(fs.includes('nextClimaxStart') && fs.includes('高潮 ⏭'), '全屏高潮一键跳按钮接线');
+check(fs.includes('没估算出高潮段'), '估算不出时明说');
 
 if (failures) { console.error(`${failures} 项失败`); process.exit(1); }
 console.log('test-climax OK');

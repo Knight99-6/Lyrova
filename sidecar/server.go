@@ -46,18 +46,20 @@ type server struct {
 	// 分段拉+缓存，刷新 force 绕过；失败有旧缓存先给旧的。
 	homeMu    sync.Mutex
 	homeCache map[string]homeCacheEntry
-	// homePlaylistPage 推荐歌单刷新轮换页：上游首页接口固定
-	// 第一页，只绕缓存重拉拿回同一批（captain 实报点刷新没
-	// 新歌单、每次进主页都是同一批）。每次真拉取（绕缓存/
-	// 缓存过期/重启后首拉）页码递进（1..10 循环）拉下一页；
-	// 页码落盘 settings，重启不回第一页。缓存命中不递进。
-	homePlaylistPage       int
-	homePlaylistPageLoaded bool
-	// homePlaylistRestored 本进程首拉前落盘里已有页码（重启
-	// 前显过一批），首拉要递进到下一批而不是重显落盘那批。
-	homePlaylistRestored bool
+	// homePlaylistUsed 推荐歌单随机页池（captain 实报推荐来
+	// 推荐去都是那一批）：页码 1-20 随机抽不重复，抽过的
+	// 落盘 settings（home_playlist_used，逗号分隔，末位是
+	// 上一批页码），抽完一轮洗牌重抽且首抽避开上一批，
+	// 换一换必换页。缓存命中不抽页。
+	homePlaylistUsed       []int
+	homePlaylistUsedLoaded bool
 	// homeFetchFn 测试注入点：nil 时走酷狗。page 仅 playlists 用。
 	homeFetchFn func(part string, page int) (any, error)
+
+	// lastFallback 最近一次播放取链竞速的逐平台报告
+	// （补播失败原因面板，fallback_report.go）。
+	fallbackReportMu sync.Mutex
+	lastFallback     *fallbackReport
 }
 
 type homeCacheEntry struct {
@@ -130,6 +132,10 @@ func newServer(store *store, creds *credentials, dataDir, cookie string) *server
 type apiError struct {
 	Message string `json:"message"`
 	Code    string `json:"code,omitempty"`
+	// 取链失败时带逐平台补播原因（补播失败原因面板）；
+	// 其他错误为空不输出，老前端不受影响。
+	FallbackAttempts []fallbackAttemptReport `json:"fallback_attempts,omitempty"`
+	FallbackReport   *fallbackReport         `json:"fallback_report,omitempty"`
 }
 
 func writeJSON(w http.ResponseWriter, status int, data any) {
@@ -247,6 +253,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("/api/user/playlists", s.handleUserPlaylists)
 	mux.HandleFunc("/api/qualities", s.handleQualities)
 	mux.HandleFunc("/api/song/url", s.handleSongURL)
+	mux.HandleFunc("/api/fallback/last", s.handleLastFallbackReport)
 	mux.HandleFunc("/api/song/probe", s.handleSongProbe)
 	mux.HandleFunc("/api/lyric", s.handleLyric)
 	mux.HandleFunc("/api/stream", s.handleStream)
@@ -258,6 +265,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("/api/auth/phone", s.handleAuthPhone)
 	mux.HandleFunc("/api/auth/logout", s.handleAuthLogout)
 	mux.HandleFunc("/api/history", s.handleHistory)
+	mux.HandleFunc("/api/history/weekly", s.handleHistoryWeekly)
 	mux.HandleFunc("/api/favorites", s.handleFavorites)
 	mux.HandleFunc("/api/search-history", s.handleSearchHistory)
 	mux.HandleFunc("/api/cache/status", s.handleCacheStatus)
@@ -275,6 +283,9 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("/api/local-playlists/import", s.handleLocalPlaylistImport)
 	mux.HandleFunc("/api/download", s.handleDownload)
 	mux.HandleFunc("/api/download/status", s.handleDownloadStatus)
+	mux.HandleFunc("/api/export-video", s.handleExportVideo)
+	// 歌词海报 PNG 与导出视频同一落盘通道（下载目录）。
+	mux.HandleFunc("/api/export-file", s.handleExportVideo)
 	mux.HandleFunc("/api/recommend/daily", s.handleDailyRecommend)
 	mux.HandleFunc("/api/recommend/similar", s.handleSimilarSongs)
 	mux.HandleFunc("/api/fm", s.handlePersonalFM)
@@ -363,6 +374,80 @@ func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 
 const homeCacheTTL = 10 * time.Minute
 
+const homePlaylistPageMax = 20
+
+func containsInt(list []int, v int) bool {
+	for _, x := range list {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}
+
+func parseHomePlaylistUsed(raw string) []int {
+	var out []int
+	for _, part := range strings.Split(raw, ",") {
+		if p, err := strconv.Atoi(strings.TrimSpace(part)); err == nil && p >= 1 && p <= homePlaylistPageMax && !containsInt(out, p) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// drawHomePlaylistPageLocked 从 1-20 里随机抽没用过的页并
+// 落盘；抽完一轮清空重抽，首抽避开上一批页码（换一换必
+// 换）。调用方须持有 homeMu。
+func (s *server) drawHomePlaylistPageLocked() int {
+	last := 0
+	if len(s.homePlaylistUsed) > 0 {
+		last = s.homePlaylistUsed[len(s.homePlaylistUsed)-1]
+	}
+	if len(s.homePlaylistUsed) >= homePlaylistPageMax {
+		s.homePlaylistUsed = nil
+	}
+	var candidates []int
+	for p := 1; p <= homePlaylistPageMax; p++ {
+		if !containsInt(s.homePlaylistUsed, p) && p != last {
+			candidates = append(candidates, p)
+		}
+	}
+	if len(candidates) == 0 { // 只剩上一批一页时放行（理论上到不了）
+		candidates = []int{last}
+		if last == 0 {
+			candidates = []int{1}
+		}
+	}
+	homeRandMu.Lock()
+	page := candidates[homeRand.Intn(len(candidates))]
+	homeRandMu.Unlock()
+	s.homePlaylistUsed = append(s.homePlaylistUsed, page)
+	if s.store != nil {
+		parts := make([]string, len(s.homePlaylistUsed))
+		for i, p := range s.homePlaylistUsed {
+			parts[i] = strconv.Itoa(p)
+		}
+		_ = s.store.setSetting("home_playlist_used", strings.Join(parts, ","))
+	}
+	return page
+}
+
+// homeDataEmpty 判断拉取结果是否真没数据（typed nil 切片
+// 装进 any 后 != nil，必须按类型判，免得失败结果毒化缓存）。
+func homeDataEmpty(data any) bool {
+	switch v := data.(type) {
+	case nil:
+		return true
+	case []model.Playlist:
+		return len(v) == 0
+	case []model.TopList:
+		return len(v) == 0
+	case []model.Song:
+		return len(v) == 0
+	}
+	return false
+}
+
 // fetchHomePart 拉首页一段（playlists/toplists/hot）。
 // 非 force 且缓存未过期直接回缓存；拉失败有旧缓存回旧缓存+错误说明。
 func (s *server) fetchHomePart(part string, force bool) (any, bool, time.Time, error) {
@@ -373,30 +458,23 @@ func (s *server) fetchHomePart(part string, force bool) (any, bool, time.Time, e
 	cached, hasCached := s.homeCache[part]
 	page := 1
 	if part == "playlists" {
-		if !s.homePlaylistPageLoaded {
-			s.homePlaylistPageLoaded = true
-			s.homePlaylistPage = 1
+		if !s.homePlaylistUsedLoaded {
+			s.homePlaylistUsedLoaded = true
 			if s.store != nil {
-				if p, err := strconv.Atoi(s.store.getSetting("home_playlist_page", "")); err == nil && p >= 1 && p <= 10 {
-					s.homePlaylistPage = p
-					s.homePlaylistRestored = true
+				s.homePlaylistUsed = parseHomePlaylistUsed(s.store.getSetting("home_playlist_used", ""))
+				// 旧版顺序轮换落盘的单页码并入已用池，升级后
+				// 首抽不重显升级前那批。
+				if p, err := strconv.Atoi(s.store.getSetting("home_playlist_page", "")); err == nil && p >= 1 && p <= homePlaylistPageMax && !containsInt(s.homePlaylistUsed, p) {
+					s.homePlaylistUsed = append(s.homePlaylistUsed, p)
 				}
 			}
 		}
 		willFetch := force || !hasCached || time.Since(cached.fetchedAt) >= homeCacheTTL
 		if willFetch {
-			// 之前显过一批（本进程缓存或落盘页码）才递进；
-			// 全新首拉停在第 1 页。force 只绕缓存，不额外跳页，
-			// 免得进主页+点刷新一次跳两批。
-			if hasCached || s.homePlaylistRestored {
-				s.homePlaylistPage = s.homePlaylistPage%10 + 1
-			}
-			s.homePlaylistRestored = false
-			if s.store != nil {
-				_ = s.store.setSetting("home_playlist_page", strconv.Itoa(s.homePlaylistPage))
-			}
+			page = s.drawHomePlaylistPageLocked()
+		} else if len(s.homePlaylistUsed) > 0 {
+			page = s.homePlaylistUsed[len(s.homePlaylistUsed)-1]
 		}
-		page = s.homePlaylistPage
 	}
 	s.homeMu.Unlock()
 	if hasCached && !force && time.Since(cached.fetchedAt) < homeCacheTTL {
@@ -419,17 +497,19 @@ func (s *server) fetchHomePart(part string, force bool) (any, bool, time.Time, e
 			return s.kg.GetHotSongs(10)
 		}
 	})
-	if err != nil {
+	if err != nil && homeDataEmpty(data) {
 		if hasCached {
 			return cached.data, true, cached.fetchedAt, err
 		}
 		return nil, false, time.Time{}, err
 	}
+	// data 非空+err 非空：分页失败回退成功，照常缓存新数据，
+	// err 带回前端小字提示，不假装全成功。
 	now := time.Now()
 	s.homeMu.Lock()
 	s.homeCache[part] = homeCacheEntry{data: data, fetchedAt: now}
 	s.homeMu.Unlock()
-	return data, false, now, nil
+	return data, false, now, err
 }
 
 func (s *server) handleHome(w http.ResponseWriter, r *http.Request) {
@@ -823,10 +903,9 @@ func (s *server) handleSongURL(w http.ResponseWriter, r *http.Request) {
 	// ——平台 ID 不是酷狗 hash，查缓存可能撞上同 ID 的酷狗
 	// 缓存文件播错歌（防串歌审计）；酷狗以搜同版身份参与。
 	if song.Source != "" && song.Source != "kugou" {
-		res, failSummary := s.resolveAcrossPlatforms(song, quality)
+		res, failSummary, rep := s.resolveAcrossPlatformsReport(song, quality, true)
 		if !res.ok {
-			writeErr(w, http.StatusBadGateway, "no_playable_quality",
-				"取播放链接失败："+failSummary)
+			writeFallbackErr(w, failSummary, rep)
 			return
 		}
 		// 酷狗搜同版胜出时 stream 键用 kugou-fallback：hash 是
@@ -868,7 +947,7 @@ func (s *server) handleSongURL(w http.ResponseWriter, r *http.Request) {
 	// 酷狗源歌同样全平台竞速：酷狗直取只是精确候选，拿到
 	// 低档时其他平台高档胜出；酷狗无版权时其他平台有版权
 	// 直接胜出，不再等酷狗逐档失败完才补播。
-	res, failSummary := s.resolveAcrossPlatforms(song, quality)
+	res, failSummary, rep := s.resolveAcrossPlatformsReport(song, quality, true)
 	if !res.ok {
 		if cachedEntry != nil {
 			// 切档重取全平台失败：回退缓存，如实报缓存档位。
@@ -877,8 +956,7 @@ func (s *server) handleSongURL(w http.ResponseWriter, r *http.Request) {
 			writeCachedSongURL(w, song.ID, quality, cachedEntry)
 			return
 		}
-		writeErr(w, http.StatusBadGateway, "no_playable_quality",
-			"取播放链接失败："+failSummary)
+		writeFallbackErr(w, failSummary, rep)
 		return
 	}
 	// 已有更高音质缓存且全平台只拿到更低档（又不是用户显式
@@ -1386,7 +1464,7 @@ func (s *server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 		// 前端据此提示重扫会顶手机，不再显示假已登录。
 		"app_expired":    appExpired,
 		"app_expired_at": appExpiredAtUnix,
-		"user_id": cookieUserID(ck),
+		"user_id":        cookieUserID(ck),
 		// Cookie 构成：前端据此告诉用户当前是扫码登录、网页导入、
 		// 还是两者合并（merged 最完整，songinfo v2 可用）。
 		"cookie_source": cookieKind(ck),
@@ -1512,6 +1590,31 @@ func (s *server) handleHistory(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeErr(w, http.StatusMethodNotAllowed, "method_not_allowed", "只支持 GET/POST/DELETE")
 	}
+}
+
+// handleHistoryWeekly 听歌周报：最近 days 天（默认 7，
+// 钳 1–30）播放次数聚合。时长为歌曲全长累计估算，
+// 口径由前端明说。
+func (s *server) handleHistoryWeekly(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeErr(w, http.StatusMethodNotAllowed, "method_not_allowed", "只支持 GET")
+		return
+	}
+	days, _ := strconv.Atoi(r.URL.Query().Get("days"))
+	if days <= 0 || days > 30 {
+		days = 7
+	}
+	// 窗口 = 含今天在内的最近 days 个自然日（本机时区零点起），
+	// 与前端每日柱状的日期序列对齐。
+	now := time.Now()
+	since := time.Date(now.Year(), now.Month(), now.Day()-(days-1),
+		0, 0, 0, 0, now.Location()).Unix()
+	stats, err := s.store.weeklyStats(since, days)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, stats)
 }
 
 func (s *server) handleFavorites(w http.ResponseWriter, r *http.Request) {
@@ -1646,6 +1749,18 @@ func (s *server) handleSettings(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 			return
 		}
+		// 新手引导标记：键不存在且已有存量使用痕迹（同意过免责
+		// 声明/有播放记录）是老用户，直接落盘标完成不再弹；键
+		// 存在但为空是设置页「重新看」清的标记，不动。全新用户
+		// 补空值，前端首次弹一次，跳过/完成写 1。
+		if _, ok := settings["onboarding_done"]; !ok {
+			if settings["disclaimer_accepted_version"] != "" || settings["playback_state"] != "" {
+				settings["onboarding_done"] = "1"
+				_ = s.store.setSetting("onboarding_done", "1")
+			} else {
+				settings["onboarding_done"] = ""
+			}
+		}
 		// 补默认值。
 		if _, ok := settings["cache_max_bytes"]; !ok {
 			settings["cache_max_bytes"] = "2147483648"
@@ -1709,6 +1824,12 @@ func (s *server) handleSettings(w http.ResponseWriter, r *http.Request) {
 			settings["desktop_lyric_style"] = "v-moon"
 			_ = s.store.setSetting("desktop_lyric_style", "v-moon")
 		}
+		if _, ok := settings["desktop_lyric_badge"]; !ok {
+			settings["desktop_lyric_badge"] = "follow"
+		}
+		if _, ok := settings["desktop_lyric_multi_line"]; !ok {
+			settings["desktop_lyric_multi_line"] = "0"
+		}
 		if _, ok := settings["desktop_lyric_font"]; !ok {
 			settings["desktop_lyric_font"] = "dengxian"
 		}
@@ -1771,9 +1892,13 @@ func (s *server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		if _, ok := settings["desktop_lyric_locked"]; !ok {
 			settings["desktop_lyric_locked"] = "0"
 		}
-		// 全屏歌词版式：默认全屏氛围，七版式可切换。
+		// 桌面歌词鼠标远离自动半透明：默认开，工具条可关。
+		if _, ok := settings["desktop_lyric_auto_fade"]; !ok {
+			settings["desktop_lyric_auto_fade"] = "1"
+		}
+		// 全屏歌词版式：默认素心如简（captain 2026-12-15 定，原默认雾里看花）。
 		if _, ok := settings["fullscreen_layout"]; !ok {
-			settings["fullscreen_layout"] = "ambience"
+			settings["fullscreen_layout"] = "minimal"
 		}
 		// 全屏律动条开关：默认开，七版式通用。
 		if _, ok := settings["fullscreen_spectrum"]; !ok {
@@ -1816,6 +1941,14 @@ func (s *server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		if _, ok := settings["song_memory"]; !ok {
 			settings["song_memory"] = "1"
 		}
+		// 新歌自动推荐版式默认关（captain 2026-12-15 定默认素心如简+素心，
+		// 推荐会覆盖默认；手动开启仍可用）。桌面配色同步默认开。
+		if _, ok := settings["fullscreen_auto_recommend"]; !ok {
+			settings["fullscreen_auto_recommend"] = "0"
+		}
+		if _, ok := settings["desktop_lyric_sync_fs_color"]; !ok {
+			settings["desktop_lyric_sync_fs_color"] = "1"
+		}
 		// 主界面主题：默认深蓝紫玻璃，四主题+自定义可切换。
 		if _, ok := settings["app_theme"]; !ok {
 			settings["app_theme"] = "blue-purple"
@@ -1825,6 +1958,9 @@ func (s *server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if _, ok := settings["app_theme_bg_name"]; !ok {
 			settings["app_theme_bg_name"] = ""
+		}
+		if _, ok := settings["app_theme_bg_shade"]; !ok {
+			settings["app_theme_bg_shade"] = "40"
 		}
 		// 全屏歌词自定义背景：默认关，上传后开；与透明度/装饰独立。
 		if _, ok := settings["fullscreen_bg_enabled"]; !ok {
@@ -1886,7 +2022,7 @@ func (s *server) handleSettings(w http.ResponseWriter, r *http.Request) {
 				v = normalizeQuality(v)
 			}
 			switch k {
-			case "cache_max_bytes", "cache_max_count", "quality", "desktop_lyric", "restore_playback", "playback_state", "eq_preset", "eq_gains", "lyric_translation", "lyric_roma", "lyric_translation_font_size", "desktop_lyric_translation", "desktop_lyric_roma", "fullscreen_lyric_color", "fullscreen_lyric_highlight_color", "fullscreen_lyric_color_custom", "fullscreen_lyric_highlight_custom", "fullscreen_lyric_letter_spacing", "fullscreen_lyric_translation", "fullscreen_lyric_roma", "fullscreen_lyric_translation_font_size", "desktop_lyric_style", "desktop_lyric_font", "desktop_lyric_font_size", "desktop_lyric_letter_spacing", "desktop_lyric_color", "desktop_lyric_highlight_color", "desktop_lyric_color_custom", "desktop_lyric_highlight_custom", "desktop_lyric_opacity", "desktop_lyric_locked", "fullscreen_layout", "fullscreen_spectrum", "fullscreen_opacity", "fullscreen_autohide", "fullscreen_decor", "fullscreen_lyric_x", "fullscreen_lyric_y", "song_memory", "app_theme", "app_theme_bg_type", "app_theme_bg_name", "fullscreen_bg_enabled", "fullscreen_bg_type", "fullscreen_bg_name", "download_dir", "crossfade_seconds", "mini_player", "volume", "volume_before_mute", "fullscreen_lyric_font_scale", "fullscreen_lyric_font", "fullscreen_topbar_pinned", "disliked_songs", "disclaimer_accepted_version":
+			case "cache_max_bytes", "cache_max_count", "quality", "quality_network_auto", "desktop_lyric", "restore_playback", "playback_state", "eq_preset", "eq_gains", "lyric_translation", "lyric_roma", "lyric_translation_font_size", "desktop_lyric_translation", "desktop_lyric_roma", "fullscreen_lyric_color", "fullscreen_lyric_highlight_color", "fullscreen_lyric_color_custom", "fullscreen_lyric_highlight_custom", "fullscreen_lyric_letter_spacing", "fullscreen_lyric_translation", "fullscreen_lyric_roma", "fullscreen_lyric_translation_font_size", "desktop_lyric_style", "desktop_lyric_font", "desktop_lyric_font_size", "desktop_lyric_letter_spacing", "desktop_lyric_color", "desktop_lyric_highlight_color", "desktop_lyric_color_custom", "desktop_lyric_highlight_custom", "desktop_lyric_opacity", "desktop_lyric_badge", "desktop_lyric_multi_line", "desktop_lyric_locked", "desktop_lyric_auto_fade", "fullscreen_layout", "fullscreen_spectrum", "fullscreen_opacity", "fullscreen_autohide", "fullscreen_decor", "fullscreen_lyric_x", "fullscreen_lyric_y", "song_memory", "global_config_mode", "fullscreen_bg_file", "lyric_time_offset_ms", "app_theme", "app_theme_bg_type", "app_theme_bg_name", "app_theme_bg_shade", "fullscreen_bg_enabled", "fullscreen_bg_type", "fullscreen_bg_name", "download_dir", "crossfade_seconds", "mini_player", "volume", "volume_before_mute", "fullscreen_lyric_font_scale", "fullscreen_lyric_font", "fullscreen_topbar_pinned", "disliked_songs", "disclaimer_accepted_version", "onboarding_done", "fullscreen_presets", "fullscreen_decor_density", "fullscreen_watermark", "fullscreen_auto_recommend", "desktop_lyric_sync_fs_color", "lyric_anim_style":
 				if err := s.store.setSetting(k, v); err != nil {
 					writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 					return
@@ -1897,8 +2033,12 @@ func (s *server) handleSettings(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	case http.MethodDelete: // 批量清除全部歌曲记忆
+		n, err := s.store.clearSongMemory()
+		if err != nil { writeErr(w, http.StatusInternalServerError, "db_error", err.Error()); return }
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "deleted": n})
 	default:
-		writeErr(w, http.StatusMethodNotAllowed, "method_not_allowed", "只支持 GET/POST")
+		writeErr(w, http.StatusMethodNotAllowed, "method_not_allowed", "只支持 GET/POST/DELETE")
 	}
 }
 
@@ -1909,8 +2049,10 @@ func (s *server) handleSongMemory(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
 		hash := r.URL.Query().Get("hash")
-		if hash == "" {
-			writeErr(w, http.StatusBadRequest, "bad_request", "缺 hash")
+		if hash == "" { // 列全部（歌曲记忆备份管理）
+			entries, err := s.store.listSongMemory()
+			if err != nil { writeErr(w, http.StatusInternalServerError, "db_error", err.Error()); return }
+			writeJSON(w, http.StatusOK, map[string]any{"entries": entries})
 			return
 		}
 		cfg, found := s.store.getSongMemory(hash)

@@ -1,20 +1,39 @@
 import { memo, useEffect, useRef, useState } from 'react';
-import { api } from '../lib/api';
+import { api, sidecarBase } from '../lib/api';
+import { normalizeSongMemory } from '../lib/songMemory';
+import { OPEN_FONT_DOWNLOADS, downloadOpenFont } from '../lib/customFonts';
 import { usePlayer, usePlayerSettings } from '../lib/player';
 import { albumAudioId, formatBytes, formatDuration, songIdOf } from '../lib/types';
 import ShortcutSettings from './ShortcutSettings';
 import { AddToPlaylistButton, DownloadButton } from './SongActions';
 import { EQ_FREQUENCIES, EQ_MAX_DB, EQ_MIN_DB, EQ_PRESETS, presetGains } from '../lib/equalizer';
 import { normalizeQuality, qualityLabel } from '../lib/quality';
+import { filterHistoryByQuery } from '../lib/historySearch';
 import { APP_THEMES } from '../lib/appTheme';
 import { TRANSLATION_FONT_MAX, TRANSLATION_FONT_MIN } from '../lib/lyrics';
 import { FS_FONT_SCALE_MAX, FS_FONT_SCALE_MIN } from '../lib/fullscreenLayout';
-import { DL_COLOR_SWATCHES, DL_DEFAULT_STYLE, DL_FONTS, DL_FONT_SIZE_MAX, DL_FONT_SIZE_MIN, DL_HIGHLIGHT_SWATCHES, DL_LETTER_SPACING_MAX, DL_LETTER_SPACING_MIN, DL_VARIANTS, DL_VARIANT_DEFAULT_COLORS, dlCustomColors, dlDisplayColors } from '../lib/desktopLyricStyle';
+import { LYRIC_ANIM_STYLES } from '../lib/lyricAnim';
+import type { LyricAnimStyle } from '../lib/lyricAnim';
+import { DL_COLOR_SWATCHES, DL_DEFAULT_STYLE, DL_FONTS, DL_FONT_SIZE_MAX, DL_FONT_SIZE_MIN, DL_HIGHLIGHT_SWATCHES, DL_LETTER_SPACING_MAX, DL_LETTER_SPACING_MIN, DL_BADGES, DL_VARIANTS, DL_VARIANT_DEFAULT_COLORS, dlCustomColors, dlDisplayColors, dlFontFamily } from '../lib/desktopLyricStyle';
 import type { Artist, AuthStatus, CacheStatus, CachedItem, FavoriteItem, HistoryItem, LocalPlaylist, Playlist, Song, TopList } from '../lib/types';
 import { DISCLAIMER_PARAGRAPHS } from '../lib/disclaimer';
 import { filterDislikedSongs, filterRecommended } from '../lib/disliked';
 import { getDislikedCache, markDisliked, useDisliked } from '../lib/dislikedStore';
 import { FM_HISTORY_KEEP, FM_REFILL_REMAINING, fmRetryDelayMs, recycleFmBatch, selectFmFresh } from '../lib/fm';
+import { parsePlaylistCoverSelection, pickPlaylistCovers, playlistCoverSelectionKey, togglePlaylistCoverSelection } from '../lib/playlistCover';
+import { ALBUM_SORTS, sortAlbums } from '../lib/batch7';
+import type { AlbumSort } from '../lib/batch7';
+import { WEEKLY_CALIBER_NOTE, drawMonthlyReport, formatEstimatedDuration, weeklyDateSeries } from '../lib/weeklyReport';
+import { FONT_PREVIEW_SAMPLE, FS_WHEEL_ACTIONS } from '../lib/batch2';
+import {
+  FONT_SIZE_TIERS, LOCK_SCREEN_NOTE, ONBOARDING_EVENT, ONBOARDING_SETTING_KEY,
+  PROBE_BATCH_DELAY_MS, classifyProbeError, findDuplicates, fontSizeTierForScale,
+  groupHistoryByDay, historyTimeLabel, isLocalSong, probeBatches,
+} from '../lib/batch3';
+import type { DuplicateGroup, ProbeVerdict } from '../lib/batch3';
+import { PINYIN_DICT_SIZE } from '../lib/pinyin';
+import type { FsWheelAction, MonitorInfoLike } from '../lib/batch2';
+import type { WeeklyReport } from '../lib/weeklyReport';
 
 export type View =
   | { name: 'home' }
@@ -26,6 +45,8 @@ export type View =
   | { name: 'my' }
   | { name: 'favorites' }
   | { name: 'history' }
+  | { name: 'timeline' }
+  | { name: 'weekly' }
   | { name: 'cached' }
   | { name: 'localPlaylists' }
   | { name: 'localMusic' }
@@ -46,7 +67,9 @@ export function SongRow({ song, index, queue, onPlay, onArtist, onSimilar, onRem
   const isCurrent = p.current?.id === song.id;
   return (
     <div className={`song-row ${isCurrent ? 'current' : ''}`} onClick={() => (onPlay ? onPlay(song) : void p.playSong(song, queue))}>
-      <span className="song-idx">{index !== undefined ? index + 1 : isCurrent && p.playing ? '▶' : '♪'}</span>
+      {isCurrent
+        ? <span className={`song-vinyl${p.playing ? ' spinning' : ''}`} aria-hidden="true"><i>▶</i></span>
+        : <span className="song-idx">{index !== undefined ? index + 1 : '♪'}</span>}
       <div className="song-main">
         <span className="song-name">{song.name}{song.is_vip ? <i className="vip-tag">VIP</i> : null}</span>
         <span className="song-artist">
@@ -62,6 +85,9 @@ export function SongRow({ song, index, queue, onPlay, onArtist, onSimilar, onRem
           {song.album ? ` · ${song.album}` : ''}
         </span>
       </div>
+      {isCurrent && p.playing && (
+        <span className="song-bars" aria-hidden="true"><i /><i /><i /></span>
+      )}
       <span className="song-dur">{formatDuration(song.duration)}</span>
       {onSimilar && (
         <button
@@ -202,18 +228,23 @@ export function HomeView({ go }: { go: (v: View) => void }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // 刷新只重拉推荐歌单（force 绕缓存），立即有反馈，
-  // 成功报时间、失败留旧内容报错，不再像没点上。
+  // 换一换：后端随机抽没用过的页（1-20 不重复）混三种
+  // 排序取 12，必换一批。分页失败回退时后端带回 errors
+  // 但歌单已更新，小字如实提示，不报假失败也不假装成功。
   const refresh = async () => {
     if (refreshing) return;
     setRefreshing(true);
-    setRefreshNote('正在重新拉推荐歌单…');
+    setRefreshNote('正在换一批…');
     try {
       const res = await loadPart('playlists', true);
       const t = new Date().toLocaleTimeString('zh-CN', { hour12: false });
-      setRefreshNote(res.errors?.length ? `刷新失败，显示上次内容（${t}）` : `已刷新 ${t}`);
+      if ((res.playlists || []).length > 0) {
+        setRefreshNote(res.errors?.length ? `已换一换 ${t}（${res.errors.join('；')}）` : `已换一换 ${t}`);
+      } else {
+        setRefreshNote(`换一换失败，显示上次内容（${t}）`);
+      }
     } catch (e) {
-      setRefreshNote(`刷新失败：${e instanceof Error ? e.message : '未知错误'}，显示上次内容`);
+      setRefreshNote(`换一换失败：${e instanceof Error ? e.message : '未知错误'}，显示上次内容`);
     } finally {
       setRefreshing(false);
     }
@@ -228,11 +259,11 @@ export function HomeView({ go }: { go: (v: View) => void }) {
       <div className="view-head-row">
         <h2>推荐歌单</h2>
         <button className="btn ghost sm" disabled={refreshing} onClick={() => void refresh()}>
-          <span className={refreshing ? 'spin-icon' : ''}>⟳</span> {refreshing ? '刷新中…' : '刷新'}
+          <span className={refreshing ? 'spin-icon' : ''}>⟳</span> {refreshing ? '换一换中…' : '换一换'}
         </button>
         {refreshNote && <span className="hint small">{refreshNote}</span>}
       </div>
-      {partErrors.playlists && playlists.length > 0 && <p className="hint small">推荐歌单更新失败，显示上次内容。</p>}
+      {partErrors.playlists && playlists.length > 0 && <p className="hint small">{partErrors.playlists}</p>}
       {playlists.length === 0
         ? (partLoading.playlists ? skeleton(6) : <p className="hint">暂无推荐歌单{partErrors.playlists ? `（${partErrors.playlists}）` : ''}</p>)
         : (
@@ -480,6 +511,7 @@ export function ArtistView({ view, go, onBack }: { view: Extract<View, { name: '
   const disliked = useDisliked();
   const visibleSongs = filterDislikedSongs(songs, disliked);
   const [coverSrc, setCoverSrc] = useState('');
+  const [albumSort, setAlbumSort] = useState<AlbumSort>('newest');
 
   useEffect(() => {
     let alive = true;
@@ -542,10 +574,17 @@ export function ArtistView({ view, go, onBack }: { view: Extract<View, { name: '
         <SongRow key={s.id + i} song={s} index={i} queue={visibleSongs} onArtist={(song) => goArtist(go, song)} onSimilar={(song) => goSimilar(go, song)} />
       ))}
       {visibleSongs.length > 0 && <button className="btn" onClick={() => void p.playSong(visibleSongs[0], visibleSongs)}>播放全部</button>}
-      <h2>专辑</h2>
+      <div className="view-head-row">
+        <h2>专辑</h2>
+        {albums.length > 1 && (
+          <select value={albumSort} onChange={(e) => setAlbumSort(e.target.value as AlbumSort)} aria-label="专辑排序">
+            {ALBUM_SORTS.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
+          </select>
+        )}
+      </div>
       {albums.length === 0 && !loading && <p className="hint">暂无专辑</p>}
       <div className="pl-grid">
-        {albums.map((pl) => (
+        {sortAlbums(albums, albumSort).map((pl) => (
           <PlaylistCard key={pl.id} pl={pl} onOpen={() => go({ name: 'album', id: pl.id, title: pl.name })} />
         ))}
       </div>
@@ -699,20 +738,35 @@ export function HistoryView({ go }: { go: (v: View) => void }) {
   const [items, setItems] = useState<HistoryItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [query, setQuery] = useState('');
   const p = usePlayer();
   const disliked = useDisliked();
   useEffect(() => {
-    void api.history().then((r) => setItems(r.items)).finally(() => setLoading(false));
+    // 取最近 500 条供搜索（原只取 50，搜不到更早的）。
+    void api.history(500).then((r) => setItems(r.items)).finally(() => setLoading(false));
   }, []);
-  const songs: Song[] = items.map((i) => ({ id: i.hash, name: i.name, artist: i.artist, album: i.album, cover: i.cover, duration: i.duration, source: i.source || 'kugou', extra: i.extra }));
+  const matched = filterHistoryByQuery(items, query);
+  const songs: Song[] = matched.map((i) => ({ id: i.hash, name: i.name, artist: i.artist, album: i.album, cover: i.cover, duration: i.duration, source: i.source || 'kugou', extra: i.extra }));
   const visible = filterDislikedSongs(songs, disliked);
-  const visibleItems = items.filter((i) => visible.some((s) => s.id === i.hash));
+  const visibleItems = matched.filter((i) => visible.some((s) => s.id === i.hash));
   return (
     <div className="view">
       <h1>播放历史</h1>
+      {items.length > 0 && (
+        <form className="search-box" onSubmit={(e) => e.preventDefault()}>
+          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="在历史里搜歌名、歌手、专辑…" />
+          {query && <button className="btn ghost" type="button" onClick={() => setQuery('')}>清除</button>}
+        </form>
+      )}
+      {query.trim() && !loading && (
+        <p className="hint">找到 {visible.length} 首（最近 {items.length} 条里搜）</p>
+      )}
       {loading && <p className="hint">加载中…</p>}
       {error && <p className="error">{error}</p>}
       {!loading && items.length === 0 && <p className="hint">还没播过歌。</p>}
+      {!loading && items.length > 0 && query.trim() && visible.length === 0 && (
+        <p className="hint">历史里没搜到「{query.trim()}」，换个词试试。</p>
+      )}
       {visible.length > 0 && (
         <div className="history-actions">
           <button className="btn" onClick={() => void p.playSong(visible[0], visible)}>播放全部</button>
@@ -720,7 +774,7 @@ export function HistoryView({ go }: { go: (v: View) => void }) {
             className="btn ghost"
             onClick={() => {
               void api.clearHistory()
-                .then(() => setItems([]))
+                .then(() => { setItems([]); setQuery(''); })
                 .catch((e) => setError(e instanceof Error ? e.message : '清空播放历史失败'));
             }}
           >清空历史</button>
@@ -732,6 +786,212 @@ export function HistoryView({ go }: { go: (v: View) => void }) {
           <span className="hint small" style={{ marginLeft: 44 }}>{new Date(visibleItems[i].played_at * 1000).toLocaleString()}</span>
         </div>
       ))}
+    </div>
+  );
+}
+
+
+// ---- 听歌足迹（队列第 3 批）：复用 history 数据，
+// 按天分组的时间轴，点任意一首从那首开始播（队列为
+// 全部足迹歌曲）。取最近 500 条，足迹只读不清历史
+// （清空在播放历史页）。
+export function TimelineView({ go }: { go: (v: View) => void }) {
+  const [items, setItems] = useState<HistoryItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const p = usePlayer();
+  const disliked = useDisliked();
+
+  const load = () => {
+    setLoading(true);
+    setError('');
+    void api.history(500)
+      .then((r) => setItems(r.items))
+      .catch((e) => setError(e instanceof Error ? e.message : '听歌足迹加载失败'))
+      .finally(() => setLoading(false));
+  };
+  useEffect(load, []);
+
+  const toSong = (i: HistoryItem): Song => ({
+    id: i.hash, name: i.name, artist: i.artist, album: i.album,
+    cover: i.cover, duration: i.duration, source: i.source || 'kugou', extra: i.extra,
+  });
+  // 先算好可见条目与队列序号再渲染：不感兴趣的歌剔除，
+  // 点播队列与页面顺序一致，序号精确到同一首的第几次出现。
+  const visibleIds = new Set(
+    filterDislikedSongs(items.map(toSong), disliked).map((s) => s.id),
+  );
+  const visibleSongs: Song[] = [];
+  const groups = groupHistoryByDay(items)
+    .map((group) => ({
+      ...group,
+      entries: group.items
+        .filter((item) => visibleIds.has(item.hash))
+        .map((item) => {
+          const song = toSong(item);
+          const queueIndex = visibleSongs.length;
+          visibleSongs.push(song);
+          return { item, song, queueIndex };
+        }),
+    }))
+    .filter((group) => group.entries.length > 0);
+
+  return (
+    <div className="view">
+      <h1>听歌足迹</h1>
+      <p className="hint">按天回看听过什么，点任意一首从那首开始播。显示最近 500 条播放记录。</p>
+      {loading && <p className="hint">加载中…</p>}
+      {error && (
+        <p className="error">
+          {error}{' '}
+          <button className="btn ghost sm" onClick={load}>重试</button>
+        </p>
+      )}
+      {!loading && !error && items.length === 0 && (
+        <p className="hint">还没有播放记录，播几首歌再来回看足迹。</p>
+      )}
+      {groups.map((group) => (
+        <section key={group.key} className="timeline-day">
+          <h2 className="timeline-day-label">
+            {group.label}
+            <span className="hint small"> · {group.entries.length} 首</span>
+          </h2>
+          <div className="timeline-list">
+            {group.entries.map(({ item, song, queueIndex }, i) => (
+              <div key={`${item.hash}-${item.played_at}-${i}`} className="timeline-item">
+                <span className="timeline-dot" aria-hidden="true" />
+                <span className="timeline-time">{historyTimeLabel(item.played_at)}</span>
+                <div className="timeline-song">
+                  <SongRow
+                    song={song}
+                    queue={visibleSongs}
+                    onPlay={(s) => void p.playSong(s, visibleSongs, { index: queueIndex })}
+                    onArtist={(s) => goArtist(go, s)}
+                    onSimilar={(s) => goSimilar(go, s)}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      ))}
+    </div>
+  );
+}
+
+// ---- 听歌周报（队列第 1 批）：最近 7 个自然日播放次数
+// 聚合（sidecar /api/history/weekly）。真实收听时长没记录，
+// 时长按歌曲全长累计估算，口径文案明说（WEEKLY_CALIBER_NOTE）。
+export function WeeklyView({ go }: { go: (v: View) => void }) {
+  const [report, setReport] = useState<WeeklyReport | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  const load = () => {
+    setLoading(true);
+    setError('');
+    void api.weeklyReport(7)
+      .then(setReport)
+      .catch((e) => setError(e instanceof Error ? e.message : '听歌周报加载失败'))
+      .finally(() => setLoading(false));
+  };
+  useEffect(load, []);
+
+  const topSongs: Song[] = (report?.top_songs ?? []).map((s) => ({
+    id: s.hash, name: s.name, artist: s.artist, album: s.album,
+    cover: s.cover, duration: s.duration, source: s.source || 'kugou', extra: s.extra,
+  }));
+  const maxArtistPlays = Math.max(1, ...(report?.top_artists ?? []).map((a) => a.plays));
+  const dailyMap = new Map((report?.daily ?? []).map((d) => [d.date, d.plays]));
+  const dates = weeklyDateSeries(report?.days ?? 7, new Date());
+  const maxDaily = Math.max(1, ...dates.map((d) => dailyMap.get(d) ?? 0));
+
+  return (
+    <div className="view">
+      <h1>听歌周报</h1>
+      <p className="hint small">{WEEKLY_CALIBER_NOTE}</p>
+      <button className="btn" onClick={() => { void (async () => {
+        try {
+          const monthly = await api.weeklyReport(30);
+          const canvas = document.createElement('canvas');
+          drawMonthlyReport(canvas, monthly);
+          const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, 'image/png'));
+          if (!blob) throw new Error('月报图生成失败');
+          const { path } = await api.savePosterPng(blob, 'lyrova-monthly-report.png');
+          setError(`月报分享图已保存到 ${path}`);
+        } catch (e) { setError(e instanceof Error ? e.message : '月报生成失败'); }
+      })(); }}>生成听歌月报分享图（30 天）</button>
+      {loading && <p className="hint">加载中…</p>}
+      {error && (
+        <p className="error">
+          {error}{' '}
+          <button className="btn ghost sm" onClick={load}>重试</button>
+        </p>
+      )}
+      {report && !loading && report.total_plays === 0 && (
+        <p className="hint">最近 7 天还没有播放记录，播几首歌再来看周报。</p>
+      )}
+      {report && report.total_plays > 0 && (
+        <>
+          <div className="weekly-cards">
+            <div className="weekly-card">
+              <strong>{report.total_plays}</strong>
+              <span>播放次数</span>
+            </div>
+            <div className="weekly-card">
+              <strong>{report.distinct_songs}</strong>
+              <span>听过的歌</span>
+            </div>
+            <div className="weekly-card">
+              <strong>{report.distinct_artists}</strong>
+              <span>听过的歌手</span>
+            </div>
+            <div className="weekly-card">
+              <strong>{formatEstimatedDuration(report.estimated_seconds)}</strong>
+              <span>估算时长（按全长）</span>
+            </div>
+          </div>
+
+          <h2>每天听了多少次</h2>
+          <div className="weekly-daily">
+            {dates.map((date) => {
+              const plays = dailyMap.get(date) ?? 0;
+              return (
+                <div key={date} className="weekly-day" title={`${date}：${plays} 次`}>
+                  <span className="weekly-day-count">{plays || ''}</span>
+                  <span
+                    className="weekly-day-bar"
+                    style={{ height: `${Math.max(4, (plays / maxDaily) * 72)}px` }}
+                  />
+                  <span className="weekly-day-label">{date.slice(5)}</span>
+                </div>
+              );
+            })}
+          </div>
+
+          <h2>常听歌手</h2>
+          {report.top_artists.length === 0 && <p className="hint">暂无歌手数据。</p>}
+          {report.top_artists.map((a) => (
+            <div key={a.artist} className="weekly-artist-row">
+              <span className="weekly-artist-name">{a.artist}</span>
+              <span className="weekly-artist-bar">
+                <i style={{ width: `${(a.plays / maxArtistPlays) * 100}%` }} />
+              </span>
+              <span className="hint small">{a.plays} 次 · {a.songs} 首</span>
+            </div>
+          ))}
+
+          <h2>常听歌曲</h2>
+          {topSongs.map((s, i) => (
+            <div key={s.id + i}>
+              <SongRow song={s} index={i} queue={topSongs} onArtist={(song) => goArtist(go, song)} onSimilar={(song) => goSimilar(go, song)} />
+              <span className="hint small" style={{ marginLeft: 44 }}>
+                最近 7 天播了 {report.top_songs[i].plays} 次
+              </span>
+            </div>
+          ))}
+        </>
+      )}
     </div>
   );
 }
@@ -908,20 +1168,356 @@ function LyricFontSelect({ value, customFonts, onChange }: {
   onChange: (font: string) => void;
 }) {
   return (
-    <select value={value} onChange={(e) => onChange(e.target.value)}>
-      <optgroup label="系统字体">
-        {DL_FONTS.map((f) => (
-          <option key={f.id} value={f.id}>{f.label}</option>
-        ))}
-      </optgroup>
-      {customFonts.length > 0 && (
-        <optgroup label="自定义导入">
-          {customFonts.map((f) => (
-            <option key={f.id} value={`custom:${f.id}`}>{f.name}</option>
+    <>
+      <select value={value} onChange={(e) => onChange(e.target.value)}>
+        <optgroup label="系统字体">
+          {DL_FONTS.map((f) => (
+            <option key={f.id} value={f.id}>{f.label}</option>
           ))}
         </optgroup>
+        {customFonts.length > 0 && (
+          <optgroup label="自定义导入">
+            {customFonts.map((f) => (
+              <option key={f.id} value={`custom:${f.id}`}>{f.name}</option>
+            ))}
+          </optgroup>
+        )}
+      </select>
+      {/* 实时预览：选哪个字体，样字就用哪个字体渲染。 */}
+      <span
+        className="lyric-font-preview"
+        style={{ fontFamily: dlFontFamily(value) }}
+        title="字体预览"
+      >
+        {FONT_PREVIEW_SAMPLE}
+      </span>
+    </>
+  );
+}
+
+// ---- 备份文件（歌曲记忆 / 搜索历史）：无云服务器的等效方案 ----
+// Lyrova 没有云服务器，不做也不假装自动跨设备同步；换设备靠
+// 导出 JSON 文件、到另一台导入合并。格式带 app/kind/version，
+// 导入时逐项校验，格式不对明说哪不对，不静默吞。
+
+export interface SongMemoryBackupEntry { hash: string; config: Record<string, unknown> }
+
+export function buildSongMemoryBackup(entries: SongMemoryBackupEntry[]): string {
+  return JSON.stringify({
+    app: 'Lyrova', kind: 'song-memory', version: 1,
+    exported_at: new Date().toISOString(), entries,
+  }, null, 2);
+}
+
+export function parseSongMemoryBackup(text: string): SongMemoryBackupEntry[] {
+  let raw: unknown;
+  try { raw = JSON.parse(text); } catch { throw new Error('导入失败：这不是合法的 JSON 文件。'); }
+  const list: unknown = Array.isArray(raw)
+    ? raw
+    : (raw && typeof raw === 'object' ? (raw as Record<string, unknown>).entries : undefined);
+  if (!Array.isArray(list)) {
+    throw new Error('导入失败：找不到 entries 列表，这不像 Lyrova 导出的歌曲记忆备份。');
+  }
+  if (!Array.isArray(raw)) {
+    const head = raw as Record<string, unknown>;
+    if (head.kind !== undefined && head.kind !== 'song-memory') {
+      throw new Error(`导入失败：这是「${String(head.kind)}」备份，不是歌曲记忆备份。`);
+    }
+    if (typeof head.version === 'number' && head.version > 1) {
+      throw new Error(`导入失败：备份版本 v${head.version} 比当前应用新，先升级 Lyrova 再导入。`);
+    }
+  }
+  if (list.length > 5000) throw new Error(`导入失败：备份里有 ${list.length} 条，超过上限 5000 条。`);
+  const byHash = new Map<string, SongMemoryBackupEntry>();
+  list.forEach((item, i) => {
+    const e = item as Record<string, unknown> | null;
+    if (!e || typeof e !== 'object' || typeof e.hash !== 'string' || !e.hash.trim() || e.hash.length > 200) {
+      throw new Error(`导入失败：第 ${i + 1} 条缺有效的歌曲 hash。`);
+    }
+    if (!e.config || typeof e.config !== 'object' || Array.isArray(e.config)) {
+      throw new Error(`导入失败：第 ${i + 1} 条（${e.hash}）的 config 不是对象。`);
+    }
+    byHash.set(e.hash, { hash: e.hash, config: e.config as Record<string, unknown> });
+  });
+  if (byHash.size === 0) throw new Error('导入失败：备份里一条歌曲记忆都没有。');
+  return [...byHash.values()];
+}
+
+export function buildSearchHistoryBackup(items: string[]): string {
+  return JSON.stringify({
+    app: 'Lyrova', kind: 'search-history', version: 1,
+    exported_at: new Date().toISOString(), items,
+  }, null, 2);
+}
+
+export function parseSearchHistoryBackup(text: string): string[] {
+  let raw: unknown;
+  try { raw = JSON.parse(text); } catch { throw new Error('导入失败：这不是合法的 JSON 文件。'); }
+  const list: unknown = Array.isArray(raw)
+    ? raw
+    : (raw && typeof raw === 'object' ? (raw as Record<string, unknown>).items : undefined);
+  if (!Array.isArray(list)) {
+    throw new Error('导入失败：找不到 items 列表，这不像 Lyrova 导出的搜索历史备份。');
+  }
+  if (!Array.isArray(raw)) {
+    const head = raw as Record<string, unknown>;
+    if (head.kind !== undefined && head.kind !== 'search-history') {
+      throw new Error(`导入失败：这是「${String(head.kind)}」备份，不是搜索历史备份。`);
+    }
+    if (typeof head.version === 'number' && head.version > 1) {
+      throw new Error(`导入失败：备份版本 v${head.version} 比当前应用新，先升级 Lyrova 再导入。`);
+    }
+  }
+  const out: string[] = [];
+  list.forEach((item, i) => {
+    if (typeof item !== 'string') throw new Error(`导入失败：第 ${i + 1} 条搜索词不是文字。`);
+    const q = item.trim();
+    if (q && q.length <= 200 && !out.includes(q)) out.push(q);
+  });
+  if (out.length === 0) throw new Error('导入失败：备份里一条搜索词都没有。');
+  return out;
+}
+
+// 合并去重：本机现有在前（保持本机最近顺序），导入里没有的
+// 按导入顺序接在后面；上限 50 与 sidecar 存储口径一致。
+export function mergeSearchHistory(current: string[], imported: string[], limit = 50): string[] {
+  const out: string[] = [];
+  for (const q of [...current, ...imported]) {
+    const t = q.trim();
+    if (t && !out.includes(t)) out.push(t);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+// 缓存容量水位（583）：体积与数量两个比例取高者，
+// >=100% 满、>=85% 接近满。上限为 0（不限/未设）不报满。
+export function cacheCapacity(cache: CacheStatus): { ratio: number; level: 'ok' | 'near' | 'full' } {
+  const byteRatio = cache.max_bytes > 0 ? cache.bytes / cache.max_bytes : 0;
+  const countRatio = cache.max_count > 0 ? cache.count / cache.max_count : 0;
+  const ratio = Math.max(byteRatio, countRatio);
+  return { ratio, level: ratio >= 1 ? 'full' : ratio >= 0.85 ? 'near' : 'ok' };
+}
+
+function downloadTextFile(filename: string, text: string) {
+  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function copyText(text: string): Promise<void> {
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(text);
+    return;
+  }
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  document.body.appendChild(ta);
+  ta.select();
+  const ok = document.execCommand('copy');
+  ta.remove();
+  if (!ok) throw new Error('复制失败，请改用「下载 JSON」。');
+}
+
+// 歌曲记忆能枚举到的 hash：sidecar 没有「列全部/删全部」接口
+// （只有按 hash 读/存），只能从播放历史（最近 500）+收藏+
+// 已缓存里收集 hash 逐个探。没出现在这三处的歌枚举不到，
+// 导出/清除覆盖不到——界面上明说，不假装全量。
+async function collectSongMemoryEntries(): Promise<{ entries: SongMemoryBackupEntry[]; probed: number }> {
+  const { entries } = await api.songMemoryAll();
+  return { entries, probed: entries.length };
+}
+
+function SongMemoryManage() {
+  const [busy, setBusy] = useState('');
+  const [msg, setMsg] = useState('');
+  const [paste, setPaste] = useState('');
+  const [showPaste, setShowPaste] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
+
+  const exportBackup = async (mode: 'download' | 'copy') => {
+    setBusy('export'); setMsg('');
+    try {
+      const { entries } = await collectSongMemoryEntries();
+      if (entries.length === 0) {
+        setMsg(`还没有歌曲记忆记录，没有可导出的。`);
+        return;
+      }
+      const text = buildSongMemoryBackup(entries);
+      if (mode === 'download') downloadTextFile('lyrova-song-memory.json', text);
+      else await copyText(text);
+      setMsg(`已${mode === 'download' ? '下载' : '复制'} ${entries.length} 首歌的全部歌曲记忆备份。全屏背景图片文件不在备份内，换设备要重新上传。`);
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : '导出失败');
+    } finally { setBusy(''); }
+  };
+
+  const importBackup = async (text: string) => {
+    setBusy('import'); setMsg('');
+    try {
+      const entries = parseSongMemoryBackup(text);
+      let ok = 0;
+      const failed: string[] = [];
+      for (const e of entries) {
+        try {
+          // 归一化后再存：非法字段回默认、已删版式回退，不把脏数据写进库。
+          await api.saveSongMemory(e.hash, normalizeSongMemory(e.config));
+          ok++;
+        } catch { failed.push(e.hash); }
+      }
+      setMsg(`导入完成：恢复 ${ok} 首${failed.length ? `，${failed.length} 首保存失败` : ''}。同 hash 的旧记录已被备份覆盖；全屏背景图片不在备份里，缺图时重新上传即可。`);
+      setPaste(''); setShowPaste(false);
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : '导入失败');
+    } finally { setBusy(''); }
+  };
+
+  const clearAll = async () => {
+    if (!confirmClear) { setConfirmClear(true); return; }
+    setConfirmClear(false);
+    setBusy('clear'); setMsg('');
+    try {
+      const { deleted } = await api.clearSongMemoryAll();
+      setMsg(deleted === 0 ? '没有歌曲记忆记录，无可清除。' : `已批量清除全部 ${deleted} 首的歌曲记忆。`);
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : '清除失败');
+    } finally { setBusy(''); }
+  };
+
+  return (
+    <>
+      <div className="setting-row backup-row">
+        <label>备份管理</label>
+        <button className="btn sm ghost" disabled={!!busy} onClick={() => void exportBackup('download')}>
+          {busy === 'export' ? '导出中…' : '导出 JSON 备份'}
+        </button>
+        <button className="btn sm ghost" disabled={!!busy} onClick={() => void exportBackup('copy')}>复制 JSON</button>
+        <label className="btn sm ghost backup-file-btn">
+          导入 JSON 恢复
+          <input
+            type="file" accept=".json,application/json" hidden disabled={!!busy}
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = '';
+              if (f) void f.text().then(importBackup).catch(() => setMsg('读文件失败，换个文件试试。'));
+            }}
+          />
+        </label>
+        <button className="btn sm ghost" disabled={!!busy} onClick={() => setShowPaste(!showPaste)}>粘贴导入</button>
+        <button className="btn sm danger" disabled={!!busy} onClick={() => void clearAll()}>
+          {busy === 'clear' ? '清除中…' : confirmClear ? '确认清除全部？再点一次' : '批量清除全部'}
+        </button>
+      </div>
+      {showPaste && (
+        <div className="setting-row backup-row">
+          <label>粘贴备份</label>
+          <textarea
+            className="backup-paste" value={paste} rows={4}
+            placeholder="把复制的歌曲记忆 JSON 粘贴到这里"
+            onChange={(e) => setPaste(e.target.value)}
+          />
+          <button className="btn sm" disabled={!!busy || !paste.trim()} onClick={() => void importBackup(paste)}>
+            导入恢复
+          </button>
+        </div>
       )}
-    </select>
+      <p className="hint">
+        导出包含全部歌曲记忆；清除会删掉全部记录，之后每首歌跟随全局/默认。
+      </p>
+      {msg && <p className="hint backup-msg">{msg}</p>}
+    </>
+  );
+}
+
+function SearchHistoryBackup() {
+  const [busy, setBusy] = useState('');
+  const [msg, setMsg] = useState('');
+  const [paste, setPaste] = useState('');
+  const [showPaste, setShowPaste] = useState(false);
+
+  const exportBackup = async (mode: 'download' | 'copy') => {
+    setBusy('export'); setMsg('');
+    try {
+      const { items } = await api.searchHistory();
+      if (items.length === 0) { setMsg('本机还没有搜索历史，没有可导出的。'); return; }
+      const text = buildSearchHistoryBackup(items);
+      if (mode === 'download') downloadTextFile('lyrova-search-history.json', text);
+      else await copyText(text);
+      setMsg(`已${mode === 'download' ? '下载' : '复制'} ${items.length} 条搜索历史。把文件带到另一台设备，在那里导入即可合并。`);
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : '导出失败');
+    } finally { setBusy(''); }
+  };
+
+  const importBackup = async (text: string) => {
+    setBusy('import'); setMsg('');
+    try {
+      const imported = parseSearchHistoryBackup(text);
+      const { items: current } = await api.searchHistory();
+      const merged = mergeSearchHistory(current, imported);
+      const added = merged.filter((q) => !current.includes(q));
+      // sidecar 按写入时间排最近在前：逆序写入，合并后的
+      // 第一条最后写、排最前，顺序不乱。只写新增的，不动旧的。
+      const base = await sidecarBase();
+      for (const q of [...added].reverse()) {
+        const res = await fetch(`${base}/api/search-history`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ q }),
+        });
+        if (!res.ok) throw new Error(`写入搜索词「${q}」失败（HTTP ${res.status}），已写入的保留，可重试导入。`);
+      }
+      setMsg(`导入完成：备份 ${imported.length} 条，与本机合并去重后共 ${merged.length} 条（新增 ${added.length} 条，搜索页显示最近 20 条）。`);
+      setPaste(''); setShowPaste(false);
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : '导入失败');
+    } finally { setBusy(''); }
+  };
+
+  return (
+    <section className="setting-block">
+      <h2>搜索历史备份</h2>
+      <p className="hint">
+        Lyrova 没有云服务器，搜索历史不会自动跨设备同步——这里不假装云同步。
+        换设备时在本机导出备份文件，带到另一台导入，会和那台的搜索历史合并去重。
+      </p>
+      <div className="setting-row backup-row">
+        <label>备份文件</label>
+        <button className="btn sm ghost" disabled={!!busy} onClick={() => void exportBackup('download')}>
+          {busy === 'export' ? '导出中…' : '导出备份文件'}
+        </button>
+        <button className="btn sm ghost" disabled={!!busy} onClick={() => void exportBackup('copy')}>复制 JSON</button>
+        <label className="btn sm ghost backup-file-btn">
+          导入备份合并
+          <input
+            type="file" accept=".json,application/json" hidden disabled={!!busy}
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = '';
+              if (f) void f.text().then(importBackup).catch(() => setMsg('读文件失败，换个文件试试。'));
+            }}
+          />
+        </label>
+        <button className="btn sm ghost" disabled={!!busy} onClick={() => setShowPaste(!showPaste)}>粘贴导入</button>
+      </div>
+      {showPaste && (
+        <div className="setting-row backup-row">
+          <label>粘贴备份</label>
+          <textarea
+            className="backup-paste" value={paste} rows={4}
+            placeholder="把复制的搜索历史 JSON 粘贴到这里"
+            onChange={(e) => setPaste(e.target.value)}
+          />
+          <button className="btn sm" disabled={!!busy || !paste.trim()} onClick={() => void importBackup(paste)}>
+            导入合并
+          </button>
+        </div>
+      )}
+      {msg && <p className="hint backup-msg">{msg}</p>}
+    </section>
   );
 }
 
@@ -934,6 +1530,27 @@ const FONT_DOWNLOADS = [
 
 function CustomFontImport({ p }: { p: ReturnType<typeof usePlayerSettings> }) {
   const [err, setErr] = useState('');
+  const [downloading, setDownloading] = useState('');
+  const [fontMsg, setFontMsg] = useState('');
+  // 一键下载安装：fetch 官方直链转 File，走现有 importCustomFont
+  // 导入注册（与手动导入同一条路）。失败原样报原因，不假装装好。
+  const installOpenFont = async (id: string) => {
+    const entry = OPEN_FONT_DOWNLOADS.find((f) => f.id === id);
+    if (!entry || downloading) return;
+    if (p.customFonts.some((f) => f.name === entry.filename.replace(/\.[^.]+$/, ''))) {
+      setFontMsg(`${entry.label}已经导入过了，在字体下拉的「自定义导入」里选它即可。`);
+      return;
+    }
+    setDownloading(id); setErr(''); setFontMsg(`正在下载${entry.label}（${entry.sizeLabel}），下完自动导入…`);
+    try {
+      const file = await downloadOpenFont(entry);
+      await p.importCustomFont(file);
+      setFontMsg(`${entry.label}已下载并导入，在字体下拉的「自定义导入」里选它即可。`);
+    } catch (ex) {
+      setFontMsg('');
+      setErr(ex instanceof Error ? ex.message : String(ex));
+    } finally { setDownloading(''); }
+  };
   const openDownload = async (url: string) => {
     try {
       const { invoke } = await import('@tauri-apps/api/core');
@@ -962,6 +1579,19 @@ function CustomFontImport({ p }: { p: ReturnType<typeof usePlayerSettings> }) {
         />
         <span>ttf/otf/woff/woff2/ttc，上限 50MB，存数据目录</span>
       </div>
+      <div className="setting-row backup-row">
+        <label>一键安装</label>
+        {OPEN_FONT_DOWNLOADS.map((f) => (
+          <button
+            key={f.id} className="btn sm ghost" disabled={!!downloading}
+            title={`${f.label}（${f.license}，${f.sizeLabel}），点一下下载并自动导入`}
+            onClick={() => void installOpenFont(f.id)}
+          >
+            {downloading === f.id ? `下载${f.label}中…` : `下载安装${f.label}`}
+          </button>
+        ))}
+        <span>开源字体（SIL OFL），下完自动导入注册</span>
+      </div>
       <div className="setting-row">
         <label>字体下载</label>
         {FONT_DOWNLOADS.map((d) => (
@@ -969,8 +1599,9 @@ function CustomFontImport({ p }: { p: ReturnType<typeof usePlayerSettings> }) {
             {d.label}
           </button>
         ))}
-        <span>下载字体文件后在上面导入</span>
+        <span>一键下载失败时，点官网链接用浏览器下载后在上面手动导入</span>
       </div>
+      {fontMsg && <p className="hint backup-msg">{fontMsg}</p>}
       {err && <p className="hint">{err}</p>}
       {p.customFonts.map((f) => (
         <div className="setting-row" key={f.id}>
@@ -988,7 +1619,20 @@ export const SettingsView = memo(function SettingsView() {
   const [settings, setSettings] = useState<Record<string, string>>({});
   const [downloadDirErr, setDownloadDirErr] = useState('');
   const [cache, setCache] = useState<CacheStatus | null>(null);
+  const [cacheDismissed, setCacheDismissed] = useState(false);
+  const [cacheCleaning, setCacheCleaning] = useState(false);
+  const [cacheMsg, setCacheMsg] = useState('');
   const [msg, setMsg] = useState('');
+  const [monitors, setMonitors] = useState<MonitorInfoLike[]>([]);
+  const refreshMonitors = () => {
+    void (async () => {
+      try {
+        const { invoke } = await import('@tauri-apps/api/core');
+        setMonitors(await invoke<MonitorInfoLike[]>('list_monitors'));
+      } catch { setMonitors([]); }
+    })();
+  };
+  useEffect(refreshMonitors, []);
   const [qualities, setQualities] = useState<{ value: string; label: string; vip?: boolean }[]>([]);
   const [allQualities, setAllQualities] = useState<{ value: string; label: string; vip?: boolean }[]>([]);
 
@@ -1023,6 +1667,38 @@ export const SettingsView = memo(function SettingsView() {
     }
   };
 
+  // 一键清理旧缓存（583）：按最久没播顺序删，直到体积与数量
+  // 都降到上限 70% 以下；删不动的（正播着被占用等）计数报明。
+  const cleanOldCache = async () => {
+    if (!cache || cacheCleaning) return;
+    setCacheCleaning(true); setCacheMsg('');
+    try {
+      const { items } = await api.cacheList();
+      const oldest = [...items].sort((a, b) =>
+        (a.last_played_at || a.downloaded_at) - (b.last_played_at || b.downloaded_at));
+      let bytes = cache.bytes;
+      let count = cache.count;
+      const byteTarget = cache.max_bytes > 0 ? cache.max_bytes * 0.7 : 0;
+      const countTarget = cache.max_count > 0 ? cache.max_count * 0.7 : 0;
+      let deleted = 0;
+      let failed = 0;
+      for (const item of oldest) {
+        if (bytes <= byteTarget && count <= countTarget) break;
+        try {
+          await api.deleteCacheItem(item.hash);
+          bytes -= item.size; count--; deleted++;
+        } catch { failed++; }
+      }
+      setCacheMsg(deleted === 0 && failed === 0
+        ? '没有可清理的旧缓存。'
+        : `已清理最久没播的 ${deleted} 首旧缓存${failed ? `，${failed} 首删不动（可能正播着）` : ''}。`);
+      refresh();
+    } catch (e) {
+      setCacheMsg(e instanceof Error ? e.message : '清理旧缓存失败');
+    } finally { setCacheCleaning(false); }
+  };
+  const cacheCap = cache ? cacheCapacity(cache) : null;
+
   return (
     <div className="view">
       <h1>设置</h1>
@@ -1047,8 +1723,15 @@ export const SettingsView = memo(function SettingsView() {
               e.target.value = '';
             }} />
         </div>
+        <div className="setting-row">
+          <label>背景暗遮罩</label>
+          <input type="range" min={0} max={80} step={5} value={p.appThemeBgShade}
+            onChange={(e) => p.setAppThemeBgShade(Number(e.target.value))} />
+          <span className="hint">{p.appThemeBgShade}%</span>
+        </div>
         <p className="hint">
           自定义上传图片或视频作主界面背景，界面半透明叠在上面，视频循环静音播放；
+          背景太亮看不清字就把暗遮罩调大。
           文件存数据目录（D 盘），上限 200MB。{p.appThemeBgName ? `当前背景：${p.appThemeBgName}` : '还没上传背景。'}
         </p>
       </section>
@@ -1098,7 +1781,38 @@ export const SettingsView = memo(function SettingsView() {
           调好自动存，下次播这首直接按记好的效果播；没记过的歌用全局设置。
           关闭后不套用也不记录，全局设置照常。
         </p>
+        <div className="setting-row">
+          <label>全局模式</label>
+          <button
+            className="btn"
+            onClick={() => p.setGlobalMode(!p.globalMode)}
+          >
+            {p.globalMode ? '已开启，点击关闭' : '已关闭，点击开启'}
+          </button>
+        </div>
+        <p className="hint">
+          开启后，当前选定的版式、装饰、背景等整套变成全局，所有歌都用这套，
+          不再被每首歌的歌曲记忆覆盖，之后调整也只改全局；歌曲记忆记录保留不删，
+          关闭全局模式后恢复按歌套用。全屏顶栏「更多」里也能开关。
+        </p>
+        <div className="setting-row">
+          <label>新歌自动推荐版式</label>
+          <button
+            className="btn"
+            onClick={() => p.setAutoRecommendLayout(!p.autoRecommendLayout)}
+          >
+            {p.autoRecommendLayout ? '已开启，点击关闭' : '已关闭，点击开启'}
+          </button>
+        </div>
+        <p className="hint">
+          第一次播的歌按曲风自动套一个版式（古风→落花化蝶、英文歌→深空掠影、
+          燃系摇滚→光河逐字加星河滚烫装饰、长时长慢歌→雨落成诗），全屏会短暂提示，
+          推荐结果记进这首歌的歌曲记忆；之后你手动改版式以手动为准，不再自动覆盖。
+          拿不准的歌不乱套，照常用全局版式。需要歌曲记忆开启才生效。
+        </p>
+        <SongMemoryManage />
       </section>
+      <SearchHistoryBackup />
       <section className="setting-block">
         <h2>音质</h2>
         <select value={currentQuality} onChange={(e) => void save({ quality: e.target.value })}>
@@ -1108,6 +1822,17 @@ export const SettingsView = memo(function SettingsView() {
           ))}
         </select>
         <p className="hint">只列服务端真实有的四档：标准 128k、高品质 320k、无损、Hi-Res。实际拿到什么以播放条显示为准，取不到所选档位时自动回退（可能返回更高音质）。</p>
+        <div className="setting-row">
+          <label>弱网自动降音质</label>
+          <button className="btn" onClick={() => p.setQualityNetworkAuto(!p.qualityNetworkAuto)}>
+            {p.qualityNetworkAuto ? '已开启，点击关闭' : '已关闭，点击开启'}
+          </button>
+        </div>
+        <p className="hint">
+          网络差时自动把取链档位降下来少卡顿（2G/省流→标准，3G→高品质，带宽低→无损封顶），
+          只降这一次播放，不改你选的档位和歌曲记忆；网络恢复后下一首自动回所选档。
+          播放条左边实际音质会如实显示降后的档。读不到网络状态时不降。
+        </p>
       </section>
       <section className="setting-block">
         <h2>重启恢复</h2>
@@ -1129,11 +1854,43 @@ export const SettingsView = memo(function SettingsView() {
       </section>
       <section className="setting-block">
         <h2>已播缓存</h2>
-        {cache && (
-          <p className="hint">
-            已缓存 {cache.count} 首 / {formatBytes(cache.bytes)}，上限 {cache.max_count} 首 / {formatBytes(cache.max_bytes)}
-            <br />目录：{cache.dir}
-          </p>
+        {cache && cacheCap && (
+          <>
+            <p className="hint">
+              已缓存 {cache.count} 首 / {formatBytes(cache.bytes)}，上限 {cache.max_count} 首 / {formatBytes(cache.max_bytes)}
+              <br />目录：{cache.dir}
+            </p>
+            <div
+              className={`cache-capacity cache-capacity-${cacheCap.level}`}
+              role="progressbar"
+              aria-valuenow={Math.round(cacheCap.ratio * 100)}
+              aria-valuemin={0} aria-valuemax={100}
+              aria-label="缓存容量"
+            >
+              <div className="cache-capacity-fill" style={{ width: `${Math.min(100, cacheCap.ratio * 100)}%` }} />
+              <span className="cache-capacity-text">{Math.round(cacheCap.ratio * 100)}%</span>
+            </div>
+            {cacheCap.level !== 'ok' && !cacheDismissed && (
+              <div className="glass-alert-card cache-full-card" role="alert">
+                <div className="glass-alert-title">
+                  {cacheCap.level === 'full' ? '缓存已满' : '缓存接近满了'}
+                </div>
+                <p className="glass-alert-body">
+                  已用 {formatBytes(cache.bytes)} / {formatBytes(cache.max_bytes)}（{cache.count}/{cache.max_count} 首）。
+                  满了之后新歌会按最久没播的顺序自动淘汰旧缓存；也可以现在一键清理旧缓存，降到上限 70% 以下。
+                </p>
+                <div className="glass-alert-actions">
+                  <button className="btn sm" disabled={cacheCleaning} onClick={() => void cleanOldCache()}>
+                    {cacheCleaning ? '清理中…' : '一键清理旧缓存'}
+                  </button>
+                  <button className="btn sm ghost" disabled={cacheCleaning} onClick={() => setCacheDismissed(true)}>
+                    稍后
+                  </button>
+                </div>
+              </div>
+            )}
+            {cacheMsg && <p className="hint backup-msg">{cacheMsg}</p>}
+          </>
         )}
         <div className="setting-row">
           <label>数量上限（首）</label>
@@ -1259,9 +2016,73 @@ export const SettingsView = memo(function SettingsView() {
             {p.fullscreenLyricRoma ? '已开启，点击关闭' : '已关闭，点击开启'}
           </button>
         </div>
+        <div className="setting-row">
+          <label>滚轮动作</label>
+          <select
+            value={p.fullscreenWheelAction}
+            onChange={(e) => p.setFullscreenWheelAction(e.target.value as FsWheelAction)}
+          >
+            {FS_WHEEL_ACTIONS.map((a) => (
+              <option key={a.id} value={a.id}>{a.label}</option>
+            ))}
+          </select>
+        </div>
+        <p className="hint">
+          全屏歌词页滚鼠标滚轮做什么：默认关闭（和原来一样，滚轮只在音量控件上调音量）；
+          切句是下滚跳下一句、上滚跳上一句；调音量是整页滚轮调音量。
+          菜单和播放列表打开时滚轮照常滚动菜单，不劫持。
+        </p>
+        <div className="setting-row">
+          <label>合唱模式</label>
+          <button className="btn" onClick={() => p.setDuetMode(!p.duetMode)}>
+            {p.duetMode ? '已开启，点击关闭' : '已关闭，点击开启'}
+          </button>
+        </div>
+        <p className="hint">
+          双人对唱分色：当前行和下一行两种颜色交替预告；
+          歌词带「男：/女：/合：」声部标记时按标记分色，合唱句用两色混合。
+          默认关，关时全屏观感和原来完全一样；全屏顶栏「合唱」按钮也能开关。
+        </p>
         <p className="hint">
           全屏歌词的字体、颜色、字号、字间距、翻译与桌面歌词分开设置，互不影响；
           全屏页顶栏颜色圆点、「A−/A+」、「距−/距+」、「译」与这里同步。
+          歌词快慢对不齐时在全屏顶栏「歌词微调」用 −0.1/+0.1 步进（±2 秒），
+          每首歌单独记住，桌面歌词和多屏歌词同步偏移。
+        </p>
+      </section>
+      <section className="setting-block">
+        <h2>多屏歌词</h2>
+        <div className="setting-row">
+          <label>多屏歌词</label>
+          <button
+            className="btn"
+            disabled={p.multiLyricPending}
+            onClick={() => void p.setMultiLyric(!p.multiLyric)}
+          >
+            {p.multiLyricPending ? '处理中…' : p.multiLyric ? '已开启，点击关闭' : '已关闭，点击开启'}
+          </button>
+        </div>
+        <div className="setting-row">
+          <label>显示屏幕</label>
+          <select
+            value={p.multiMonitorIndex}
+            onChange={(e) => p.setMultiMonitorIndex(parseInt(e.target.value, 10))}
+          >
+            <option value={-1}>自动（第二块屏）</option>
+            {monitors.map((m) => (
+              <option key={m.index} value={m.index}>
+                {`屏幕 ${m.index + 1}${m.name ? ` · ${m.name}` : ''} · ${m.width}×${m.height}${m.primary ? '（主屏）' : ''}`}
+              </option>
+            ))}
+          </select>
+          <button className="btn sm ghost" onClick={refreshMonitors}>刷新屏幕列表</button>
+        </div>
+        <p className="hint">
+          在选定的屏幕上全屏显示歌词（当前句逐字填充 + 下一句预告 + 封面歌名），
+          跟随全屏的配色、字体、字号、合唱分色和歌词微调，与主窗口播放同步；
+          主窗口照常操作。自动选屏优先选非主屏；只有一块屏时会开在主屏上全屏，
+          盖住主窗口，关掉多屏歌词即可回来。插拔显示器后点「刷新屏幕列表」再选。
+          {monitors.length === 0 ? '当前读不到显示器列表（浏览器预览开不了多屏窗口）。' : ''}
         </p>
       </section>
       <section className="setting-block">
@@ -1282,6 +2103,21 @@ export const SettingsView = memo(function SettingsView() {
           （切歌/喜欢/随机/循环/锁定）和关闭按钮。
         </p>
         <div className="setting-row">
+          <label>同步全屏配色</label>
+          <button
+            className="btn"
+            onClick={() => p.setDlSyncFsColor(!p.dlSyncFsColor)}
+          >
+            {p.dlSyncFsColor ? '已开启，点击关闭' : '已关闭，点击开启'}
+          </button>
+        </div>
+        <p className="hint">
+          开启后桌面歌词正文/高亮色跟随全屏当前配色（切版式、改全屏双色都会跟），
+          只同步颜色，桌面样式、字号、字间距不变。手动改桌面歌词颜色（工具条色块
+          或下面设置）会自动关掉同步、以手动色为准；关掉同步恢复桌面自己记的颜色，
+          重新开启即再跟随全屏。
+        </p>
+        <div className="setting-row">
           <label>歌词翻译</label>
           <button className="btn" onClick={() => p.setDesktopLyricTranslation(!p.desktopLyricTranslation)}>
             {p.desktopLyricTranslation ? '已开启，点击关闭' : '已关闭，点击开启'}
@@ -1294,6 +2130,13 @@ export const SettingsView = memo(function SettingsView() {
           </button>
         </div>
         <div className="setting-row">
+          <label>多行模式</label>
+          <button className="btn" onClick={() => p.setDesktopLyricStyle({ multiLine: !p.desktopLyricStyle.multiLine })}>
+            {p.desktopLyricStyle.multiLine ? '已开启，点击关闭' : '已关闭，点击开启'}
+          </button>
+        </div>
+        <p className="hint">开启后桌面歌词同时显示上一句、当前句、下一句（当前句最亮，前后句小字淡显）；翻译/罗马音照常。默认关。</p>
+        <div className="setting-row">
           <label>样式</label>
           <select
             value={p.desktopLyricStyle.variant}
@@ -1304,6 +2147,42 @@ export const SettingsView = memo(function SettingsView() {
             ))}
           </select>
         </div>
+        <div className="setting-row">
+          <label>字角标</label>
+          <select
+            value={p.desktopLyricStyle.badge}
+            onChange={(e) => p.setDesktopLyricStyle({ badge: e.target.value as typeof p.desktopLyricStyle.badge })}
+          >
+            {DL_BADGES.map((b) => (
+              <option key={b.id} value={b.id}>{b.label}</option>
+            ))}
+          </select>
+        </div>
+        <p className="hint">
+          字角标是唱到的字右上角的小装饰（旧版定版形状位置不变，
+          另有薄膜微泡、远星微辉两个新角标）：
+          跟随样式为原样（星芒逐字四角星芒、樱雪诗行/月下听澜/冰晶凝霜各带角标，
+          其余样式无）；选无则全部去掉（星芒逐字其他效果不动）；
+          选具体角标则所有桌面样式都显示该角标。
+        </p>
+        <div className="setting-row">
+          <label>歌词动画</label>
+          <select
+            value={p.lyricAnim}
+            onChange={(e) => p.setLyricAnim(e.target.value as LyricAnimStyle)}
+          >
+            {LYRIC_ANIM_STYLES.map((a) => (
+              <option key={a.id} value={a.id}>{a.label}</option>
+            ))}
+          </select>
+        </div>
+        <p className="hint">
+          歌词动画桌面歌词与全屏通用：点亮（原有逐字点亮）/逐字升起/波浪律动/
+          模糊聚焦/逐字填充。作用于桌面横排样式（素心细语/双行对望）与全屏
+          普通行式版式；自带动画的版式不叠加、以版式自身为准——全屏星轨折信/
+          雨落成诗/落花化蝶/深空掠影/星团环绕/暮光旋升/潮汐星尘、竖琴诗行、漫天星词，桌面星芒逐字与竖排
+          家族保持原动画。
+        </p>
         <div className="setting-row">
           <label>字体</label>
           <LyricFontSelect value={p.desktopLyricStyle.font} customFonts={p.customFonts}
@@ -1362,7 +2241,7 @@ export const SettingsView = memo(function SettingsView() {
             className={`dl-swatch ${!dlCustomColors(p.desktopLyricStyle).highlight ? 'selected' : ''}`}
             title={`样式默认 ${DL_VARIANT_DEFAULT_COLORS[p.desktopLyricStyle.variant].highlight}`}
             style={{ background: DL_VARIANT_DEFAULT_COLORS[p.desktopLyricStyle.variant].highlight }}
-            onClick={() => p.setDesktopLyricStyle({ highlightColor: DL_DEFAULT_STYLE.highlightColor, highlightCustom: false })}
+            onClick={() => p.setDesktopLyricStyle({ highlightColor: DL_VARIANT_DEFAULT_COLORS[p.desktopLyricStyle.variant].highlight, highlightCustom: false })}
           />
           {DL_HIGHLIGHT_SWATCHES.filter((c) => c !== DL_VARIANT_DEFAULT_COLORS[p.desktopLyricStyle.variant].highlight).map((c) => (
             <button
@@ -1387,7 +2266,7 @@ export const SettingsView = memo(function SettingsView() {
         <p className="hint">
           样式、字体、字号、字间距、颜色、透明度改完即时生效，不用重开桌面歌词；字间距 0 为各样式基础字距，桌面歌词工具条「距−/距+」和「式」样式菜单也能调，与这里同步。
           正文颜色是未唱部分，高亮颜色是已唱覆盖那层；未改色时显示当前样式定版色（樱花粉/冰晶蓝等），改色后显示自定义色，点样式默认色块回定版；
-          全部样式都支持双色：正文色管未唱/次行，高亮色管已唱/当前/角标/粒子；未自定义时镭射与竖排四版保持定版配色，改了哪色哪色立即跟随，点样式默认回定版。
+          全部样式都支持双色：正文色管未唱/次行，高亮色管已唱/当前/角标/粒子；未自定义时星芒逐字与竖排四版保持定版配色，改了哪色哪色立即跟随，点样式默认回定版。
           双行/竖排的次行有译文时显示译文，没有才显示下一句。
           背景透明度 0 为全透明，调高给歌词加深色衬底。
         </p>
@@ -1411,7 +2290,8 @@ export const SettingsView = memo(function SettingsView() {
         <ShortcutSettings />
         <p className="hint">
           应用内快捷键（窗口在前时）：空格 播放/暂停 · ← 上一首 · → 下一首
-          · ↑ 音量加 · ↓ 音量减。在搜索框等输入框里打字时不触发。
+          · ↑ 音量加 · ↓ 音量减 · 全屏歌词时 L 下一个版式 / Shift+L 上一个版式。
+          在搜索框等输入框里打字时不触发。
           全屏歌词（默认 Ctrl+Alt+Shift+F）和桌面歌词（默认 Ctrl+Alt+Shift+L）是全局快捷键，
           应用内外都能开关，可在上面改绑。
         </p>
@@ -1452,12 +2332,93 @@ export const SettingsView = memo(function SettingsView() {
           ))}
         </div>
         <p className="hint">
-          10 段均衡，预设或手动滑杆，设置会保存、重启恢复。
+          10 段均衡，预设或手动滑杆。歌曲记忆开时按歌记：这首调的只记这首，切歌套各首自己的，没记过的歌用全局均衡；记忆关/全局模式改的是全局。
           平直等于关闭（不接音频处理链）；选了非平直才启用，
           播放中调整立即生效。
         </p>
       </section>
       <ModsLanSection />
+      <section className="setting-block">
+        <h2>无障碍与注音</h2>
+        <div className="setting-row">
+          <label>减少动画</label>
+          <button className="btn" onClick={() => p.setReduceMotion(!p.reduceMotion)}>
+            {p.reduceMotion ? '已开启，点击关闭' : '已关闭，点击开启'}
+          </button>
+        </div>
+        <p className="hint">
+          开启后全屏装饰动画关闭（星轨/雨丝/气泡等不再飘动，律动条静止），
+          逐字动画（升起/波浪/模糊）降级为静态点亮，桌面歌词同步降级；
+          版式本身的 CSS 动画也停。歌词填充进度照常显示。默认关。
+        </p>
+        <div className="setting-row">
+          <label>歌词字号档位</label>
+          {FONT_SIZE_TIERS.map((tier) => (
+            <button
+              key={tier.id}
+              className={`btn sm ${fontSizeTierForScale(p.fullscreenLyricFontScale) === tier.id ? '' : 'ghost'}`}
+              onClick={() => p.setFullscreenLyricFontScale(tier.scale)}
+            >
+              {tier.label} {tier.scale}%
+            </button>
+          ))}
+          <span>当前 {p.fullscreenLyricFontScale}%</span>
+        </div>
+        <p className="hint">
+          全屏歌词字号快捷档位，与上面「全屏歌词」里的字号滑杆同一设置，
+          滑杆可细调 60–160%。
+        </p>
+        <div className="setting-row">
+          <label>拼音注音</label>
+          <button className="btn" onClick={() => p.setFullscreenPinyin(!p.fullscreenPinyin)}>
+            {p.fullscreenPinyin ? '已开启，点击关闭' : '已关闭，点击开启'}
+          </button>
+        </div>
+        <p className="hint">
+          全屏歌词每个汉字上方标拼音（普通行式版式：氛围/双行大字/粒子/
+          唱片/极简；自带排版的版式不叠加）。本地字典内置 {PINYIN_DICT_SIZE} 字，
+          覆盖歌词高频字和阑珊、缱绻、旖旎这类常见生僻字；查不到的字不标注，
+          多音字取最常见读音，个别句子可能标错。全屏顶栏「拼」按钮也能开关。默认关。
+        </p>
+      </section>
+      <section className="setting-block">
+        <h2>锁屏与系统媒体</h2>
+        <p className="hint">{LOCK_SCREEN_NOTE}</p>
+        <p className="hint">
+          锁屏/音量浮层上的播放、暂停、上一首、下一首按钮可直接控制 Lyrova；
+          键盘媒体键同样可用。想在别的屏幕上看歌词，用上面「多屏歌词」；
+          贴在桌面上看，用「桌面歌词」。
+        </p>
+      </section>
+      <section className="setting-block">
+        <h2>音量与上手引导</h2>
+        <div className="setting-row">
+          <label>当前输出设备</label>
+          <span>{p.audioOutputLabel}</span>
+        </div>
+        <p className="hint">
+          音量按输出设备分别记忆：插耳机、切扬声器/蓝牙时自动恢复那台设备
+          上次的音量，声音始终跟系统默认设备走。若系统不给设备名（标签为空），
+          统一按「默认输出设备」记一份，换设备不会分开——这是拿不到设备名时的限制。
+        </p>
+        <div className="setting-row">
+          <label>新用户三步上手</label>
+          <button
+            className="btn"
+            onClick={() => {
+              void api.saveSettings({ [ONBOARDING_SETTING_KEY]: '' })
+                .catch(() => undefined)
+                .finally(() => window.dispatchEvent(new Event(ONBOARDING_EVENT)));
+            }}
+          >
+            重新看三步上手
+          </button>
+        </div>
+        <p className="hint">
+          首次启动的三步引导（登录平台/选版式装饰/快捷键）可随时跳过，
+          跳过后不再自动弹；想重看点这里。
+        </p>
+      </section>
       <section className="setting-block">
         <h2>免责声明</h2>
         <details>
@@ -1481,6 +2442,216 @@ export const SettingsView = memo(function SettingsView() {
 });
 
 // ---- 本地歌单 ----
+// 智能封面（队列第 1 批）：本地歌单没有自己的封面，用前
+// 四首歌的封面拼 2×2；只有一张就整格显示，零张显 ♪ 占位，
+// 2–3 张缺的格子用 ♪ 占位补齐。urls 已是 sidecar 代理地址。
+function LocalPlaylistCover({ urls }: { urls: string[] }) {
+  const [failed, setFailed] = useState<Set<string>>(new Set());
+  const visible = urls.filter((u) => !failed.has(u));
+  if (visible.length === 0) {
+    return <span className="lp-cover lp-cover-ph" aria-hidden="true">♪</span>;
+  }
+  if (visible.length === 1) {
+    return (
+      <span className="lp-cover" aria-hidden="true">
+        <img src={visible[0]} alt="" loading="lazy" onError={() => setFailed(new Set([visible[0]]))} />
+      </span>
+    );
+  }
+  const cells = [...visible.slice(0, 4)];
+  while (cells.length < 4) cells.push('');
+  return (
+    <span className="lp-cover lp-cover-grid" aria-hidden="true">
+      {cells.map((u, i) => (u
+        ? <img key={i} src={u} alt="" loading="lazy" onError={() => setFailed((prev) => new Set(prev).add(u))} />
+        : <span key={i} className="lp-cover-cell-ph">♪</span>))}
+    </span>
+  );
+}
+
+
+// ---- 歌单去重 / 失效检测（队列第 3 批）----
+// 去重：同歌名+歌手+时长（或同 id）判重，保留第一份，
+// 其余可逐组/一键清理。失效检测：逐首取链探活，并发 3、
+// 批间间隔限速，可取消；网络/超时判「未知」不建议删，
+// 取链失败（无版权/下架）判「失效」可清理；本地歌不探。
+function PlaylistTools({ songs, onRemoveSongs }: {
+  songs: Song[];
+  onRemoveSongs: (songs: Song[]) => Promise<void>;
+}) {
+  const [dupGroups, setDupGroups] = useState<DuplicateGroup[] | null>(null);
+  const [probe, setProbe] = useState<{
+    running: boolean;
+    done: number;
+    total: number;
+    results: { song: Song; verdict: ProbeVerdict; message: string }[];
+  } | null>(null);
+  const probeCancelRef = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+
+  const runDedupe = () => {
+    setMsg('');
+    setDupGroups(findDuplicates(songs));
+  };
+
+  // 去重清理防误删：后端按 hash 删，若重复份与保留份
+  // 同 id（主键保证实际不会发生），删重复会连保留份
+  // 一起删，这里先把保留份 id 剔出清理名单。
+  const cleanDuplicates = (targets: Song[], label: string) => {
+    const keepIds = new Set((dupGroups ?? []).map((g) => g.keep.id));
+    void cleanSongs(targets.filter((t) => !keepIds.has(t.id)), label);
+  };
+
+  const cleanSongs = async (targets: Song[], label: string) => {
+    if (busy || targets.length === 0) return;
+    if (!window.confirm(`${label}共 ${targets.length} 首，确定从歌单移除？歌曲本身不受影响。`)) return;
+    setBusy(true);
+    try {
+      await onRemoveSongs(targets);
+      setMsg(`已移除 ${targets.length} 首。`);
+      setDupGroups(null);
+      setProbe(null);
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : '清理失败');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runProbe = async () => {
+    if (probe?.running) return;
+    probeCancelRef.current = false;
+    setMsg('');
+    const targets = songs;
+    setProbe({ running: true, done: 0, total: targets.length, results: [] });
+    const results: { song: Song; verdict: ProbeVerdict; message: string }[] = [];
+    for (const batch of probeBatches(targets)) {
+      if (probeCancelRef.current) break;
+      await Promise.all(batch.map(async (song) => {
+        if (isLocalSong(song)) {
+          results.push({ song, verdict: 'local', message: '本地歌曲，不探活' });
+          return;
+        }
+        try {
+          await api.songUrl(song, 'standard');
+          results.push({ song, verdict: 'ok', message: '取链正常' });
+        } catch (e) {
+          const message = e instanceof Error ? e.message : '取链失败';
+          results.push({ song, verdict: classifyProbeError(message), message });
+        }
+      }));
+      setProbe({
+        running: true, done: results.length, total: targets.length,
+        results: [...results],
+      });
+      // 限速：批间停一停，不打爆平台接口。
+      await new Promise((r) => setTimeout(r, PROBE_BATCH_DELAY_MS));
+    }
+    setProbe({
+      running: false, done: results.length, total: targets.length,
+      results: [...results],
+    });
+    if (probeCancelRef.current) setMsg('失效检测已取消，下面是已检测部分的结果。');
+  };
+
+  const dead = probe?.results.filter((r) => r.verdict === 'dead') ?? [];
+  const unknown = probe?.results.filter((r) => r.verdict === 'unknown') ?? [];
+  const okCount = probe?.results.filter((r) => r.verdict === 'ok' || r.verdict === 'local').length ?? 0;
+  const dupCount = dupGroups?.reduce((n, g) => n + g.duplicates.length, 0) ?? 0;
+
+  return (
+    <div className="playlist-tools">
+      <div className="history-actions">
+        <button className="btn ghost" disabled={busy || songs.length === 0} onClick={runDedupe}>
+          去重检测
+        </button>
+        <button
+          className="btn ghost"
+          disabled={busy || songs.length === 0 || probe?.running}
+          onClick={() => void runProbe()}
+        >
+          {probe?.running ? `失效检测中 ${probe.done}/${probe.total}…` : '失效检测'}
+        </button>
+        {probe?.running && (
+          <button className="btn ghost" onClick={() => { probeCancelRef.current = true; }}>
+            取消检测
+          </button>
+        )}
+      </div>
+      {msg && <p className="hint">{msg}</p>}
+      {dupGroups !== null && (
+        <div className="playlist-tools-panel">
+          {dupGroups.length === 0
+            ? <p className="hint">没有重复歌曲（按同歌名+歌手+时长判定）。</p>
+            : (
+              <>
+                <p className="hint">
+                  找到 {dupGroups.length} 组重复、共 {dupCount} 首多余（每组保留第一份）：
+                </p>
+                {dupGroups.map((g) => (
+                  <div key={g.key} className="playlist-tools-row">
+                    <span>
+                      《{g.keep.name}》{g.keep.artist ? ` · ${g.keep.artist}` : ''}
+                      {g.keep.duration ? ` · ${formatDuration(g.keep.duration)}` : ''}
+                      {' '}× {g.duplicates.length + 1}
+                    </span>
+                    <button
+                      className="btn ghost sm" disabled={busy}
+                      onClick={() => cleanDuplicates(g.duplicates, `移除《${g.keep.name}》的重复`)}
+                    >
+                      移除重复 {g.duplicates.length} 首
+                    </button>
+                  </div>
+                ))}
+                <button
+                  className="btn" disabled={busy}
+                  onClick={() => cleanDuplicates(
+                    dupGroups.flatMap((g) => g.duplicates), '一键清理全部重复')}
+                >
+                  一键清理全部重复（{dupCount} 首）
+                </button>
+              </>
+            )}
+        </div>
+      )}
+      {probe && !probe.running && (
+        <div className="playlist-tools-panel">
+          <p className="hint">
+            检测完成 {probe.done}/{probe.total}：正常 {okCount} 首、
+            失效 {dead.length} 首、未知 {unknown.length} 首
+            （未知多为网络/超时，不建议据此删歌）。
+          </p>
+          {dead.map((r, i) => (
+            <div key={`dead-${r.song.id}-${i}`} className="playlist-tools-row">
+              <span>《{r.song.name}》{r.song.artist ? ` · ${r.song.artist}` : ''} — {r.message}</span>
+              <button
+                className="btn ghost sm" disabled={busy}
+                onClick={() => void cleanSongs([r.song], `移除失效歌曲《${r.song.name}》`)}
+              >
+                移除
+              </button>
+            </div>
+          ))}
+          {unknown.map((r, i) => (
+            <div key={`unknown-${r.song.id}-${i}`} className="playlist-tools-row">
+              <span>《{r.song.name}》{r.song.artist ? ` · ${r.song.artist}` : ''} — 未知：{r.message}</span>
+            </div>
+          ))}
+          {dead.length > 0 && (
+            <button
+              className="btn" disabled={busy}
+              onClick={() => void cleanSongs(dead.map((r) => r.song), '一键清理全部失效歌曲')}
+            >
+              一键清理全部失效（{dead.length} 首）
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function LocalPlaylistsView({ go }: { go: (v: View) => void }) {
   const p = usePlayer();
   const disliked = useDisliked();
@@ -1498,9 +2669,30 @@ export function LocalPlaylistsView({ go }: { go: (v: View) => void }) {
   const [importLists, setImportLists] = useState<Record<string, Playlist[]>>({});
   const [importErrors, setImportErrors] = useState<Record<string, string>>({});
   const [importMsg, setImportMsg] = useState('');
+  const [importTarget, setImportTarget] = useState(''); // ''=新建，否则合并进已有本地歌单 id
+  // 智能封面：歌单 id -> 前四首歌封面的代理地址（2×2 拼图）。
+  const [covers, setCovers] = useState<Record<string, string[]>>({});
+  const [coverPickOpen, setCoverPickOpen] = useState(false);
+  const [coverPick, setCoverPick] = useState<string[]>([]);
 
   const loadList = async () => {
-    setPlaylists(await api.localPlaylists());
+    const list = await api.localPlaylists();
+    setPlaylists(list);
+    // 并行取每个歌单的歌曲算封面；单个失败只影响它自己
+    // 的封面（显占位），不拖垮列表。
+    void Promise.all(list.map(async (pl) => {
+      try {
+        const items = await api.localPlaylistItems(pl.id);
+        const urls = await Promise.all(
+          pickPlaylistCovers(items, 4, parsePlaylistCoverSelection(
+            typeof localStorage !== 'undefined' ? localStorage.getItem(playlistCoverSelectionKey(pl.id)) : null,
+          )).map((c) => api.coverUrl(c)),
+        );
+        return [pl.id, urls] as const;
+      } catch {
+        return [pl.id, []] as const;
+      }
+    })).then((entries) => setCovers(Object.fromEntries(entries)));
   };
 
   useEffect(() => {
@@ -1554,6 +2746,10 @@ export function LocalPlaylistsView({ go }: { go: (v: View) => void }) {
 
   const open = (pl: LocalPlaylist) => {
     setSelected(pl);
+    setCoverPickOpen(false);
+    setCoverPick(parsePlaylistCoverSelection(
+      typeof localStorage !== 'undefined' ? localStorage.getItem(playlistCoverSelectionKey(pl.id)) : null,
+    ));
     setItems([]);
     setItemsLoading(true);
     setError('');
@@ -1570,6 +2766,19 @@ export function LocalPlaylistsView({ go }: { go: (v: View) => void }) {
       setItems((list) => list.filter((x) => x.id !== song.id));
       void loadList().catch(() => undefined);
     }, '移除歌曲失败');
+  };
+
+  // 去重/失效清理批量移除：同 id 多份只调一次接口
+  // （后端按 hash 删，重复份一并没了）；逐首串行删，
+  // 失败抛给工具面板明说，不静默吞。
+  const removeItemsBatch = async (targets: Song[]) => {
+    if (!selected) return;
+    const ids = [...new Set(targets.map((s) => s.id))];
+    for (const id of ids) {
+      await api.removeLocalPlaylistItem(selected.id, id);
+    }
+    setItems((list) => list.filter((x) => !ids.includes(x.id)));
+    void loadList().catch(() => undefined);
   };
 
   const openImport = () => {
@@ -1600,8 +2809,8 @@ export function LocalPlaylistsView({ go }: { go: (v: View) => void }) {
 
   const doImport = (platform: string, pl: Playlist) => {
     void run(async () => {
-      const r = await api.importLocalPlaylist(platform, pl.id, pl.name);
-      setImportMsg(`已导入「${r.name}」${r.added} 首${r.skipped ? `，跳过 ${r.skipped} 首` : ''}`);
+      const r = await api.importLocalPlaylist(platform, pl.id, pl.name, importTarget || undefined);
+      setImportMsg(`${r.merged ? '已合并进' : '已导入'}「${r.name}」新增 ${r.added} 首${r.duplicates ? `，重复跳过 ${r.duplicates} 首` : ''}${r.skipped ? `，无标识跳过 ${r.skipped} 首` : ''}`);
       await loadList();
     }, '导入失败');
   };
@@ -1616,6 +2825,44 @@ export function LocalPlaylistsView({ go }: { go: (v: View) => void }) {
         {itemsLoading && <p className="hint">加载中…</p>}
         {!itemsLoading && items.length === 0 && !error && (
           <p className="hint">这个歌单还是空的。点任意歌曲后面的「＋」，选这个歌单就能加进来。</p>
+        )}
+        {items.length > 0 && (
+          <PlaylistTools songs={items} onRemoveSongs={removeItemsBatch} />
+        )}
+        {items.length > 0 && (
+          <div>
+            <button className="btn ghost sm" onClick={() => setCoverPickOpen((v) => !v)}>
+              {coverPickOpen ? '收起拼图选歌' : `拼图封面选四首（已选 ${coverPick.length}/4）`}
+            </button>
+            {coverPickOpen && (
+              <div>
+                <p className="hint">勾选最多四首，歌单封面按勾选顺序拼 2×2；不选就自动用前四首有封面的歌。选的歌删掉后自动补齐。</p>
+                {items.filter((x) => x.cover).map((x) => (
+                  <label key={x.id} className="setting-row">
+                    <input
+                      type="checkbox"
+                      checked={coverPick.includes(x.id)}
+                      disabled={!coverPick.includes(x.id) && coverPick.length >= 4}
+                      onChange={() => {
+                        const next = togglePlaylistCoverSelection(coverPick, x.id);
+                        setCoverPick(next);
+                        try { localStorage.setItem(playlistCoverSelectionKey(selected.id), JSON.stringify(next)); } catch { /* 存不了只影响拼图 */ }
+                        void loadList().catch(() => undefined);
+                      }}
+                    />
+                    <span>{coverPick.includes(x.id) ? `${coverPick.indexOf(x.id) + 1}. ` : ''}{x.name} · {x.artist}</span>
+                  </label>
+                ))}
+                {coverPick.length > 0 && (
+                  <button className="btn ghost sm" onClick={() => {
+                    setCoverPick([]);
+                    try { localStorage.removeItem(playlistCoverSelectionKey(selected.id)); } catch { /* 忽略 */ }
+                    void loadList().catch(() => undefined);
+                  }}>恢复自动拼图</button>
+                )}
+              </div>
+            )}
+          </div>
         )}
         {visibleItems.map((s, i) => (
           <SongRow
@@ -1648,6 +2895,12 @@ export function LocalPlaylistsView({ go }: { go: (v: View) => void }) {
       {importOpen && (
         <div>
           <p className="hint">从已登录平台导入歌单为本地歌单（酷狗/网易云/QQ音乐/汽水），歌曲来源会保存，播放走来源直取或严格补播。</p>
+          <label className="hint">导入到：
+            <select value={importTarget} onChange={(e) => setImportTarget(e.target.value)}>
+              <option value="">新建本地歌单</option>
+              {playlists.map((pl) => <option key={pl.id} value={pl.id}>合并进「{pl.name}」</option>)}
+            </select>
+          </label>
           {[{ platform: 'kugou', name: '酷狗' }, ...PLATFORM_PLAYLIST_SECTIONS].map((sec) => (
             <div key={sec.platform}>
               <h2>{sec.name}歌单</h2>
@@ -1674,7 +2927,7 @@ export function LocalPlaylistsView({ go }: { go: (v: View) => void }) {
       {!loading && playlists.length === 0 && !error && <p className="hint">还没有本地歌单。先在上面建一个，再点歌曲后面的「＋」加进来。</p>}
       {playlists.map((pl) => (
         <div key={pl.id} className="song-row" onClick={() => open(pl)}>
-          <span className="song-idx">▤</span>
+          <LocalPlaylistCover urls={covers[pl.id] ?? []} />
           <div className="song-main">
             {editingId === pl.id ? (
               <input

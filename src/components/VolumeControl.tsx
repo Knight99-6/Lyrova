@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type CSSProperties } from 'react';
 import { volumeAfterWheel } from '../lib/volume';
 
 // 音量按钮（captain 追加）：喇叭图标点按静音/恢复，滑杆调
@@ -70,6 +70,7 @@ export default function VolumeControl({
         type="range" min={0} max={1} step={0.01} value={volume}
         onChange={(e) => setVolume(parseFloat(e.target.value))}
         className="vol"
+        style={{ '--fill': `${pct}%` } as CSSProperties}
         title={`音量 ${pct}%`}
         aria-label="音量"
       />

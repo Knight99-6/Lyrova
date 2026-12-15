@@ -96,18 +96,27 @@ func (s *store) localPlaylistExists(id int64) bool {
 	return n > 0
 }
 
+// localPlaylistName 查歌单名（导入合并时回显目标歌单名、
+// 不改名）；不存在回 ok=false。
+func (s *store) localPlaylistName(id int64) (string, bool) {
+	var name string
+	err := s.db.QueryRow(`SELECT name FROM local_playlists WHERE id=?`, id).Scan(&name)
+	return name, err == nil
+}
+
 // addLocalPlaylistItem 往歌单加歌：同 hash 重复添加忽略
-// （不改位置、不报错），新歌排到末尾。
-func (s *store) addLocalPlaylistItem(playlistID int64, song model.Song) error {
+// （不改位置、不报错），新歌排到末尾。返回是否真插入，
+// 导入去重提示靠它把重复与无标识分开计数。
+func (s *store) addLocalPlaylistItem(playlistID int64, song model.Song) (bool, error) {
 	if !s.localPlaylistExists(playlistID) {
-		return errLocalPlaylistNotFound
+		return false, errLocalPlaylistNotFound
 	}
 	hash := strings.TrimSpace(song.ID)
 	if hash == "" && song.Extra != nil {
 		hash = strings.TrimSpace(song.Extra["hash"])
 	}
 	if hash == "" {
-		return fmt.Errorf("歌曲缺少 hash")
+		return false, fmt.Errorf("歌曲缺少 hash")
 	}
 	extra := map[string]string{}
 	for k, v := range song.Extra {
@@ -125,7 +134,7 @@ func (s *store) addLocalPlaylistItem(playlistID int64, song model.Song) error {
 	}
 	extraJSON, err := json.Marshal(extra)
 	if err != nil {
-		return err
+		return false, err
 	}
 	var pos int
 	_ = s.db.QueryRow(
@@ -138,13 +147,14 @@ func (s *store) addLocalPlaylistItem(playlistID int64, song model.Song) error {
 		playlistID, hash, song.Name, song.Artist, song.Album, song.Cover,
 		song.Duration, string(extraJSON), pos, time.Now().Unix())
 	if err != nil {
-		return err
+		return false, err
 	}
-	if n, _ := res.RowsAffected(); n > 0 {
+	n, _ := res.RowsAffected()
+	if n > 0 {
 		_, _ = s.db.Exec(`UPDATE local_playlists SET updated_at=? WHERE id=?`,
 			time.Now().Unix(), playlistID)
 	}
-	return nil
+	return n > 0, nil
 }
 
 func (s *store) listLocalPlaylistItems(playlistID int64) ([]model.Song, error) {
@@ -194,18 +204,21 @@ func (s *store) listLocalPlaylistItems(playlistID int64) ([]model.Song, error) {
 }
 
 // removeLocalPlaylistItem 删歌单里的一首；不存在也算成功。
-func (s *store) removeLocalPlaylistItem(playlistID int64, hash string) error {
+// 返回是否真删掉一行。签名与函数体对齐（此前声明只回
+// error、函数体回 (bool,error)，Go 编译不过）。
+func (s *store) removeLocalPlaylistItem(playlistID int64, hash string) (bool, error) {
 	res, err := s.db.Exec(
 		`DELETE FROM local_playlist_items WHERE playlist_id=? AND hash=?`,
 		playlistID, hash)
 	if err != nil {
-		return err
+		return false, err
 	}
-	if n, _ := res.RowsAffected(); n > 0 {
+	n, _ := res.RowsAffected()
+	if n > 0 {
 		_, _ = s.db.Exec(`UPDATE local_playlists SET updated_at=? WHERE id=?`,
 			time.Now().Unix(), playlistID)
 	}
-	return nil
+	return n > 0, nil
 }
 
 // ---------- HTTP ----------
@@ -368,7 +381,7 @@ func (s *server) handleLocalPlaylistItems(w http.ResponseWriter, r *http.Request
 		if strings.TrimSpace(body.Song.ID) == "" {
 			body.Song.ID = strings.TrimSpace(body.Hash)
 		}
-		if err := s.store.addLocalPlaylistItem(int64(body.PlaylistID), *body.Song); err != nil {
+		if _, err := s.store.addLocalPlaylistItem(int64(body.PlaylistID), *body.Song); err != nil {
 			if errors.Is(err, errLocalPlaylistNotFound) {
 				writeErr(w, http.StatusNotFound, "not_found", err.Error())
 				return
@@ -384,7 +397,7 @@ func (s *server) handleLocalPlaylistItems(w http.ResponseWriter, r *http.Request
 			writeErr(w, http.StatusBadRequest, "bad_request", "需要 playlist_id 和 hash 参数")
 			return
 		}
-		if err := s.store.removeLocalPlaylistItem(pid, hash); err != nil {
+		if _, err := s.store.removeLocalPlaylistItem(pid, hash); err != nil {
 			writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 			return
 		}
@@ -411,6 +424,11 @@ func (s *server) handleLocalPlaylistImport(w http.ResponseWriter, r *http.Reques
 		PlaylistID string `json:"playlist_id"`
 		ID         string `json:"id"`
 		Name       string `json:"name"`
+		// TargetID 合并进已有本地歌单（第 2 项）：>0 时不新建，
+		// 歌曲并入该歌单、同标识去重计数，歌单名不改；
+		// target_playlist_id 为同义别名，target_id 优先。
+		TargetID         flexInt64 `json:"target_id"`
+		TargetPlaylistID flexInt64 `json:"target_playlist_id"`
 	}
 	if err := decodeBody(r, &body); err != nil {
 		writeErr(w, http.StatusBadRequest, "bad_request", "请求体解析失败")
@@ -424,6 +442,21 @@ func (s *server) handleLocalPlaylistImport(w http.ResponseWriter, r *http.Reques
 	if playlistID == "" {
 		writeErr(w, http.StatusBadRequest, "bad_request", "缺少 playlist_id")
 		return
+	}
+	targetID := int64(body.TargetID)
+	if targetID <= 0 {
+		targetID = int64(body.TargetPlaylistID)
+	}
+	// 合并目标先验存在再去平台取歌：目标不存在直接 404，
+	// 不白取一趟歌单、更不悄悄新建一个顶替。
+	targetName := ""
+	if targetID > 0 {
+		name, ok := s.store.localPlaylistName(targetID)
+		if !ok {
+			writeErr(w, http.StatusNotFound, "not_found", errLocalPlaylistNotFound.Error())
+			return
+		}
+		targetName = name
 	}
 	var songs []model.Song
 	var err error
@@ -463,33 +496,55 @@ func (s *server) handleLocalPlaylistImport(w http.ResponseWriter, r *http.Reques
 		writeErr(w, http.StatusBadGateway, "platform_error", "这个歌单没有歌曲，未导入")
 		return
 	}
-	name, err := validLocalPlaylistName(body.Name)
-	if err != nil {
-		name = "导入歌单"
+	merged := targetID > 0
+	name := targetName
+	id := targetID
+	if !merged {
+		var nameErr error
+		name, nameErr = validLocalPlaylistName(body.Name)
+		if nameErr != nil {
+			name = "导入歌单"
+		}
+		id, err = s.store.createLocalPlaylist(name)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+			return
+		}
 	}
-	id, err := s.store.createLocalPlaylist(name)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
-		return
-	}
-	added, skipped := 0, 0
+	added, skipped, duplicates := 0, 0, 0
 	for _, song := range songs {
 		if strings.TrimSpace(song.Source) == "" {
 			song.Source = platform
 		}
-		if err := s.store.addLocalPlaylistItem(id, song); err != nil {
+		inserted, err := s.store.addLocalPlaylistItem(id, song)
+		if err != nil {
 			skipped++
+			continue
+		}
+		if !inserted {
+			duplicates++
 			continue
 		}
 		added++
 	}
-	if added == 0 {
-		_ = s.store.deleteLocalPlaylist(id)
+	if added == 0 && duplicates == 0 {
+		// 全是无标识歌曲：新建的空歌单删掉不留垃圾；合并时
+		// 目标歌单原样不动，只报错。
+		if !merged {
+			_ = s.store.deleteLocalPlaylist(id)
+		}
 		writeErr(w, http.StatusBadGateway, "platform_error", "歌单歌曲都缺少标识，未导入")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	// 合并时 added=0 但 duplicates>0 是成功（歌都已在目标
+	// 歌单里），照常回计数让前端提示「已全部在歌单中」。
+	resp := map[string]any{
 		"ok": true, "id": id, "name": name, "platform": platform,
-		"added": added, "skipped": skipped, "total": len(songs),
-	})
+		"added": added, "skipped": skipped, "duplicates": duplicates, "total": len(songs),
+		"merged": merged,
+	}
+	if merged {
+		resp["target_id"] = targetID
+	}
+	writeJSON(w, http.StatusOK, resp)
 }

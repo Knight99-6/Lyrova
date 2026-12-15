@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, type CSSProperties } from 'react';
 import { climaxTitle, estimateClimaxSegments } from '../lib/climax';
 import type { LyricLine } from '../lib/lyrics';
 import { formatDuration } from '../lib/types';
@@ -42,6 +42,7 @@ export default function ProgressBar({
         ))}
         <input
           type="range" min={0} max={duration || 0} step={0.1} value={currentTime}
+          style={{ '--fill': `${duration > 0 ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0}%` } as CSSProperties}
           aria-label={title ? `播放进度，${title}` : '播放进度'}
           onChange={(e) => onSeek(parseFloat(e.target.value))}
         />

@@ -4,7 +4,6 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/guohuiyuan/music-lib/model"
 )
@@ -45,26 +44,32 @@ func TestHomePartStaleOnError(t *testing.T) {
 	}
 }
 
-// 点刷新没新歌单根因回归：force 必须轮换页码，不能只绕缓存
-// 重拉固定第一页。连续刷新页码 2、3 递进。
-func TestHomePlaylistRefreshRotatesPage(t *testing.T) {
+// 换一换必换：连续 force 抽到的页码互不重复且在 1-20 内。
+func TestHomePlaylistRefreshDrawsUniquePages(t *testing.T) {
 	var pages []int
 	s := &server{homeFetchFn: func(part string, page int) (any, error) {
 		pages = append(pages, page)
 		return []model.Playlist{{ID: "1"}}, nil
 	}}
-	_, _, _, _ = s.fetchHomePart("playlists", false)
+	for i := 0; i < 20; i++ {
+		_, _, _, _ = s.fetchHomePart("playlists", true)
+	}
+	seen := map[int]bool{}
+	for _, p := range pages {
+		if p < 1 || p > 20 || seen[p] {
+			t.Fatalf("页码应为 1-20 不重复，得到 %v", pages)
+		}
+		seen[p] = true
+	}
+	// 第 21 抽洗牌重来，但不能与上一批同页。
 	_, _, _, _ = s.fetchHomePart("playlists", true)
-	_, _, _, _ = s.fetchHomePart("playlists", true)
-	if len(pages) != 3 || pages[0] != 1 || pages[1] != 2 || pages[2] != 3 {
-		t.Fatalf("刷新应轮换页码 1→2→3，得到 %v", pages)
+	if pages[20] == pages[19] {
+		t.Fatalf("洗牌首抽不应与上一批同页，得到 %v", pages)
 	}
 }
 
-// 每次进主页同一批根因回归：页码只存内存，重启回第 1 页，
-// 缓存过期非 force 重拉也还是当前页。修后页码落盘，重启
-// 首拉/缓存过期真拉取都递进到下一批。
-func TestHomePlaylistPagePersistsAcrossRestart(t *testing.T) {
+// 已用页池落盘：重启后不重抽用过的页；缓存命中不抽页。
+func TestHomePlaylistUsedPersistsAcrossRestart(t *testing.T) {
 	st, err := openStore(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -75,53 +80,39 @@ func TestHomePlaylistPagePersistsAcrossRestart(t *testing.T) {
 		pages = append(pages, page)
 		return []model.Playlist{{ID: "1"}}, nil
 	}
-	// 首进程：首拉第 1 页，force 换第 2 页并落盘。
 	s1 := &server{store: st, homeFetchFn: fetch}
 	_, _, _, _ = s1.fetchHomePart("playlists", false)
 	_, _, _, _ = s1.fetchHomePart("playlists", true)
-	if got := st.getSetting("home_playlist_page", ""); got != "2" {
-		t.Fatalf("页码应落盘为 2，得到 %q", got)
+	if got := parseHomePlaylistUsed(st.getSetting("home_playlist_used", "")); len(got) != 2 {
+		t.Fatalf("已用页池应落盘 2 页，得到 %v", got)
 	}
-	// 重启（新 server、空缓存）：非 force 首拉也应换到第 3 页，
-	// 不是回第 1 页或重显第 2 页。
 	s2 := &server{store: st, homeFetchFn: fetch}
 	_, _, _, _ = s2.fetchHomePart("playlists", false)
-	// 缓存命中不递进、不重拉。
 	_, cached, _, _ := s2.fetchHomePart("playlists", false)
-	if !cached {
-		t.Fatalf("10 分钟内应命中缓存")
+	if !cached || len(pages) != 3 {
+		t.Fatalf("缓存命中不应抽页重拉，cached=%v pages=%v", cached, pages)
 	}
-	// 缓存过期后非 force 真拉取递进到第 4 页。
-	s2.homeMu.Lock()
-	entry := s2.homeCache["playlists"]
-	entry.fetchedAt = time.Now().Add(-homeCacheTTL - time.Minute)
-	s2.homeCache["playlists"] = entry
-	s2.homeMu.Unlock()
-	_, _, _, _ = s2.fetchHomePart("playlists", false)
-	want := []int{1, 2, 3, 4}
-	if len(pages) != len(want) {
-		t.Fatalf("拉取页码应为 %v，得到 %v", want, pages)
-	}
-	for i := range want {
-		if pages[i] != want[i] {
-			t.Fatalf("拉取页码应为 %v，得到 %v", want, pages)
+	seen := map[int]bool{}
+	for _, p := range pages {
+		if seen[p] {
+			t.Fatalf("重启后不应重抽用过的页，得到 %v", pages)
 		}
-	}
-	if got := st.getSetting("home_playlist_page", ""); got != "4" {
-		t.Fatalf("页码应落盘为 4，得到 %q", got)
+		seen[p] = true
 	}
 }
 
-// 全新首拉 force（进主页自动换批）停在第 1 页，不跳过首批。
-func TestHomePlaylistFirstForceStaysPageOne(t *testing.T) {
-	var pages []int
+// 分页失败回退：data 非空+err 非空时缓存新数据并带回 err，
+// 前端才能小字提示而不是显示旧缓存假装成功。
+func TestHomePartDataWithErrorIsCachedAndReported(t *testing.T) {
 	s := &server{homeFetchFn: func(part string, page int) (any, error) {
-		pages = append(pages, page)
-		return []model.Playlist{{ID: "1"}}, nil
+		return []model.Playlist{{ID: "9"}}, errors.New("分页失败，先显示首页推荐")
 	}}
-	_, _, _, _ = s.fetchHomePart("playlists", true)
-	_, _, _, _ = s.fetchHomePart("playlists", true)
-	if len(pages) != 2 || pages[0] != 1 || pages[1] != 2 {
-		t.Fatalf("首拉 force 应为第 1 页、再 force 第 2 页，得到 %v", pages)
+	data, cached, _, err := s.fetchHomePart("playlists", true)
+	if err == nil || cached || len(data.([]model.Playlist)) != 1 {
+		t.Fatalf("回退数据应返回并带 err: err=%v cached=%v data=%v", err, cached, data)
+	}
+	data, cached, _, err = s.fetchHomePart("playlists", false)
+	if err != nil || !cached || data.([]model.Playlist)[0].ID != "9" {
+		t.Fatalf("回退数据应进缓存: err=%v cached=%v data=%v", err, cached, data)
 	}
 }

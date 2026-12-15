@@ -211,3 +211,50 @@ func TestSettingsDownloadCrossfadeMiniKeys(t *testing.T) {
 		t.Fatalf("downloadDir 应读设置，得到 %q", srv.downloadDir())
 	}
 }
+
+// 导出歌词视频落盘：存下载目录、重名加序号、非视频扩展名拒绝。
+func TestExportVideoSave(t *testing.T) {
+	srv := newTestServer(t, "")
+	post := func(name string, body []byte) (int, map[string]any) {
+		req := httptest.NewRequest(http.MethodPost, "/api/export-video?filename="+name, bytes.NewReader(body))
+		rec := httptest.NewRecorder()
+		srv.handleExportVideo(rec, req)
+		var env struct {
+			Data map[string]any `json:"data"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &env)
+		return rec.Code, env.Data
+	}
+	code, data := post("歌手%20-%20歌名%20歌词视频.webm", []byte("fake-webm-bytes"))
+	if code != http.StatusOK {
+		t.Fatalf("导出应 200，得到 %d", code)
+	}
+	path, _ := data["path"].(string)
+	if filepath.Base(path) != "歌手 - 歌名 歌词视频.webm" {
+		t.Fatalf("文件名不对: %s", path)
+	}
+	if filepath.Dir(path) != filepath.Join(srv.dataDir, "downloads") {
+		t.Fatalf("应存下载目录: %s", path)
+	}
+	if content, err := os.ReadFile(path); err != nil || string(content) != "fake-webm-bytes" {
+		t.Fatalf("内容不对: %q %v", content, err)
+	}
+	_, data = post("歌手%20-%20歌名%20歌词视频.webm", []byte("again"))
+	if filepath.Base(data["path"].(string)) != "歌手 - 歌名 歌词视频 (1).webm" {
+		t.Fatalf("重名应加序号: %v", data["path"])
+	}
+	if code, _ := post("evil.exe", []byte("x")); code != http.StatusBadRequest {
+		t.Fatalf("非视频扩展名应 400，得到 %d", code)
+	}
+	if code, _ := post("empty.webm", nil); code != http.StatusBadRequest {
+		t.Fatalf("空数据应 400，得到 %d", code)
+	}
+	// 歌词海报 PNG 同一落盘通道（队列第 1 批）。
+	code, data = post("歌手%20-%20歌名%20歌词海报.png", []byte("fake-png-bytes"))
+	if code != http.StatusOK {
+		t.Fatalf("海报 PNG 导出应 200，得到 %d", code)
+	}
+	if filepath.Base(data["path"].(string)) != "歌手 - 歌名 歌词海报.png" {
+		t.Fatalf("海报文件名不对: %v", data["path"])
+	}
+}

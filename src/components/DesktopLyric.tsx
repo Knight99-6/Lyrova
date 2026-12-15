@@ -1,11 +1,14 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import type { DesktopLyricUpdate } from '../lib/types';
-import { DL_COLOR_SWATCHES, DL_DEFAULT_STYLE, DL_HIGHLIGHT_SWATCHES, DL_VARIANTS, dlChromeVisible, dlFlowChars, dlLaserCharColor, dlLaserUnifiedColor, dlFontFamily, dlFontMaxWeight, dlHighlightClip, dlHighlightClipVertical, dlIsVerticalVariant, dlLaserCharMotion, dlLineSungWidth, dlCustomColors, dlDisplayColors, DL_VARIANT_DEFAULT_COLORS, dlNeonCharMotion, dlNeonChars, dlVariantColors, dlVerticalCharColor, dlVerticalLayout, dlVerticalTheme, dlWindowSize, normalizeDlStyle, resolveDlLocked } from '../lib/desktopLyricStyle';
-import type { DlVerticalTheme } from '../lib/desktopLyricStyle';
+import { DL_COLOR_SWATCHES, DL_DEFAULT_STYLE, DL_HIGHLIGHT_SWATCHES, DL_VARIANTS, dlAutoFadeDelayMs, dlAutoFadeOpacity, dlChromeVisible, dlFlowChars, dlLaserCharColor, dlLaserUnifiedColor, dlFontFamily, dlFontMaxWeight, dlHighlightClip, dlHighlightClipVertical, dlIsVerticalVariant, dlLaserCharMotion, dlLineSungWidth, dlCustomColors, dlDisplayColors, DL_VARIANT_DEFAULT_COLORS, dlNeonCharMotion, dlNeonChars, dlNearScreenEdge, dlVariantColors, dlVerticalCharColor, dlVerticalLayout, dlVerticalTheme, dlWindowSize, normalizeDlStyle, resolveDlBadge, resolveDlLocked } from '../lib/desktopLyricStyle';
+import type { DlBadgeKind, DlVerticalTheme } from '../lib/desktopLyricStyle';
 import { verticalSubTokens } from '../lib/lyrics';
+import { lyricAnimChars, lyricAnimCharColor, lyricAnimCharState, lyricAnimCurrentIndex, normalizeLyricAnim } from '../lib/lyricAnim';
+import type { LyricAnimStyle } from '../lib/lyricAnim';
 import { loadAndRegisterCustomFonts } from '../lib/customFonts';
 import { pressHandlers } from '../lib/pressAction';
+import { api } from '../lib/api';
 
 // 桌面歌词窗渲染：主窗口每 200ms 推一次当前行（含逐字时间戳）
 // 和推送时刻的播放位置；这里用本地时钟插值（rAF 刷新），
@@ -126,6 +129,94 @@ const BadgeSnow = () => {
   );
 };
 
+// 新角标薄膜微泡（预览 509 画法）：透明内芯、近边缘薄膜
+// 干涉虹彩带、左上青粉弧晕、右下琥珀回反射、柔焦反光斑，
+// 无硬线框。SVG 径向渐变复刻 canvas 参数，微形变取静态
+// 非对称椭圆（呼吸显隐沿用外层 scale/opacity 逻辑）。
+const BadgeBubble = () => {
+  const uid = useId().replace(/[^a-zA-Z0-9]/g, '');
+  return (
+    <svg viewBox="0 0 80 80" aria-hidden="true">
+      <defs>
+        <radialGradient id={`bf${uid}`} cx="42%" cy="42%" r="58%">
+          <stop offset="0%" stopColor="#ffffff" stopOpacity="0" />
+          <stop offset="68%" stopColor="#cde8f8" stopOpacity="0.03" />
+          <stop offset="86%" stopColor="#b6e0f6" stopOpacity="0.16" />
+          <stop offset="95%" stopColor="#ebd4f4" stopOpacity="0.28" />
+          <stop offset="100%" stopColor="#dcf4ff" stopOpacity="0" />
+        </radialGradient>
+        <radialGradient id={`bt${uid}`} cx="30%" cy="28%" r="55%">
+          <stop offset="0%" stopColor="#c3f6f0" stopOpacity="0.36" />
+          <stop offset="50%" stopColor="#e4c8f8" stopOpacity="0.18" />
+          <stop offset="100%" stopColor="#e4c8f8" stopOpacity="0" />
+        </radialGradient>
+        <radialGradient id={`bb${uid}`} cx="72%" cy="74%" r="50%">
+          <stop offset="0%" stopColor="#f6dec6" stopOpacity="0.22" />
+          <stop offset="100%" stopColor="#f6dec6" stopOpacity="0" />
+        </radialGradient>
+        <radialGradient id={`bs${uid}`} cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stopColor="#ffffff" stopOpacity="0.78" />
+          <stop offset="45%" stopColor="#ebf8ff" stopOpacity="0.3" />
+          <stop offset="100%" stopColor="#ebf8ff" stopOpacity="0" />
+        </radialGradient>
+        <clipPath id={`bc${uid}`}><circle cx="40" cy="40" r="21" /></clipPath>
+      </defs>
+      <g transform="translate(40 40) scale(1.45) rotate(-20) scale(1.05 0.96) translate(-40 -40)">
+        <circle cx="40" cy="40" r="21" fill={`url(#bf${uid})`} />
+        <g clipPath={`url(#bc${uid})`}>
+          <circle cx="31" cy="31" r="17" fill={`url(#bt${uid})`} />
+          <circle cx="50" cy="50" r="15" fill={`url(#bb${uid})`} />
+        </g>
+        <circle cx="30.8" cy="30.8" r="4.8" fill={`url(#bs${uid})`} />
+      </g>
+    </svg>
+  );
+};
+// 新角标远星微辉亮版（预览 513 参数）：针尖星核+内高斯晕+
+// 外层微椭圆散射晕，无十字星芒。
+const BadgeStar = () => {
+  const uid = useId().replace(/[^a-zA-Z0-9]/g, '');
+  return (
+    <svg viewBox="0 0 80 80" aria-hidden="true">
+      <defs>
+        <radialGradient id={`so${uid}`} cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stopColor="#cae2ff" stopOpacity="0.45" />
+          <stop offset="28%" stopColor="#accefc" stopOpacity="0.22" />
+          <stop offset="62%" stopColor="#94baf2" stopOpacity="0.03" />
+          <stop offset="100%" stopColor="#94baf2" stopOpacity="0" />
+        </radialGradient>
+        <radialGradient id={`si${uid}`} cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stopColor="#fffcf4" stopOpacity="0.95" />
+          <stop offset="26%" stopColor="#eaf4ff" stopOpacity="0.65" />
+          <stop offset="60%" stopColor="#c6deff" stopOpacity="0.12" />
+          <stop offset="100%" stopColor="#c6deff" stopOpacity="0" />
+        </radialGradient>
+        <radialGradient id={`sc${uid}`} cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stopColor="#ffffff" stopOpacity="1" />
+          <stop offset="60%" stopColor="#fffaf0" stopOpacity="0.8" />
+          <stop offset="100%" stopColor="#fffaf0" stopOpacity="0" />
+        </radialGradient>
+      </defs>
+      <g transform="translate(40 40) scale(1.25) rotate(-23) translate(-40 -40)">
+        <ellipse cx="40" cy="40" rx="35.8" ry="28.8" fill={`url(#so${uid})`} />
+      </g>
+      <circle cx="40" cy="40" r="14" fill={`url(#si${uid})`} />
+      <circle cx="40" cy="40" r="3.6" fill={`url(#sc${uid})`} />
+    </svg>
+  );
+};
+
+// 角标组件按 kind 选，四个定版 SVG 本身不改（captain 定
+// 形状位置千万不要动，只改成可选）；新两角标同尺寸位置。
+function DlBadgeIcon({ kind }: { kind: DlBadgeKind }) {
+  if (kind === 'sparkle') return <BadgeSparkle />;
+  if (kind === 'petal') return <BadgePetal />;
+  if (kind === 'moon') return <BadgeMoon />;
+  if (kind === 'bubble') return <BadgeBubble />;
+  if (kind === 'star') return <BadgeStar />;
+  return <BadgeSnow />;
+}
+
 // 竖排主题粒子层：樱花瓣飘落/银粉尘埃/双层雪花，canvas
 // rAF 驱动，粒子数克制；暂停只画一帧静止、隐藏不画。
 function DlParticles({ theme, playing, highlightColor, highlightCustom }: { theme: DlVerticalTheme; playing: boolean; highlightColor: string; highlightCustom: boolean }) {
@@ -205,6 +296,78 @@ function DlParticles({ theme, playing, highlightColor, highlightCustom }: { them
   return <canvas ref={ref} className="dl-particles" aria-hidden="true" />;
 }
 
+
+// 桌面背景层（452/458 定型，2026-12-15 并入合并版）：
+// 星芒带星河真星漂移闪烁无连线、双行带雨落细雨丝。
+// canvas rAF，暂停画一帧、隐藏不画，粒子数克制；颜色跟
+// 高亮色（自定义才跟，默认定版蓝白）。
+function DlRainGalaxy({ variant, playing, highlightColor, highlightCustom }: {
+  variant: 'rain' | 'galaxy'; playing: boolean; highlightColor: string; highlightCustom: boolean;
+}) {
+  const ref = useRef<HTMLCanvasElement | null>(null);
+  useEffect(() => {
+    const cv = ref.current; if (!cv) return;
+    const ctx = cv.getContext('2d'); if (!ctx) return;
+    const dpr = Math.min(1.5, window.devicePixelRatio || 1);
+    const W = cv.clientWidth || 900; const H = cv.clientHeight || 160;
+    cv.width = W * dpr; cv.height = H * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const hi = highlightCustom ? highlightColor.match(/^#([0-9a-f]{6})$/i) : null;
+    const hiRgb = hi ? [0, 2, 4].map((i) => parseInt(hi[1].slice(i, i + 2), 16)) : null;
+    const rgba = (def: string, a: number | string) => hiRgb
+      ? `rgba(${hiRgb[0]},${hiRgb[1]},${hiRgb[2]},${a})` : def.replace('A', String(a));
+    const rnd = (a: number, b: number) => a + Math.random() * (b - a);
+    const drops = Array.from({ length: 64 }, () => ({
+      x: rnd(0, W), y: rnd(0, H), v: rnd(90, 190), l: rnd(9, 24),
+    }));
+    const stars = Array.from({ length: 72 }, () => ({
+      x: rnd(0, W), y: rnd(0, H), r: rnd(0.5, 1.9), ph: rnd(0, 6.28),
+      drift: rnd(2.5, 7), warm: Math.random(), depth: Math.random(),
+    }));
+    let raf = 0; let last = performance.now();
+    const frame = (now: number) => {
+      const dt = Math.min(0.05, (now - last) / 1000); last = now;
+      if (!document.hidden) {
+        ctx.clearRect(0, 0, W, H);
+        if (variant === 'rain') {
+          ctx.lineCap = 'round'; ctx.lineWidth = 1;
+          for (const d of drops) {
+            if (playing) { d.y += d.v * dt; d.x += 9 * dt; }
+            if (d.y > H + 26) { d.y = -26; d.x = rnd(0, W); }
+            if (d.x > W + 10) d.x = -10;
+            const g = ctx.createLinearGradient(d.x, d.y, d.x - 2, d.y + d.l);
+            g.addColorStop(0, rgba('rgba(180,215,245,A)', 0));
+            g.addColorStop(1, rgba('rgba(180,215,245,A)', 0.34));
+            ctx.strokeStyle = g;
+            ctx.beginPath(); ctx.moveTo(d.x, d.y); ctx.lineTo(d.x - 2, d.y + d.l); ctx.stroke();
+          }
+        } else {
+          for (const st of stars) {
+            if (playing) { st.x += st.drift * dt; st.y += Math.sin(now / 1600 + st.ph) * 2.2 * dt; }
+            if (st.x > W + 8) { st.x = -8; st.y = rnd(0, H); }
+            const tw = 0.35 + 0.65 * Math.abs(Math.sin(now / 900 + st.ph));
+            const col = st.warm < 0.35 ? '255,232,200' : st.warm < 0.72 ? '240,245,255' : '190,215,255';
+            const a = tw * (0.35 + st.depth * 0.65);
+            if (st.r > 1.05) {
+              const g = ctx.createRadialGradient(st.x, st.y, 0, st.x, st.y, st.r * 4);
+              g.addColorStop(0, rgba(`rgba(${col},A)`, (0.4 * a).toFixed(3)));
+              g.addColorStop(0.4, rgba(`rgba(${col},A)`, (0.12 * a).toFixed(3)));
+              g.addColorStop(1, `rgba(${col},0)`);
+              ctx.fillStyle = g;
+              ctx.beginPath(); ctx.arc(st.x, st.y, st.r * 4, 0, 6.29); ctx.fill();
+            }
+            ctx.fillStyle = rgba(`rgba(${col},A)`, (0.92 * a).toFixed(3));
+            ctx.beginPath(); ctx.arc(st.x, st.y, st.r * 0.6, 0, 6.29); ctx.fill();
+          }
+        }
+      }
+      if (playing) raf = requestAnimationFrame(frame);
+    };
+    raf = requestAnimationFrame(frame);
+    return () => cancelAnimationFrame(raf);
+  }, [variant, playing, highlightColor, highlightCustom]);
+  return <canvas ref={ref} className="dl-rain-galaxy" aria-hidden="true" />;
+}
+
 export default function DesktopLyric() {
   const [update, setUpdate] = useState<DesktopLyricUpdate | null>(null);
   // 色块排当前给哪个颜色选：正文 color / 高亮 highlight，null 收起。
@@ -221,6 +384,13 @@ export default function DesktopLyric() {
   // 点锁定的本地乐观值：当下立即隐藏，不等 200ms 推送；
   // 推送追上后清掉，之后以主窗口推送为准。
   const [localLocked, setLocalLocked] = useState<boolean | null>(null);
+  // 自动半透明（第 7 项）：localAutoFade 是工具条开关的
+  // 本地乐观值（主窗口推送的 style.autoFade 追上前以它为
+  // 准，免得点关了又被旧推送顶回去）；idle=鼠标已移开
+  // 过延迟；nearEdge=窗口贴着显示器边。
+  const [localAutoFade, setLocalAutoFade] = useState<boolean | null>(null);
+  const [autoFadeIdle, setAutoFadeIdle] = useState(false);
+  const [nearEdge, setNearEdge] = useState(false);
   const baseRef = useRef<{ tMs: number; at: number; playing: boolean }>({
     tMs: 0, at: performance.now(), playing: false,
   });
@@ -230,6 +400,8 @@ export default function DesktopLyric() {
   // 不用渐变裁字：离屏渲染字边更薄更毛（captain 说毛刺多）。
   const baseWordElsRef = useRef<(HTMLSpanElement | null)[]>([]);
   const hiLayerRef = useRef<HTMLDivElement | null>(null);
+  // 双行倒影高亮层：与主行高亮层同一裁切同步（预览 561）。
+  const reflectHiRef = useRef<HTMLDivElement | null>(null);
   const wordsRef = useRef<{ start: number; end: number }[]>([]);
   const widthsRef = useRef<number[]>([]);
   const fontSizeRef = useRef(DL_DEFAULT_STYLE.fontSize);
@@ -250,9 +422,17 @@ export default function DesktopLyric() {
   const vCharElsRef = useRef<(HTMLSpanElement | null)[]>([]);
   const vBadgeElsRef = useRef<(HTMLSpanElement | null)[]>([]);
   const themeRef = useRef<DlVerticalTheme | null>(null);
+  // 歌词动画（横排非镭射）：逐字 span ref 直改，不重渲染。
+  const animRef = useRef<LyricAnimStyle>('light');
+  const animCharElsRef = useRef<(HTMLSpanElement | null)[]>([]);
+  const animCharsRef = useRef<{ text: string; start: number; end: number }[]>([]);
+  // 可选字角标（横排叠加层/动画逐字/普通竖排叠加层）ref，
+  // 与 neonChars 同序（含空格占位）；镭射/竖排主题走原 ref。
+  const badgeElsRef = useRef<(HTMLSpanElement | null)[]>([]);
+  const badgeKindRef = useRef<DlBadgeKind | null>(null);
 
-  // 镭射角标一帧（40 版）：整行统一色（已唱全浓度、未唱
-  // 同色淡显，不再彩虹逐字变色）、当前字跳起 11px 放大
+  // 星芒一帧：正文白未唱 40%、已唱冰蓝全浓度（预览 560，
+  // 星河背景在字下层）、当前字跳起 11px 放大
   // 1.12 发光呼吸、右上角四角星光最高点最亮落下淡出、
   // 镜面倒影同步+波纹横移；倒影/星光/光晕同统一色。
   const applyLaser = () => {
@@ -283,7 +463,9 @@ export default function DesktopLyric() {
       }
       const refl = laserReflectElsRef.current[i];
       if (refl) {
-        refl.style.color = color;
+        // 倒影跟高亮色（预览 560 冰蓝），不跟未唱正文白。
+        refl.style.color = dlLaserUnifiedColor(
+          { color: st.baseColor, highlightColor: highlightColorRef.current, colorCustom: st.colorCustom, highlightCustom: st.highlightCustom });
         const ripple = Math.sin(wall / 320 + i * 1.3) * 1.6;
         // 镜像同步：主字上跳，倒影下沉同等距离。
         refl.style.transform = `translate(${ripple.toFixed(1)}px, ${m.jumpPx.toFixed(1)}px) scaleY(-1)`;
@@ -291,7 +473,8 @@ export default function DesktopLyric() {
       const spark = laserSparkElsRef.current[i];
       if (spark) {
         spark.style.opacity = m.glow > 0.02 ? String(Math.min(1, m.glow * 1.15)) : '0';
-        spark.style.color = color;
+        spark.style.color = dlLaserUnifiedColor(
+          { color: st.baseColor, highlightColor: highlightColorRef.current, colorCustom: st.colorCustom, highlightCustom: st.highlightCustom });
         // 144 星芒柔和呼吸：小幅摆动不整圈旋转。
         spark.style.transform = `scale(${(0.6 + 0.55 * m.glow).toFixed(2)}) rotate(${(Math.sin(wall / 420 + i) * 14).toFixed(0)}deg)`;
       }
@@ -325,16 +508,71 @@ export default function DesktopLyric() {
         badge.style.color = flowStateRef.current.highlightCustom
           ? highlightColorRef.current : '';
         badge.style.opacity = m.glow > 0.02 ? String(Math.min(1, 0.25 + m.glow)) : '0';
-        const rot = theme === 'ice' ? (wall / 55) % 360
-          : theme === 'sakura' ? Math.sin(wall / 600 + i) * 16 : 0;
+        const kind = badgeKindRef.current;
+        const rot = kind === 'snow' ? (wall / 55) % 360
+          : kind === 'petal' ? Math.sin(wall / 600 + i) * 16 : 0;
         badge.style.transform = `scale(${(0.7 + 0.45 * m.glow).toFixed(2)}) rotate(${rot.toFixed(0)}deg)`;
       }
+    });
+  };
+
+  // 歌词动画一帧（升起/波浪/模糊/填充）：逐字状态纯函数
+  // 算，ref 直改 transform/opacity/filter/颜色。点亮走原
+  // 双层裁切不在这里。无阴影、不闪。
+  const applyAnim = () => {
+    const base = baseRef.current;
+    const tMs = base.playing ? base.tMs + (performance.now() - base.at) : base.tMs;
+    const chars = animCharsRef.current;
+    const cur = lyricAnimCurrentIndex(chars, tMs);
+    const body = flowStateRef.current.baseColor;
+    const hi = highlightColorRef.current;
+    chars.forEach((c, i) => {
+      const el = animCharElsRef.current[i];
+      if (!el) return;
+      const st = lyricAnimCharState(animRef.current, tMs, c.start, c.end, i, cur);
+      el.style.transform = `translateY(${st.translateYEm.toFixed(3)}em) scale(${st.scale.toFixed(3)})`;
+      el.style.opacity = String(st.opacity);
+      el.style.filter = st.blurEm > 0.004 ? `blur(${st.blurEm.toFixed(3)}em)` : '';
+      if (animRef.current === 'fill') {
+        const pct = Math.round(st.fill * 100);
+        el.style.backgroundImage = `linear-gradient(90deg, ${hi} ${pct}%, ${body} ${pct}%)`;
+        el.style.webkitBackgroundClip = 'text';
+        el.style.backgroundClip = 'text';
+        el.style.color = 'transparent';
+      } else {
+        el.style.backgroundImage = '';
+        el.style.color = lyricAnimCharColor(st, body, hi);
+      }
+    });
+  };
+
+  // 可选字角标一帧（横排/普通竖排）：沿用竖排主题呼吸显隐
+  // 逻辑（dlNeonCharMotion glow、雪花慢转、樱花瓣摆动），
+  // 唱到亮、未唱隐。镭射/竖排主题不走这里（原逻辑不动）。
+  const applyBadge = () => {
+    const kind = badgeKindRef.current;
+    if (!kind) return;
+    const base = baseRef.current;
+    const wall = performance.now();
+    const tMs = base.playing ? base.tMs + (wall - base.at) : base.tMs;
+    neonCharsRef.current.forEach((c, i) => {
+      const badge = badgeElsRef.current[i];
+      if (!badge) return;
+      const m = dlNeonCharMotion(tMs, c.start, c.end);
+      badge.style.color = flowStateRef.current.highlightCustom
+        ? highlightColorRef.current : '';
+      badge.style.opacity = m.glow > 0.02 ? String(Math.min(1, 0.25 + m.glow)) : '0';
+      const rot = kind === 'snow' ? (wall / 55) % 360
+        : kind === 'petal' ? Math.sin(wall / 600 + i) * 16 : 0;
+      badge.style.transform = `scale(${(0.7 + 0.45 * m.glow).toFixed(2)}) rotate(${rot.toFixed(0)}deg)`;
     });
   };
 
   const applyProgress = () => {
     if (variantRef.current === 'neon') { applyLaser(); return; }
     if (themeRef.current) { applyVerticalTheme(); return; }
+    if (!dlIsVerticalVariant(variantRef.current) && animRef.current !== 'light') { applyAnim(); applyBadge(); return; }
+    applyBadge();
     const el = hiLayerRef.current;
     if (!el) return;
     const base = baseRef.current;
@@ -350,6 +588,13 @@ export default function DesktopLyric() {
     el.style.clipPath = clipPath;
     el.style.maskImage = maskImage;
     el.style.setProperty('-webkit-mask-image', maskImage);
+    // 双行倒影高亮层同裁切，倒影里高亮扫过与主行同步。
+    const reflHi = reflectHiRef.current;
+    if (reflHi) {
+      reflHi.style.clipPath = clipPath;
+      reflHi.style.maskImage = maskImage;
+      reflHi.style.setProperty('-webkit-mask-image', maskImage);
+    }
   };
 
   // 自定义导入字体在本窗单独注册（FontFace 不跨窗共享）；
@@ -396,7 +641,7 @@ export default function DesktopLyric() {
     return () => cancelAnimationFrame(raf);
     // applyProgress 只读 ref，闭包稳定，不进依赖。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [update?.playing, update?.style?.variant]);
+  }, [update?.playing, update?.style?.variant, update?.anim]);
 
   const close = async () => {
     try {
@@ -428,10 +673,15 @@ export default function DesktopLyric() {
   const displaySubs = subLines.length ? subLines : (sub ? [sub] : []);
   const subTokens = verticalSubTokens(sub, subLines.length > 0);
   const subCount = (update?.translationOn ? 1 : 0) + (update?.romaOn ? 1 : 0);
+  // 多行模式：上一句/下一句小字淡显；下一句已作次行时不重复。
+  const contextPrev = style.multiLine ? (update?.prevLine ?? '') : '';
+  const contextNext = style.multiLine && update?.nextLine && !displaySubs.includes(update.nextLine)
+    ? update.nextLine : '';
   const locked = resolveDlLocked(localLocked, update?.locked);
   const chromeVisible = dlChromeVisible(hover, locked);
   const isVertical = dlIsVerticalVariant(style.variant);
   const vTheme = dlVerticalTheme(style.variant);
+  const badgeKind = resolveDlBadge(style.variant, style.badge);
   // 竖排字号按比例缩放（横排 34→竖排 25，照动图 21 版）；
   // 长句按字数缩字号装进窗高，不裁字（dlVerticalLayout）。
   const mainChars = line ? [...line.words.map((w) => w.text).join('')].length : 0;
@@ -470,6 +720,9 @@ export default function DesktopLyric() {
     fontSizeRef.current = effFontSize;
     variantRef.current = style.variant;
     themeRef.current = dlVerticalTheme(style.variant);
+    badgeKindRef.current = resolveDlBadge(style.variant, style.badge);
+    animRef.current = normalizeLyricAnim(update?.anim);
+    animCharsRef.current = lyricAnimChars(line?.words ?? []);
     const measure = () => {
       // 横排测词宽、竖排测词高，折算已唱长度同一公式。
         widthsRef.current = (line?.words ?? []).map((_, i) => {
@@ -485,7 +738,7 @@ export default function DesktopLyric() {
     return () => { cancelled = true; };
     // line 对象每推送都换引用，靠 lineKey 判行变化。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lineKey, style.font, style.fontSize, style.letterSpacing, style.variant, style.color, style.highlightColor, style.colorCustom, style.highlightCustom]);
+  }, [lineKey, style.font, style.fontSize, style.letterSpacing, style.variant, style.color, style.highlightColor, style.colorCustom, style.highlightCustom, style.badge, update?.anim]);
 
   // 每次推送（暂停/拖进度/同行位置跳变）后同步位置应用一次。
   useEffect(() => {
@@ -493,6 +746,11 @@ export default function DesktopLyric() {
     fontSizeRef.current = effFontSize;
     variantRef.current = style.variant;
     themeRef.current = dlVerticalTheme(style.variant);
+    badgeKindRef.current = resolveDlBadge(style.variant, style.badge);
+    animRef.current = normalizeLyricAnim(update?.anim);
+    animCharsRef.current = lyricAnimChars(update?.line?.words ?? []);
+    highlightColorRef.current = style.highlightColor;
+    flowStateRef.current.baseColor = dlVariantColors(style).color;
     lastSungRef.current = -1;
     applyProgress();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -518,6 +776,62 @@ export default function DesktopLyric() {
     setStyleMenuOpen(false);
   }, [locked]);
 
+  // 自动半透明开关有效值：本地乐观值优先，其次推送样式
+  // （默认开）。工具条点按同时 emit 给主窗口（player 接
+  // 'auto-fade' 后可同步状态）并直接落盘设置，重启不丢。
+  const autoFadeEnabled = localAutoFade ?? style.autoFade;
+  // 推送追上本地乐观值就清掉，之后以推送为准（设置页
+  // 将来改开关也能即时同步进来，不被旧本地值顶住）。
+  useEffect(() => {
+    if (localAutoFade !== null && style.autoFade === localAutoFade) setLocalAutoFade(null);
+  }, [localAutoFade, style.autoFade]);
+  const toggleAutoFade = () => {
+    const next = !autoFadeEnabled;
+    setLocalAutoFade(next);
+    void control('auto-fade');
+    void api.saveSettings({ desktop_lyric_auto_fade: next ? '1' : '0' }).catch(() => undefined);
+  };
+
+  // 鼠标移开过延迟才淡（路过不闪）；移入/移动 hover 变
+  // true 立即恢复。锁定穿透收不到鼠标事件，恒不淡，
+  // 免得淡下去靠近也恢复不了（误判）。
+  useEffect(() => {
+    if (!autoFadeEnabled || locked || hover) {
+      setAutoFadeIdle(false);
+      return;
+    }
+    const t = setTimeout(() => setAutoFadeIdle(true), dlAutoFadeDelayMs(nearEdge));
+    return () => clearTimeout(t);
+  }, [autoFadeEnabled, locked, hover, nearEdge]);
+
+  // 贴边检测：开着自动半透明时低频轮询窗口位置与显示器
+  // 范围（拖动后 1.5 秒内跟上）；非 Tauri 环境静默不贴边。
+  useEffect(() => {
+    if (!autoFadeEnabled) { setNearEdge(false); return; }
+    let cancelled = false;
+    const check = async () => {
+      try {
+        const { getCurrentWindow, currentMonitor } = await import('@tauri-apps/api/window');
+        const monitor = await currentMonitor().catch(() => null);
+        if (!monitor || cancelled) return;
+        const win = getCurrentWindow();
+        const [pos, size] = await Promise.all([win.outerPosition(), win.outerSize()]);
+        if (cancelled) return;
+        const scale = monitor.scaleFactor || 1;
+        setNearEdge(dlNearScreenEdge(
+          { x: pos.x / scale, y: pos.y / scale, width: size.width / scale, height: size.height / scale },
+          {
+            x: monitor.position.x / scale, y: monitor.position.y / scale,
+            width: monitor.size.width / scale, height: monitor.size.height / scale,
+          },
+        ));
+      } catch { /* 忽略 */ }
+    };
+    void check();
+    const timer = setInterval(() => void check(), 1500);
+    return () => { cancelled = true; clearInterval(timer); };
+  }, [autoFadeEnabled]);
+
   // 窗尺寸随版式/字号：横排 900 宽自适应高，竖排窄高。
   // 切版式先通知 Rust 挪到该朝向记住的位置（横/竖位置分开
   // 存，免得竖排靠右切回横排 900 宽出屏、或横排贴底切竖排
@@ -536,7 +850,7 @@ export default function DesktopLyric() {
           await import('@tauri-apps/api/window');
         if (cancelled) return;
         const win = getCurrentWindow();
-        const size = dlWindowSize(variant, fontSize, 16, 0, letterSpacing, Math.max(1, subCount)); // 固定窗高，换行不跳
+        const size = dlWindowSize(variant, fontSize, 16, 0, letterSpacing, Math.max(1, subCount), style.multiLine); // 固定窗高，换行不跳
         await win.setSize(new LogicalSize(size.width, size.height));
         // 钳制在当前显示器内：靠右/靠底时往回拉，别出屏。
         const monitor = await currentMonitor().catch(() => null);
@@ -557,7 +871,7 @@ export default function DesktopLyric() {
       } catch { /* 忽略 */ }
     })();
     return () => { cancelled = true; };
-  }, [variant, fontSize, letterSpacing, subCount]); // 不随歌词行字数 resize，工具条稳定
+  }, [variant, fontSize, letterSpacing, subCount, style.multiLine]); // 不随歌词行字数 resize，工具条稳定
 
   // 版式配色一律用设置双色，改色立即生效（dlVariantColors）。
   const colors = dlVariantColors(style);
@@ -579,6 +893,12 @@ export default function DesktopLyric() {
       colorCustom: style.colorCustom, highlightCustom: style.highlightCustom,
     }),
     '--dl-bg-opacity': String(style.opacity / 100),
+    // 自动半透明整窗淡（工具条悬停时 hover 恒恢复 1，
+    // 不会淡到点不着）；过渡平滑不闪。
+    opacity: dlAutoFadeOpacity({
+      enabled: autoFadeEnabled, hover, locked, idle: autoFadeIdle, nearEdge,
+    }),
+    transition: 'opacity .45s ease',
   } as CSSProperties;
 
   return (
@@ -594,20 +914,26 @@ export default function DesktopLyric() {
         // 镭射角标（40 版定版）：整行统一色、镜面倒影、扫描
         // 光带、当前字跳起发光、右上角四角星光。
         <div className="dl-laser" data-tauri-drag-region>
+          {/* 星河背景层（星河独立样式已删并入星芒，预览 560） */}
+          <DlRainGalaxy variant="galaxy" playing={!!update?.playing}
+            highlightColor={style.highlightColor} highlightCustom={style.highlightCustom} />
           <div className="dl-scan" aria-hidden="true" />
           {/* stage 按行 key 重挂载做淡入转场；扫描光在
               stage 外不重启。倒影是独立一行常驻渲染（高度按
               字号预留、容器 mask 渐隐），不再绝对定位挂在每字
               下靠逐字 mask——那条路换行/重绘时有概率整行丢失。 */}
           <div key={lineKey} className="dl-laser-stage dl-line-enter" data-tauri-drag-region>
+          {contextPrev && <div className="dl-sub dl-context" data-tauri-drag-region>{contextPrev}</div>}
           <div className="dl-laser-line" data-tauri-drag-region>
             {line ? dlNeonChars(line.words).map((c, i) => (
               <span key={i} className="dl-laser-char" data-tauri-drag-region
                 ref={(el) => { laserCharElsRef.current[i] = el; }}>
                 <span className="dl-laser-main" data-tauri-drag-region
                   ref={(el) => { laserMainElsRef.current[i] = el; }}>{c.text === ' ' ? '\u00a0' : c.text}</span>
+                {badgeKind && (
                 <span className="dl-laser-spark" aria-hidden="true"
-                  ref={(el) => { laserSparkElsRef.current[i] = el; }}><BadgeSparkle /></span>
+                  ref={(el) => { laserSparkElsRef.current[i] = el; }}><DlBadgeIcon kind={badgeKind} /></span>
+                )}
               </span>
             )) : (
               <span className="dl-flow-idle" data-tauri-drag-region>
@@ -624,6 +950,7 @@ export default function DesktopLyric() {
             </div>
           )}
           {displaySubs.map((s, i) => <div key={i} className="dl-sub" data-tauri-drag-region>{s}</div>)}
+          {contextNext && <div className="dl-sub dl-context" data-tauri-drag-region>{contextNext}</div>}
           </div>
         </div>
       ) : isVertical ? (
@@ -631,6 +958,16 @@ export default function DesktopLyric() {
         // 下一句）小字列在左，中间细竖线两端淡出。高亮双层
         // 纯色纵向裁切从上到下扫过，与横排同一套折算。
         <div className="dl-vertical" data-tauri-drag-region>
+          {contextNext && (
+            <div className="dl-vcol dl-vcol-sub dl-context" data-tauri-drag-region>
+              {verticalSubTokens(contextNext, false).map((tok, i) => <span key={i} data-tauri-drag-region>{tok}</span>)}
+            </div>
+          )}
+          {contextPrev && (
+            <div className="dl-vcol dl-vcol-sub dl-context" data-tauri-drag-region>
+              {verticalSubTokens(contextPrev, false).map((tok, i) => <span key={i} data-tauri-drag-region>{tok}</span>)}
+            </div>
+          )}
           {displaySubs.map((s, si) => (
             <div key={`${si}:${s}`} className="dl-vcol dl-vcol-sub dl-vsub-enter" data-tauri-drag-region
               style={vTheme && dlCustomColors(style).body ? { color: style.color } : undefined}>
@@ -648,16 +985,18 @@ export default function DesktopLyric() {
                     <span key={i} className="dl-vchar-wrap" data-tauri-drag-region>
                       <span className="dl-vchar" data-tauri-drag-region
                         ref={(el) => { vCharElsRef.current[i] = el; }}>{c.text}</span>
-                      <span className={`dl-vbadge dl-corner-${corner}`} aria-hidden="true"
+                      {badgeKind && (
+                      <span className={`dl-vbadge dl-corner-${corner} dl-badge-${badgeKind}`} aria-hidden="true"
                         ref={(el) => { vBadgeElsRef.current[i] = el; }}>
-                        {vTheme === 'sakura' ? <BadgePetal /> : vTheme === 'moon' ? <BadgeMoon /> : <BadgeSnow />}
+                        <DlBadgeIcon kind={badgeKind} />
                       </span>
+                      )}
                     </span>
                   );
                 })}
               </div>
             ) : line ? (
-              <div key={lineKey} className="dl-vline dl-vline-enter" data-tauri-drag-region>
+              <div key={lineKey} className={`dl-vline dl-vline-enter${badgeKind ? ' dl-vline-badge' : ''}`} data-tauri-drag-region>
                 <div className="dl-vlayer dl-layer-base" data-tauri-drag-region>
                   {line.words.map((w, i) => (
                     <span
@@ -680,6 +1019,21 @@ export default function DesktopLyric() {
                     <span key={i} className="dl-vword">{w.text}</span>
                   ))}
                 </div>
+                {badgeKind && (
+                  <div className="dl-vlayer dl-badge-layer" aria-hidden="true">
+                    {dlNeonChars(line.words).map((c, i) => (
+                      <span key={i} className="dl-vbadge-char">
+                        {c.text === ' ' ? '\u00a0' : c.text}
+                        {c.text.trim() !== '' && (
+                          <span className={`dl-vbadge dl-corner-1 dl-badge-${badgeKind}`}
+                            ref={(el) => { badgeElsRef.current[i] = el; }}>
+                            <DlBadgeIcon kind={badgeKind} />
+                          </span>
+                        )}
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
             ) : (
               <div className="dl-vidle" data-tauri-drag-region>
@@ -692,10 +1046,32 @@ export default function DesktopLyric() {
         </div>
       ) : line ? (
         <div key={lineKey} className="dl-lines dl-line-enter" data-tauri-drag-region>
+          {contextPrev && <div className="dl-sub dl-context" data-tauri-drag-region>{contextPrev}</div>}
+          {style.variant === 'double' && (
+            // 雨落背景层（雨落独立样式已删并入双行，预览 561）
+            <DlRainGalaxy variant="rain" playing={!!update?.playing}
+              highlightColor={style.highlightColor} highlightCustom={style.highlightCustom} />
+          )}
           <div className="dl-text" data-tauri-drag-region>
             {/* 双层纯色文字：底层正文色、顶层高亮色裁切到
                 已唱宽度。初始全裁，layout effect 绘制前应用。 */}
             <div className="dl-line" data-tauri-drag-region>
+              {normalizeLyricAnim(update?.anim) !== 'light' ? (
+                <div className="dl-layer dl-anim-line" data-tauri-drag-region>
+                  {lyricAnimChars(line.words).map((c, i) => (
+                    <span key={i} className="dl-anim-char" data-tauri-drag-region
+                      ref={(el) => { animCharElsRef.current[i] = el; }}>
+                      {c.text === ' ' ? '\u00a0' : c.text}
+                      {badgeKind && c.text.trim() !== '' && (
+                        <span className={`dl-vbadge dl-corner-1 dl-badge-${badgeKind}`} aria-hidden="true"
+                          ref={(el) => { badgeElsRef.current[i] = el; }}>
+                          <DlBadgeIcon kind={badgeKind} />
+                        </span>
+                      )}
+                    </span>
+                  ))}
+                </div>
+              ) : (<>
               <div className="dl-layer dl-layer-base" data-tauri-drag-region>
                 {line.words.map((w, i) => (
                   <span key={i} data-tauri-drag-region
@@ -714,9 +1090,49 @@ export default function DesktopLyric() {
                   <span key={i}>{w.text}</span>
                 ))}
               </div>
+              {badgeKind && (
+                <div className="dl-layer dl-badge-layer" aria-hidden="true">
+                  {dlNeonChars(line.words).map((c, i) => (
+                    <span key={i} className="dl-badge-char">
+                      {c.text === ' ' ? '\u00a0' : c.text}
+                      {c.text.trim() !== '' && (
+                        <span className={`dl-vbadge dl-corner-1 dl-badge-${badgeKind}`}
+                          ref={(el) => { badgeElsRef.current[i] = el; }}>
+                          <DlBadgeIcon kind={badgeKind} />
+                        </span>
+                      )}
+                    </span>
+                  ))}
+                </div>
+              )}
+              </>)}
             </div>
+            {style.variant === 'double' && normalizeLyricAnim(update?.anim) === 'light' && (
+              // 星芒式倒影（预览 561）：逐字镜像+波纹横移+渐隐，
+              // 正文/高亮双层与主行同色同裁切；次行在其下。
+              <div className="dl-double-reflect" aria-hidden="true">
+                <div className="dl-double-reflect-layer dl-layer-base">
+                  {dlNeonChars(line.words).map((c, i) => (
+                    <span key={i} className="dl-double-reflect-char"
+                      style={{ animationDelay: `${(-i * 0.416).toFixed(3)}s` }}>
+                      {c.text === ' ' ? '\u00a0' : c.text}
+                    </span>
+                  ))}
+                </div>
+                <div className="dl-double-reflect-layer dl-layer-hi" ref={reflectHiRef}
+                  style={{ clipPath: 'inset(0 100% 0 0)' }}>
+                  {dlNeonChars(line.words).map((c, i) => (
+                    <span key={i} className="dl-double-reflect-char"
+                      style={{ animationDelay: `${(-i * 0.416).toFixed(3)}s` }}>
+                      {c.text === ' ' ? '\u00a0' : c.text}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
           {displaySubs.map((s, i) => <div key={i} className="dl-sub" data-tauri-drag-region>{s}</div>)}
+          {contextNext && <div className="dl-sub dl-context" data-tauri-drag-region>{contextNext}</div>}
         </div>
       ) : (
         <div className="dl-text dl-idle" data-tauri-drag-region>
@@ -784,6 +1200,14 @@ export default function DesktopLyric() {
           onClick={() => void control('translation')}>译</button>
         <button title="罗马音开关" className={`dl-font-btn${update?.romaOn ? ' active' : ''}`}
           onClick={() => void control('roma')}>音</button>
+        <button
+          title={update?.globalMode ? '全局模式：开（所有歌都用当前选定整套；点击关闭回歌曲记忆）' : '全局模式：关（点击开启，当前选定整套变全局、所有歌都用）'}
+          className={`dl-font-btn${update?.globalMode ? ' active' : ''}`}
+          onClick={() => void control('global-mode')}>全</button>
+        <button
+          title={autoFadeEnabled ? '鼠标远离自动半透明：开（贴边淡得更深；点击关闭）' : '鼠标远离自动半透明：关（点击开启）'}
+          className={`dl-font-btn${autoFadeEnabled ? ' active' : ''}`}
+          onClick={toggleAutoFade}>淡</button>
         <button
           title="切换样式"
           className={`dl-font-btn${styleMenuOpen ? ' active' : ''}`}

@@ -200,6 +200,118 @@ func (s *store) listHistory(limit int) ([]map[string]any, error) {
 	return out, rows.Err()
 }
 
+// weeklyStats 听歌周报聚合（captain 批准队列第 1 批）：
+// history 每次播放落一行，按 since 起聚合真实播放次数。
+// 实际收听时长没记录，estimated_seconds 是按每次播放的
+// 歌曲全长累计的估算，前端界面明说口径，不冒充真实时长。
+func (s *store) weeklyStats(since int64, days int) (map[string]any, error) {
+	var totalPlays, distinctSongs, distinctArtists, estimatedSeconds int64
+	err := s.db.QueryRow(
+		`SELECT COUNT(*), COUNT(DISTINCT hash),
+			COUNT(DISTINCT NULLIF(TRIM(COALESCE(artist,'')),'')),
+			COALESCE(SUM(COALESCE(duration,0)),0)
+		 FROM history WHERE played_at >= ?`, since,
+	).Scan(&totalPlays, &distinctSongs, &distinctArtists, &estimatedSeconds)
+	if err != nil {
+		return nil, err
+	}
+
+	topSongs := []map[string]any{}
+	rows, err := s.db.Query(
+		`SELECT hash, COALESCE(MAX(name),''), COALESCE(MAX(artist),''),
+			COALESCE(MAX(album),''), COALESCE(MAX(cover),''),
+			COALESCE(MAX(duration),0), COALESCE(MAX(extra),''),
+			COUNT(*) AS plays, MAX(played_at) AS last_played
+		 FROM history WHERE played_at >= ?
+		 GROUP BY hash ORDER BY plays DESC, last_played DESC LIMIT 10`, since)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var m songMeta
+		var extraJSON string
+		var plays, lastPlayed int64
+		if err := rows.Scan(&m.Hash, &m.Name, &m.Artist, &m.Album, &m.Cover,
+			&m.Duration, &extraJSON, &plays, &lastPlayed); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		source, extra := metaSourceExtra(extraJSON)
+		topSongs = append(topSongs, map[string]any{
+			"id": m.Hash, "hash": m.Hash, "name": m.Name, "artist": m.Artist,
+			"album": m.Album, "cover": m.Cover, "duration": m.Duration,
+			"source": source, "extra": extra,
+			"plays": plays, "last_played_at": lastPlayed,
+		})
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+
+	topArtists := []map[string]any{}
+	rows, err = s.db.Query(
+		`SELECT TRIM(artist) AS a, COUNT(*) AS plays, COUNT(DISTINCT hash) AS songs
+		 FROM history
+		 WHERE played_at >= ? AND TRIM(COALESCE(artist,'')) <> ''
+		 GROUP BY a ORDER BY plays DESC, songs DESC LIMIT 10`, since)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var artist string
+		var plays, songs int64
+		if err := rows.Scan(&artist, &plays, &songs); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		topArtists = append(topArtists, map[string]any{
+			"artist": artist, "plays": plays, "songs": songs,
+		})
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+
+	daily := []map[string]any{}
+	rows, err = s.db.Query(
+		`SELECT date(played_at, 'unixepoch', 'localtime') AS d, COUNT(*) AS plays
+		 FROM history WHERE played_at >= ?
+		 GROUP BY d ORDER BY d ASC`, since)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var date string
+		var plays int64
+		if err := rows.Scan(&date, &plays); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		daily = append(daily, map[string]any{"date": date, "plays": plays})
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+
+	return map[string]any{
+		"days":              days,
+		"since":             since,
+		"total_plays":       totalPlays,
+		"distinct_songs":    distinctSongs,
+		"distinct_artists":  distinctArtists,
+		"estimated_seconds": estimatedSeconds,
+		"top_songs":         topSongs,
+		"top_artists":       topArtists,
+		"daily":             daily,
+	}, nil
+}
+
 func (s *store) addFavorite(m songMeta) error {
 	_, err := s.db.Exec(
 		`INSERT OR REPLACE INTO favorites(hash,name,artist,album,cover,duration,extra,added_at) VALUES(?,?,?,?,?,?,?,?)`,
@@ -465,6 +577,26 @@ func (s *store) getSongMemory(hash string) (string, bool) {
 	return cfg, err == nil
 }
 
+func (s *store) listSongMemory() ([]map[string]any, error) {
+	rows, err := s.db.Query(`SELECT hash,config FROM song_memory ORDER BY updated_at DESC`)
+	if err != nil { return nil, err }
+	defer rows.Close()
+	out := []map[string]any{}
+	for rows.Next() {
+		var hash, cfg string
+		if err := rows.Scan(&hash, &cfg); err != nil { return nil, err }
+		var parsed map[string]any
+		if json.Unmarshal([]byte(cfg), &parsed) == nil {
+			out = append(out, map[string]any{"hash": hash, "config": parsed})
+		}
+	}
+	return out, rows.Err()
+}
+func (s *store) clearSongMemory() (int64, error) {
+	res, err := s.db.Exec(`DELETE FROM song_memory`)
+	if err != nil { return 0, err }
+	return res.RowsAffected()
+}
 func (s *store) putSongMemory(hash, config string) error {
 	_, err := s.db.Exec(
 		`INSERT OR REPLACE INTO song_memory(hash,config,updated_at) VALUES(?,?,?)`,

@@ -21,6 +21,8 @@ use tauri::{
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
 #[cfg(windows)]
+mod smtc;
+#[cfg(windows)]
 mod thumbbar;
 
 /// 真退出应用（免责声明不同意时用）：主窗口关闭默认隐藏到托盘，
@@ -37,6 +39,35 @@ fn set_thumbbar_playing(playing: bool) {
     thumbbar::set_playing(playing);
     #[cfg(not(windows))]
     let _ = playing;
+}
+
+/// 系统媒体控件 SMTC 同步（队列第 3 批）：标题/歌手/专辑/
+/// 封面/播放状态/进度推给 Windows 锁屏与音量浮层。
+/// 锁屏不开放自定义歌词，能做的就是把这些信息做齐
+/// （见 smtc.rs 头注）。非 Windows 空操作。
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+fn set_smtc_state(
+    title: String,
+    artist: String,
+    album: String,
+    cover_url: String,
+    playing: bool,
+    duration_sec: f64,
+    position_sec: f64,
+) {
+    #[cfg(windows)]
+    smtc::set_state(
+        &title,
+        &artist,
+        &album,
+        &cover_url,
+        playing,
+        duration_sec,
+        position_sec,
+    );
+    #[cfg(not(windows))]
+    let _ = (title, artist, album, cover_url, playing, duration_sec, position_sec);
 }
 
 /// 固定外链（设置页字体下载 + 登录弹窗各平台官方注册/登录页）：
@@ -1210,6 +1241,24 @@ fn reset_shortcuts(
     Ok(bindings_to_wire(&registered))
 }
 
+/// 最大化几何（captain 报任务栏隐藏时最大化铺不满）：主窗恒
+/// 无框，系统默认 WM_GETMINMAXINFO 按带边框窗口算最大尺寸，
+/// 无框窗最大化后四边留一圈边框宽度的缝。改按所在显示器
+/// 工作区（rcWork）算：任务栏显示时工作区不含任务栏，
+/// 任务栏隐藏/自动隐藏时工作区等于全屏，最大化正好铺满。
+/// 返回 (ptMaxPosition, ptMaxSize)；ptMaxPosition 按 Win32
+/// 约定是相对所在显示器左上角的偏移。入参为
+/// (left, top, right, bottom) 物理像素矩形。
+fn maximized_geometry(
+    work: (i32, i32, i32, i32),
+    monitor: (i32, i32, i32, i32),
+) -> ((i32, i32), (i32, i32)) {
+    (
+        ((work.0 - monitor.0).abs(), (work.1 - monitor.1).abs()),
+        ((work.2 - work.0).abs(), (work.3 - work.1).abs()),
+    )
+}
+
 /// 部署重启时是否最小化启动：环境变量 LYROVA_START_MINIMIZED
 /// 为 1/true 时主窗口进任务栏，不弹到 captain 前台，他自己
 /// 从任务栏点开。没设或其它值行为与原来完全一致（正常显示），
@@ -1841,6 +1890,190 @@ async fn set_mini_player(app: tauri::AppHandle, enabled: bool) -> Result<(), Str
     result
 }
 
+
+const MULTI_LYRIC_LABEL: &str = "multi-lyric";
+
+/// 多屏选屏纯逻辑（与前端 pickMonitorIndex 同口径）：
+/// selected >= 0 且存在就用它；否则第一块非主屏；
+/// 没有非主屏用第一块；一块都没有回 None。
+fn pick_monitor_index(primary_flags: &[bool], selected: i64) -> Option<usize> {
+    if primary_flags.is_empty() {
+        return None;
+    }
+    if selected >= 0 && (selected as usize) < primary_flags.len() {
+        return Some(selected as usize);
+    }
+    if let Some(i) = primary_flags.iter().position(|primary| !primary) {
+        return Some(i);
+    }
+    Some(0)
+}
+
+fn multi_lyric_log(msg: &str) {
+    use std::io::Write;
+    let path = std::env::temp_dir().join("lyrova-multi-lyric.log");
+    if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(path) {
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let _ = writeln!(f, "[{ts}] {msg}");
+    }
+}
+
+/// 显示器列表（设置页选屏用）：序号/名称/物理分辨率/位置/
+/// 是否主屏。序号与 set_multi_lyric 的 monitor_index 对应，
+/// 都是 available_monitors 的顺序；插拔后重新列。
+#[tauri::command]
+async fn list_monitors(app: tauri::AppHandle) -> Result<Vec<serde_json::Value>, String> {
+    let monitors = app
+        .available_monitors()
+        .map_err(|e| format!("读取显示器列表失败: {e}"))?;
+    let primary = app.primary_monitor().ok().flatten();
+    let primary_pos = primary.as_ref().map(|m| (m.position().x, m.position().y));
+    Ok(monitors
+        .iter()
+        .enumerate()
+        .map(|(i, m)| {
+            serde_json::json!({
+                "index": i,
+                "name": m.name().cloned().unwrap_or_default(),
+                "width": m.size().width,
+                "height": m.size().height,
+                "x": m.position().x,
+                "y": m.position().y,
+                "primary": primary_pos == Some((m.position().x, m.position().y)),
+            })
+        })
+        .collect())
+}
+
+/// 把多屏窗挪到目标显示器并真全屏：先退全屏再挪位置/尺寸
+/// （全屏状态下挪窗在 Windows 上不生效），显示后再进全屏，
+/// 全屏落在窗口当前所在的那块屏上。
+fn show_multi_lyric(
+    window: &tauri::WebviewWindow,
+    monitor: &tauri::Monitor,
+) -> Result<(), String> {
+    let scale = monitor.scale_factor();
+    let (x, y) = (
+        monitor.position().x as f64 / scale,
+        monitor.position().y as f64 / scale,
+    );
+    let (w, h) = (
+        monitor.size().width as f64 / scale,
+        monitor.size().height as f64 / scale,
+    );
+    let _ = window.set_fullscreen(false);
+    window
+        .set_position(tauri::LogicalPosition::new(x, y))
+        .map_err(|e| format!("移动多屏歌词窗失败: {e}"))?;
+    let _ = window.set_size(tauri::LogicalSize::new(w, h));
+    window
+        .show()
+        .map_err(|e| format!("显示多屏歌词窗失败: {e}"))?;
+    window
+        .set_fullscreen(true)
+        .map_err(|e| format!("多屏歌词窗全屏失败: {e}"))?;
+    // 拿焦点：建窗 focused(false) 且 show 不抢焦点时，Esc
+    // 按键进不了本窗（captain 实测双击/Esc 都不退出）。
+    // 用户主动打开多屏歌词，焦点给它，Esc/双击/× 都能关；
+    // 要操作主窗口点回去即可。
+    let _ = window.set_focus();
+    let visible = window.is_visible().unwrap_or(false);
+    multi_lyric_log(&format!(
+        "show: monitor=({x},{y},{w}x{h}) is_visible={visible} fullscreen={:?}",
+        window.is_fullscreen().ok()
+    ));
+    if !visible {
+        return Err("多屏歌词窗已创建但显示不出来（is_visible=false）".to_string());
+    }
+    Ok(())
+}
+
+fn create_multi_lyric(
+    app: &tauri::AppHandle,
+    monitor: &tauri::Monitor,
+) -> Result<(), String> {
+    let scale = monitor.scale_factor();
+    let (x, y) = (
+        monitor.position().x as f64 / scale,
+        monitor.position().y as f64 / scale,
+    );
+    let (w, h) = (
+        monitor.size().width as f64 / scale,
+        monitor.size().height as f64 / scale,
+    );
+    multi_lyric_log(&format!("create: pos=({x},{y}) size=({w}x{h})"));
+    let window = WebviewWindowBuilder::new(
+        app,
+        MULTI_LYRIC_LABEL,
+        WebviewUrl::App("multi.html".into()),
+    )
+    .title("多屏歌词")
+    .inner_size(w, h)
+    .position(x, y)
+    .decorations(false)
+    .transparent(false)
+    .skip_taskbar(true)
+    .resizable(false)
+    .shadow(false)
+    // 不抢焦点：主窗口照常操作，第二块屏只显示。
+    .focused(false)
+    .build()
+    .map_err(|e| {
+        multi_lyric_log(&format!("create failed: {e}"));
+        format!("创建多屏歌词窗失败: {e}")
+    })?;
+    multi_lyric_log("create ok");
+    show_multi_lyric(&window, monitor)
+}
+
+/// 前端开关多屏歌词（第 2 批）：monitor_index -1 自动选
+/// 第一块非主屏（没有就主屏）。关只是退全屏+隐藏，窗口
+/// 留着再开不用重建；Alt+F4/Esc/双击关闭同步开关状态。
+/// 必须是 async 命令，理由同 set_desktop_lyric（同步建窗
+/// 在 Windows 上与 WebView2 死锁）。
+#[tauri::command]
+async fn set_multi_lyric(
+    app: tauri::AppHandle,
+    enabled: bool,
+    monitor_index: i64,
+) -> Result<(), String> {
+    multi_lyric_log(&format!(
+        "set_multi_lyric enabled={enabled} monitor_index={monitor_index} (async)"
+    ));
+    let result = if enabled {
+        let monitors = app
+            .available_monitors()
+            .map_err(|e| format!("读取显示器列表失败: {e}"))?;
+        let primary = app.primary_monitor().ok().flatten();
+        let primary_pos = primary.as_ref().map(|m| (m.position().x, m.position().y));
+        let flags: Vec<bool> = monitors
+            .iter()
+            .map(|m| primary_pos == Some((m.position().x, m.position().y)))
+            .collect();
+        match pick_monitor_index(&flags, monitor_index) {
+            Some(i) => match app.get_webview_window(MULTI_LYRIC_LABEL) {
+                Some(window) => show_multi_lyric(&window, &monitors[i]),
+                None => create_multi_lyric(&app, &monitors[i]),
+            },
+            None => Err("没有检测到显示器，多屏歌词开不了".to_string()),
+        }
+    } else if let Some(window) = app.get_webview_window(MULTI_LYRIC_LABEL) {
+        let _ = window.set_fullscreen(false);
+        let r = window.hide().map_err(|e| e.to_string());
+        multi_lyric_log(&format!("hide: ok={}", r.is_ok()));
+        r
+    } else {
+        Ok(())
+    };
+    if let Err(e) = &result {
+        multi_lyric_log(&format!("set_multi_lyric failed: {e}"));
+    }
+    result
+}
+
 /// 是否需要自降权：进程以管理员（高完整性）运行时，普通权限
 /// 软件（如 OBS）的键盘钩子收不到 Lyrova 前台时的按键，OBS
 /// 录制快捷键按了没反应，关全局快捷键总开关也救不了——不是
@@ -2377,6 +2610,8 @@ fn main() {
             #[cfg(windows)]
             if let Some(window) = app.get_webview_window("main") {
                 thumbbar::install(app.handle(), &window);
+                // SMTC 记主窗口句柄，首次推状态时惰性建会话。
+                smtc::install(app.handle(), &window);
             }
             Ok(())
         })
@@ -2428,6 +2663,16 @@ fn main() {
                             .emit_to("main", "desktop-lyric-closed", ());
                     }
                     _ => {}
+                }
+            }
+            if window.label() == MULTI_LYRIC_LABEL {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    let _ = window.set_fullscreen(false);
+                    let _ = window.hide();
+                    api.prevent_close();
+                    let _ = window
+                        .app_handle()
+                        .emit_to("main", "multi-lyric-closed", ());
                 }
             }
             if window.label() == MINI_LABEL {
@@ -2496,12 +2741,15 @@ fn main() {
             set_desktop_lyric_locked,
             set_desktop_lyric_variant,
             set_mini_player,
+            list_monitors,
+            set_multi_lyric,
             get_shortcuts,
             get_shortcuts_enabled,
             set_shortcuts_enabled,
             set_shortcut,
             reset_shortcuts,
             set_thumbbar_playing,
+            set_smtc_state,
             open_font_download,
             open_platform_web_login,
             pick_download_dir,
@@ -2757,6 +3005,30 @@ mod tests {
     }
 
     #[test]
+    fn maximized_geometry_uses_work_area() {
+        // 任务栏隐藏：工作区等于全屏，最大化铺满整屏。
+        assert_eq!(
+            maximized_geometry((0, 0, 1920, 1080), (0, 0, 1920, 1080)),
+            ((0, 0), (1920, 1080))
+        );
+        // 任务栏在底部显示：工作区高少任务栏，不盖任务栏。
+        assert_eq!(
+            maximized_geometry((0, 0, 1920, 1040), (0, 0, 1920, 1080)),
+            ((0, 0), (1920, 1040))
+        );
+        // 任务栏在左侧：位置偏移等于任务栏宽。
+        assert_eq!(
+            maximized_geometry((48, 0, 1920, 1080), (0, 0, 1920, 1080)),
+            ((48, 0), (1872, 1080))
+        );
+        // 副屏原点为负：位置相对该屏左上角，不串到主屏坐标。
+        assert_eq!(
+            maximized_geometry((-1920, 0, 0, 1040), (-1920, 0, 0, 1080)),
+            ((0, 0), (1920, 1040))
+        );
+    }
+
+    #[test]
     fn mini_tucked_position_not_saved() {
         // 1920×1080 显示器、360×120 迷你窗。
         let mon_pos = (0, 0);
@@ -2791,6 +3063,18 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn multi_monitor_pick() {
+        // 自动：优先非主屏；选定存在用选定；选定失效回自动；
+        // 单屏用主屏；无屏回 None。
+        assert_eq!(pick_monitor_index(&[true, false, false], -1), Some(1));
+        assert_eq!(pick_monitor_index(&[false, true], -1), Some(0));
+        assert_eq!(pick_monitor_index(&[true, false], 0), Some(0));
+        assert_eq!(pick_monitor_index(&[true, false], 5), Some(1));
+        assert_eq!(pick_monitor_index(&[true], -1), Some(0));
+        assert_eq!(pick_monitor_index(&[], -1), None);
+    }
+
     fn start_minimized_env_parsing() {
         // 只有 1/true（不分大小写、容忍空白）才最小化启动；
         // 没设或其它值正常显示，双击打开不受影响。

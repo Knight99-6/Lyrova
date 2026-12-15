@@ -15,7 +15,8 @@ execFileSync(process.execPath, ['node_modules/typescript/bin/tsc',
   '--ignoreConfig',
 ], { stdio: 'inherit' });
 
-const { inAppActionForKey } = await import(pathToFileURL(path.join(os.tmpdir(), 'in-app-shortcuts-out', 'inAppShortcuts.js')).href);
+const { inAppActionForKey, nextSingleDecor, pickRandomLayoutId } = await import(pathToFileURL(path.join(os.tmpdir(), 'in-app-shortcuts-out', 'inAppShortcuts.js')).href);
+import { readFileSync } from 'node:fs';
 
 let failures = 0;
 function check(cond, msg) {
@@ -28,6 +29,7 @@ const ev = (code, mods = {}) => ({
   ctrlKey: !!mods.ctrl,
   altKey: !!mods.alt,
   metaKey: !!mods.meta,
+  shiftKey: !!mods.shift,
 });
 const body = { tagName: 'BODY', isContentEditable: false };
 
@@ -58,6 +60,40 @@ check(
 check(inAppActionForKey(ev('Space', { ctrl: 1 }), body) === null, 'Ctrl+空格放行');
 check(inAppActionForKey(ev('ArrowRight', { alt: 1 }), body) === null, 'Alt+右放行');
 check(inAppActionForKey(ev('ArrowUp', { meta: 1 }), body) === null, 'Win+上放行');
+
+// 全屏版式轮换与装饰轮换
+check(inAppActionForKey(ev('KeyL'), body) === 'layout-next', 'L=下一版式');
+check(inAppActionForKey(ev('KeyL', { shift: 1 }), body) === 'layout-prev', 'Shift+L=上一版式');
+check(inAppActionForKey(ev('KeyD', { shift: 1 }), body) === 'decor-next', 'Shift+D=轮换装饰');
+check(inAppActionForKey(ev('KeyD'), body) === null, '裸 D 放行不抢打字');
+check(inAppActionForKey(ev('KeyD', { shift: 1, ctrl: 1 }), body) === null, 'Ctrl+Shift+D 放行不跟全局组合打架');
+check(inAppActionForKey(ev('KeyD', { shift: 1, alt: 1 }), body) === null, 'Alt+Shift+D 放行');
+check(inAppActionForKey(ev('KeyD', { shift: 1 }), { tagName: 'INPUT' }) === null, '输入框里 Shift+D 放行');
+check(inAppActionForKey(ev('Space', { shift: 1 }), body) === 'toggle', 'Shift+空格照常播放/暂停');
+
+// 装饰轮换序列：素心→单装饰逐个→回素心；多选从第一个重轮
+const decorIds = ['ripple', 'snow', 'firefly'];
+check(nextSingleDecor([], decorIds).join() === 'ripple', '素心 Shift+D 到第一个装饰');
+check(nextSingleDecor(['ripple'], decorIds).join() === 'snow', '单装饰轮到下一个');
+check(nextSingleDecor(['firefly'], decorIds).length === 0, '最后一个轮回素心');
+check(nextSingleDecor(['snow', 'firefly'], decorIds).join() === 'ripple', '多选叠加按 Shift+D 切单装饰从第一个');
+check(nextSingleDecor(['aurora'], decorIds).join() === 'ripple', '未知装饰回第一个不卡死');
+check(nextSingleDecor([], []).length === 0, '空装饰表回素心');
+
+// 版式随机抽取：排除当前/上一首，保证换样子；全排除回退全池
+const layoutIds = ['a', 'b', 'c', 'd'];
+check(pickRandomLayoutId(layoutIds, 'a', () => 0) === 'b', '随机抽取排除当前版式');
+check(pickRandomLayoutId(layoutIds, ['a', 'b'], () => 0.99) === 'd', '随机抽取排除多个');
+check(pickRandomLayoutId(layoutIds, layoutIds, () => 0) === 'a', '全被排除回退全池不卡死');
+check(pickRandomLayoutId([], 'a', () => 0) === null, '空版式池回 null');
+check(pickRandomLayoutId(layoutIds, 'x', () => 1) === 'd', 'rand=1 钳到最后一个不越界');
+
+// 接线：全屏组件本地拦截 Shift+D、装饰菜单提示、版式随机开关
+const fsx = readFileSync('src/components/FullscreenPlayer.tsx', 'utf8');
+check(fsx.includes("'decor-next'") && fsx.includes('nextSingleDecor'), '全屏 Shift+D 装饰轮换接线');
+check(fsx.includes('Shift+D 轮换单装饰/素心'), '装饰菜单 Shift+D 提示');
+check(fsx.includes('版式随机') && fsx.includes('pickRandomLayoutId'), '版式随机开关接线');
+check(!fsx.includes('setFullscreenLayout(picked)'), '随机抽取不走 setFullscreenLayout（不写歌曲记忆）');
 
 if (failures > 0) {
   console.error(`${failures} 个失败`);

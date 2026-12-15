@@ -9,8 +9,30 @@ export const APP_THEMES = [
   { value: 'ai-cover', label: 'AI主题·封面取色' },
 ] as const;
 export type AppTheme = (typeof APP_THEMES)[number]['value'];
+// 主界面主题色（播放栏/列表强调色 --app-accent）：跟主界面
+// 主题走，不跟全屏歌词版式/高亮色（captain 实报：自定义
+// 青蓝背景播放栏还是粉——粉是全屏高亮自定义色）。
+// custom/ai-cover 由取色函数注入，取不到用中性灰蓝。
+export const APP_THEME_ACCENTS: Record<AppTheme, string> = {
+  'blue-purple': '#7d8fd0',
+  'sakura-light': '#f28bb4',
+  'green-gold': '#c9a44c',
+  mono: '#e8e8ea',
+  custom: '#9aa3b8',
+  'ai-cover': '#7d8fd0',
+};
 export function normalizeAppTheme(v: string | undefined): AppTheme {
   return APP_THEMES.some((t) => t.value === v) ? (v as AppTheme) : 'blue-purple';
+}
+
+// 自定义背景暗遮罩（百分比）：亮背景上白字看不见，背景层上
+// 压一层可调暗遮罩保证对比度。默认 40，0=不压，最高 80。
+export const APP_BG_SHADE_DEFAULT = 40;
+export const APP_BG_SHADE_MAX = 80;
+export function normalizeAppBgShade(v: string | number | undefined): number {
+  const n = typeof v === 'number' ? v : Number(v);
+  if (!Number.isFinite(n)) return APP_BG_SHADE_DEFAULT;
+  return Math.min(APP_BG_SHADE_MAX, Math.max(0, Math.round(n)));
 }
 
 // 自定义背景取主色：从图片/视频帧像素里挑饱和像素平均，
@@ -38,6 +60,7 @@ export function softButtonVars(rgb: [number, number, number] | null): Record<str
   const lum = 0.299 * soft[0] + 0.587 * soft[1] + 0.114 * soft[2];
   return {
     '--btn-bg': `rgb(${soft.join(',')})`,
+    '--app-accent': `rgb(${soft.join(',')})`,
     '--btn-bg-hover': `rgb(${dark.join(',')})`,
     '--btn-fg': lum > 165 ? '#2b2b33' : '#ffffff',
     '--btn-ghost-bg': `rgba(${soft.join(',')},.18)`,
@@ -59,6 +82,7 @@ export function aiThemeVars(rgb: [number, number, number] | null): Record<string
     '--ai-bg1': `rgb(${deep.join(',')})`,
     '--ai-bg2': `rgb(${mid.join(',')})`,
     '--ai-accent': `rgb(${accent.join(',')})`,
+    '--app-accent': `rgb(${accent.join(',')})`,
     '--ai-panel': `rgba(${deep.join(',')},.78)`,
   };
 }

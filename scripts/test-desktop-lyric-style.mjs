@@ -22,8 +22,8 @@ const {
   DL_VARIANTS, normalizeDlVariant, dlVariantColors,
   dlVerticalFontSize, dlVerticalWindowSize, dlWindowSize, dlHighlightClipVertical,
   dlFlowChars, dlHexHue, dlSpectrumHeight, dlLaserCharColor, dlLaserUnifiedColor, DL_LASER_UNIFIED_COLOR,
-  dlVerticalLayout, dlNeonChars, dlNeonCharMotion,
-  dlIsVerticalVariant, dlVerticalTheme, dlLaserCharMotion, dlVerticalCharColor, parseFsLyricStyle, fsLyricStyleToSettings, dlCustomColors, dlDisplayColors, DL_VARIANT_DEFAULT_COLORS, mergeDlStylePatch,
+  dlVerticalLayout, dlNeonChars, dlNeonCharMotion, dlAutoFadeOpacity, dlAutoFadeDelayMs, dlNearScreenEdge, DL_AUTO_FADE_OPACITY, DL_AUTO_FADE_EDGE_OPACITY,
+  dlIsVerticalVariant, dlVerticalTheme, DL_BADGES, normalizeDlBadge, resolveDlBadge, dlLaserCharMotion, dlVerticalCharColor, parseFsLyricStyle, fsLyricStyleToSettings, dlCustomColors, dlDisplayColors, DL_VARIANT_DEFAULT_COLORS, mergeDlStylePatch,
 } = await import(pathToFileURL(path.join(os.tmpdir(), 'desktop-lyric-style-out', 'desktopLyricStyle.js')).href);
 
 let failures = 0;
@@ -149,18 +149,24 @@ check(mid.clipPath === 'inset(0 calc(100% - 105.0px) 0 0)', '中间裁到羽化�
 check(mid.maskImage === 'linear-gradient(90deg, #000 0px, #000 55.0px, transparent 105.0px)', '中间羽化带 55→105');
 check(dlHighlightClip(10, 160, 50).maskImage.includes('#000 0.0px'), '刚开始羽化左界钳 0');
 
-// 版式：七种可选（月亮随机已删迁移固定）（现版纯色/逐字跳动已删，老值 current/flow
-// 迁移极简细字），非法/缺失回极简细字；设置表往返带版式。
+// 版式：七种可选（星河/雨落独立样式已删并入星芒/双行，
+// 旧值迁移对应合并版；月亮随机已删迁移固定；现版纯色/
+// 逐字跳动已删迁移极简），非法/缺失回极简；设置表往返。
 check(DL_VARIANTS.length === 7, '版式七种');
+check(!DL_VARIANTS.some((v) => v.id === 'rain' || v.id === 'galaxy'), '星河雨落独立样式已删');
+check(normalizeDlVariant('galaxy') === 'neon', '星河旧值迁移星芒合并版');
+check(normalizeDlVariant('rain') === 'double', '雨落旧值迁移双行合并版');
+check(parseDlStyle({ desktop_lyric_style: 'galaxy' }).variant === 'neon', '设置表星河迁移星芒');
+check(parseDlStyle({ desktop_lyric_style: 'rain' }).variant === 'double', '设置表雨落迁移双行');
 check(!DL_VARIANTS.some((v) => v.id === 'v-moon-random'), '月亮随机已从下拉删除');
 check(normalizeDlVariant('v-moon-random') === 'v-moon', '月亮随机旧值迁移固定');
-check(DL_VARIANTS.find((v) => v.id === 'v-moon')?.label === '月影诗行', 'v-moon 改名月影诗行（id 不变兼容旧设置）');
+check(DL_VARIANTS.find((v) => v.id === 'v-moon')?.label === '月下听澜', 'v-moon 改名月下听澜（id 不变兼容旧设置）');
 check(!DL_VARIANTS.some((v) => v.id === 'current'), '现版纯色已从下拉删除');
 check(!DL_VARIANTS.some((v) => v.id === 'flow'), '逐字跳动已从下拉删除');
 check(DL_DEFAULT_STYLE.variant === 'minimal', '默认版式极简细字');
-// 工具条样式菜单四列两行：菜单高（2 行按钮+间隙+内边距）
+// 工具条样式菜单五列两行：菜单高（2 行按钮+间隙+内边距）
 // + bottom 40 必须小于最小横排窗高 118，不被窗顶裁。
-check(Math.ceil(DL_VARIANTS.length / 4) === 2, '样式菜单四列两行');
+check(Math.ceil(DL_VARIANTS.length / 5) === 2, '样式菜单五列两行');
 check(2 * (12 * 1.2 + 10) + 4 + 12 + 40 < 118, '样式菜单装进最小窗高');
 for (const v of ['neon', 'minimal', 'double', 'vertical', 'v-sakura', 'v-moon', 'v-ice']) {
   check(normalizeDlVariant(v) === v, `版式 ${v} 可选`);
@@ -175,14 +181,17 @@ check(parseDlStyle({ desktop_lyric_style: 'flow' }).variant === 'minimal', '设�
 check(parseDlStyle({}).variant === 'minimal', '版式键缺失回极简');
 check(dlStyleToSettings({ ...DL_DEFAULT_STYLE, variant: 'vertical' }).desktop_lyric_style === 'vertical', '设置表序列化版式');
 
-// 版式配色：所有版式一律用设置双色，改色立即生效。
-// 之前双色为全局默认时各版式用动图配色忽略设置，captain
-// 在极简版点颜色圆点没变化，已去掉该分支。
+// 版式配色（captain 2026-12-15 定，桌面同全屏）：未自定义
+// 正文白色、高亮样式定版色，实际渲染与色板同口径；主动
+// 选色（custom 标记）立即跟随所选色；存档残留粉色只要
+// 标记已清就不再盖过默认。
 for (const v of ['neon', 'minimal', 'double', 'vertical', 'v-sakura', 'v-moon', 'v-ice']) {
   const c = dlVariantColors({ ...DL_DEFAULT_STYLE, variant: v });
-  check(c.color === '#ffffff' && c.highlightColor === '#4da3ff', `${v} 默认用设置双色`);
-  const changed = dlVariantColors({ ...DL_DEFAULT_STYLE, variant: v, color: '#ffc9c9', highlightColor: '#ff6b6b' });
-  check(changed.color === '#ffc9c9' && changed.highlightColor === '#ff6b6b', `${v} 改色跟随设置双色`);
+  check(c.color === '#ffffff' && c.highlightColor === DL_VARIANT_DEFAULT_COLORS[v].highlight, `${v} 默认正文白高亮样式色`);
+  const changed = dlVariantColors({ ...DL_DEFAULT_STYLE, variant: v, color: '#ffc9c9', highlightColor: '#ff6b6b', colorCustom: true, highlightCustom: true });
+  check(changed.color === '#ffc9c9' && changed.highlightColor === '#ff6b6b', `${v} 自定义改色跟随所选色`);
+  const stalePink = dlVariantColors({ ...DL_DEFAULT_STYLE, variant: v, color: '#ff6b9d', highlightColor: '#ff2e7e', colorCustom: false, highlightCustom: false });
+  check(stalePink.color === '#ffffff' && stalePink.highlightColor === DL_VARIANT_DEFAULT_COLORS[v].highlight, `${v} 残留粉色清标记后回默认`);
 }
 
 // 竖排：字号按比例缩放钳 20–36（横排 34→竖排 25，照动图），
@@ -195,6 +204,7 @@ check(dlVerticalWindowSize(34).height >= 420 && dlVerticalWindowSize(34).height 
 check(dlWindowSize('vertical', 34).width === 228, '竖排版式窗窄');
 check(dlWindowSize('minimal', 34).width === 900 && dlWindowSize('minimal', 34).height === 123, '横排版式窗 900x123');
 check(dlWindowSize('neon', 34).height === dlWindowSize('minimal', 34).height + 34 + 40, '镭射窗高给倒影留余量律动条已删');
+check(dlWindowSize('double', 34).height === dlWindowSize('minimal', 34).height + 34 + 24, '双行窗高给雨落背景倒影留余量');
 // 竖排长句：先拉高窗、再缩字号，不裁字。
 const vShort = dlVerticalLayout(34, 8, 8);
 check(vShort.fontSize === 25 && vShort.height === 420, '竖排短句默认字号窗高下限');
@@ -220,19 +230,19 @@ check(Math.abs(dlHexHue('#4da3ff') - 212) < 3, '默认蓝的色相约 212');
 check(dlHexHue('#ffffff') === 212, '白色回默认色相');
 check(dlSpectrumHeight(14, 28, 1000, 1, 0) > dlSpectrumHeight(0, 28, 1000, 1, 0), '频谱中间高于两边');
 check(dlSpectrumHeight(14, 28, 1000, 0, 0) <= 0.05, '暂停幅度衰减到静止');
-// 镭射统一颜色（captain 2026-12-12 定）：整行一个颜色，
-// 不再彩虹色相流动逐字不同色；已唱全浓度、未唱同色 40%
-// 淡显只分明暗。自定义高亮直接用所选色（含白色，换色
-// 回归）；只自定义正文用正文色；都未自定义用定版统一色。
+// 星芒双色（captain 2026-12-15 定冰蓝预览 560）：正文白
+// 未唱 40%、已唱冰蓝全浓度；自定义高亮直接用所选色（含
+// 白色）；正文自定义只管未唱；都未自定义用定版冰蓝。
 const laserNone = { color: '#ffffff', highlightColor: '#4da3ff', colorCustom: false, highlightCustom: false };
 check(dlLaserUnifiedColor(laserNone) === DL_LASER_UNIFIED_COLOR, '镭射未自定义用定版统一色');
 check(DL_LASER_UNIFIED_COLOR === DL_VARIANT_DEFAULT_COLORS.neon.highlight, '镭射统一色与色板代表色同源');
 check(dlLaserCharColor(true, laserNone) === DL_LASER_UNIFIED_COLOR, '镭射已唱全浓度统一色');
-check(dlLaserCharColor(false, laserNone) === `color-mix(in srgb, ${DL_LASER_UNIFIED_COLOR} 40%, transparent)`, '镭射未唱同色淡显不换色相');
+check(DL_LASER_UNIFIED_COLOR === '#8fd8ff', '星芒高亮定版冰蓝');
+check(dlLaserCharColor(false, laserNone) === 'color-mix(in srgb, #ffffff 40%, transparent)', '星芒未唱正文白40%');
 check(dlLaserCharColor(true, { ...laserNone, highlightColor: '#ff0000', highlightCustom: true }) === '#ff0000', '镭射自定义高亮直接用所选色');
 check(dlLaserCharColor(true, { ...laserNone, highlightColor: '#ffffff', highlightCustom: true }) === '#ffffff', '镭射白色高亮可选');
-check(dlLaserCharColor(false, { ...laserNone, highlightColor: '#ff0000', highlightCustom: true }).includes('#ff0000 40%'), '镭射未唱跟自定义高亮同色淡显');
-check(dlLaserCharColor(true, { ...laserNone, color: '#00ff00', colorCustom: true }) === '#00ff00', '镭射只自定义正文整行用正文色');
+check(dlLaserCharColor(false, { ...laserNone, highlightColor: '#ff0000', highlightCustom: true }).includes('#ffffff 40%'), '星芒只改高亮未唱仍正文白');
+check(dlLaserCharColor(true, { ...laserNone, color: '#00ff00', colorCustom: true }) === DL_LASER_UNIFIED_COLOR, '星芒只自定义正文已唱仍冰蓝');
 check(dlLaserCharColor(false, { ...laserNone, color: '#00ff00', colorCustom: true }).includes('#00ff00 40%'), '镭射正文自定义未唱同色淡显');
 check(dlLaserUnifiedColor({ color: '#00ff00', highlightColor: '#ff0000', colorCustom: true, highlightCustom: true }) === '#ff0000', '镭射双自定义高亮优先统一色');
 check(!dlLaserCharColor(true, laserNone).startsWith('hsl('), '镭射已唱不再彩虹 hsl 流动色');
@@ -298,7 +308,7 @@ const bluePicked = mergeDlStylePatch(DL_DEFAULT_STYLE, { highlightColor: '#4da3f
 check(bluePicked.highlightCustom && dlCustomColors(bluePicked).highlight
   && dlDisplayColors({ ...bluePicked, variant: 'v-sakura' }).highlight === '#4da3ff', '主动选蓝色真蓝色');
 const restored = mergeDlStylePatch(whitePicked, { color: '#ffffff', colorCustom: false });
-check(!restored.colorCustom && dlDisplayColors(restored).body === '#c9a7b4', '点样式默认清标记回定版');
+check(!restored.colorCustom && dlDisplayColors(restored).body === '#ffffff', '点样式默认清标记回正文白');
 check(parseDlStyle({ desktop_lyric_color: '#ffffff', desktop_lyric_color_custom: '1' }).colorCustom,
   '设置表白色+标记1解析自定义');
 check(!parseDlStyle({ desktop_lyric_color: '#ffffff' }).colorCustom
@@ -328,14 +338,14 @@ check(dlWindowSize('v-moon', 34, 4).height === dlWindowSize('v-moon', 34, 30).he
 // 自定义显示自定义色，切样式随样式变。
 check(dlDisplayColors({ ...DL_DEFAULT_STYLE, variant: 'v-sakura' }).highlight === '#f783ac', '桌面樱花未自定义显示樱粉');
 check(dlDisplayColors({ ...DL_DEFAULT_STYLE, variant: 'v-ice' }).highlight === '#74c0fc', '桌面冰晶未自定义显示冰蓝');
-check(dlDisplayColors({ ...DL_DEFAULT_STYLE, variant: 'neon' }).highlight === '#b197fc', '桌面镭射未自定义显示紫');
+check(dlDisplayColors({ ...DL_DEFAULT_STYLE, variant: 'neon' }).highlight === '#8fd8ff', '桌面星芒未自定义显示冰蓝');
 check(dlDisplayColors(mergeDlStylePatch({ ...DL_DEFAULT_STYLE, variant: 'v-sakura' }, { highlightColor: '#69db7c' })).highlight === '#69db7c', '桌面自定义高亮显示自定义');
 const bodyOnly = mergeDlStylePatch({ ...DL_DEFAULT_STYLE, variant: 'v-sakura' }, { color: '#ffc9c9' });
 check(dlDisplayColors(bodyOnly).body === '#ffc9c9'
   && dlDisplayColors(bodyOnly).highlight === '#f783ac', '桌面只改正文高亮仍定版');
 for (const v of DL_VARIANTS) {
   const d = DL_VARIANT_DEFAULT_COLORS[v.id];
-  check(d && /^#[0-9a-f]{6}$/.test(d.body) && /^#[0-9a-f]{6}$/.test(d.highlight), `${v.id} 桌面定版双色齐全`);
+  check(d && d.body === '#ffffff' && /^#[0-9a-f]{6}$/.test(d.highlight), `${v.id} 桌面默认正文白高亮样式色`);
 }
 
 // 144·四角星芒角标（captain 挑定）：白芯+伴星点在位、
@@ -348,6 +358,64 @@ check(dlSrc.includes('Math.sin(wall / 420 + i) * 14'), '星芒柔和摆动不整
 check(dlWindowHeight(34, 2) > dlWindowHeight(34, 1), '翻译罗马音双开窗高多一行');
 check(dlWindowSize('v-ice', 34, 16, 0, 0, 2).width === dlWindowSize('v-ice', 34).width + 30, '竖排双开窗宽多一列');
 check(dlSrc.includes('displaySubs.map') && dlSrc.includes("control('translation')") && dlSrc.includes("control('roma')"), '桌面翻译罗马音都显示工具条各自开关');
+
+// 字角标可选：默认跟随样式与原绑死关系一致，选无全去掉，
+// 选具体角标全样式通用；非法值回跟随；设置表往返。
+check(DL_DEFAULT_STYLE.badge === 'follow', '字角标默认跟随样式');
+check(DL_BADGES.length === 8, '字角标八个选项');
+check(DL_BADGES.some((b) => b.id === 'bubble' && b.label === '薄膜微泡'), '角标池含薄膜微泡');
+check(DL_BADGES.some((b) => b.id === 'star' && b.label === '远星微辉'), '角标池含远星微辉');
+for (const v of DL_VARIANTS) {
+  check(resolveDlBadge(v.id, 'bubble') === 'bubble', `${v.id} 选薄膜微泡通用`);
+  check(resolveDlBadge(v.id, 'star') === 'star', `${v.id} 选远星微辉通用`);
+}
+check(parseDlStyle({ desktop_lyric_badge: 'bubble' }).badge === 'bubble', '薄膜微泡设置解析');
+check(parseDlStyle({ desktop_lyric_badge: 'star' }).badge === 'star', '远星微辉设置解析');
+check(resolveDlBadge('neon', 'follow') === 'sparkle', '跟随镭射星芒');
+check(resolveDlBadge('v-sakura', 'follow') === 'petal', '跟随竖排樱花瓣');
+check(resolveDlBadge('v-moon', 'follow') === 'moon', '跟随月影小月亮');
+check(resolveDlBadge('v-ice', 'follow') === 'snow', '跟随冰晶雪花');
+for (const v of ['minimal', 'double', 'vertical']) {
+  check(resolveDlBadge(v, 'follow') === null, `跟随 ${v} 无角标原样`);
+}
+for (const v of DL_VARIANTS) {
+  check(resolveDlBadge(v.id, 'none') === null, `${v.id} 选无去掉角标`);
+  check(resolveDlBadge(v.id, 'snow') === 'snow', `${v.id} 选雪花通用`);
+}
+check(normalizeDlBadge('bogus') === 'follow', '角标非法值回跟随');
+check(parseDlStyle({ desktop_lyric_badge: 'moon' }).badge === 'moon', '角标设置解析');
+check(parseDlStyle({}).badge === 'follow', '角标键缺失回跟随');
+check(dlStyleToSettings({ ...DL_DEFAULT_STYLE, badge: 'petal' }).desktop_lyric_badge === 'petal', '角标设置序列化');
+check(dlSrc.includes('DlBadgeIcon') && dlSrc.includes('resolveDlBadge(style.variant, style.badge)'), '桌面角标按设置解析渲染');
+const viewsSrc = readFileSync('src/components/Views.tsx', 'utf8');
+check(viewsSrc.includes('字角标') && viewsSrc.includes('DL_BADGES'), '设置页字角标可选');
+const serverSrc = readFileSync('sidecar/server.go', 'utf8');
+check(serverSrc.includes('"desktop_lyric_badge"'), 'sidecar 角标白名单与默认');
+
+// 自动半透明（第 7 项）：默认开、设置往返、锁定/悬停不淡、
+// 贴边淡得更深且延迟更短、贴边几何判定。
+check(DL_DEFAULT_STYLE.autoFade === true, '自动半透明默认开');
+check(normalizeDlStyle({}).autoFade === true, '旧存档无 autoFade 默认开');
+check(normalizeDlStyle({ autoFade: false }).autoFade === false, 'autoFade 可关');
+check(parseDlStyle({}).autoFade === true, '设置缺失自动半透明默认开');
+check(parseDlStyle({ desktop_lyric_auto_fade: '0' }).autoFade === false, '设置 0 关自动半透明');
+check(dlStyleToSettings({ ...DL_DEFAULT_STYLE, autoFade: false }).desktop_lyric_auto_fade === '0', '自动半透明设置序列化');
+check(serverSrc.includes('"desktop_lyric_auto_fade"'), 'sidecar 自动半透明白名单与默认');
+const fadeBase = { enabled: true, hover: false, locked: false, idle: true, nearEdge: false };
+check(dlAutoFadeOpacity(fadeBase) === DL_AUTO_FADE_OPACITY, '鼠标远离淡到半透明');
+check(dlAutoFadeOpacity({ ...fadeBase, nearEdge: true }) === DL_AUTO_FADE_EDGE_OPACITY
+  && DL_AUTO_FADE_EDGE_OPACITY < DL_AUTO_FADE_OPACITY, '贴边淡得更深');
+check(dlAutoFadeOpacity({ ...fadeBase, hover: true }) === 1, '鼠标靠近恢复全不透明');
+check(dlAutoFadeOpacity({ ...fadeBase, locked: true }) === 1, '锁定穿透不淡（不误判）');
+check(dlAutoFadeOpacity({ ...fadeBase, enabled: false }) === 1, '关了不淡');
+check(dlAutoFadeOpacity({ ...fadeBase, idle: false }) === 1, '移开未过延迟不淡');
+check(dlAutoFadeDelayMs(true) < dlAutoFadeDelayMs(false), '贴边淡得更快');
+const mon = { x: 0, y: 0, width: 1920, height: 1080 };
+check(dlNearScreenEdge({ x: 510, y: 900, width: 900, height: 160 }, mon) === true, '贴底算贴边');
+check(dlNearScreenEdge({ x: 10, y: 400, width: 228, height: 560 }, mon) === true, '贴左算贴边');
+check(dlNearScreenEdge({ x: 510, y: 400, width: 900, height: 160 }, mon) === false, '屏幕中间不贴边');
+const dlCompSrc = readFileSync('src/components/DesktopLyric.tsx', 'utf8');
+check(dlCompSrc.includes('toggleAutoFade') && dlCompSrc.includes('dlAutoFadeOpacity({'), '桌面歌词工具条开关与整窗淡接线');
 
 if (failures > 0) {
   console.error(`${failures} 项失败`);

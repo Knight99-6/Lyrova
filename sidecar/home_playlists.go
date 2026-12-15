@@ -4,20 +4,24 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math/rand"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/guohuiyuan/music-lib/model"
 )
 
-// 推荐歌单刷新轮换（captain 实报点刷新没新歌单）：music-lib 的
-// GetRecommendedPlaylists 走 m.kugou.com/plist/index 固定第一页，
-// 只绕本地缓存重拉必然拿回同一批。刷新时改走 tag/specialList
-// 分页接口拉下一页；分页拉不到/为空时回退固定页，再把已拉到的
-// 一批按页轮换顺序，前端只显前 12 个也能看到没显过的新歌单。
+// 推荐歌单轮换扩池（captain 实报推荐来推荐去都是那一批）：
+// music-lib 首页推荐固定第一页。改走 tag/specialList 分页：
+// 页码 1-20 随机抽、不重复（抽过的落盘，抽完一轮再洗牌且
+// 不与上一批同页）；同一页混三种排序（sort=1/2/3，最热/
+// 最新/收藏）并行拉、去重打乱后随机取 12 个。分页全失败
+// 时回退首页推荐并轮换顺序，同时把失败原因带回前端小字
+// 提示，不假装换成功了。
 
 var kugouSpecialListURL = "http://mobilecdn.kugou.com/api/v3/tag/specialList"
 
@@ -71,6 +75,10 @@ func buildSpecialPlaylists(items []kugouSpecialItem) []model.Playlist {
 }
 
 func (c *kugouClient) fetchSpecialListPage(page int) ([]model.Playlist, error) {
+	return c.fetchSpecialListPageSort(page, 2)
+}
+
+func (c *kugouClient) fetchSpecialListPageSort(page, sort int) ([]model.Playlist, error) {
 	parsed, err := url.Parse(kugouSpecialListURL)
 	if err != nil {
 		return nil, err
@@ -82,7 +90,7 @@ func (c *kugouClient) fetchSpecialListPage(page int) ([]model.Playlist, error) {
 	q.Set("pagesize", "30")
 	q.Set("ugc", "1")
 	q.Set("id", "0")
-	q.Set("sort", "2")
+	q.Set("sort", strconv.Itoa(sort))
 	parsed.RawQuery = q.Encode()
 
 	req, err := http.NewRequest(http.MethodGet, parsed.String(), nil)
@@ -141,19 +149,88 @@ func rotatePlaylists(list []model.Playlist, page int) []model.Playlist {
 	return out
 }
 
-// GetRecommendedPlaylistsPage 第 1 页走 music-lib 首页推荐；
-// 刷新轮换到后续页走分页接口，拉不到回退第 1 页并轮换顺序，
-// 保证点刷新看到的是新一批而不是原样重拉。
-func (c *kugouClient) GetRecommendedPlaylistsPage(page int) ([]model.Playlist, error) {
-	if page <= 1 {
-		return c.kg.GetRecommendedPlaylists()
+// specialListSorts 三种排序混拉扩池：1/2/3 对应最热/最新/
+// 收藏（酷狗未公开枚举，任一排序无效返回空时其余照常混入，
+// 不因猜错一个值整批失败）。
+var specialListSorts = []int{1, 2, 3}
+
+var (
+	homeRandMu sync.Mutex
+	homeRand   = rand.New(rand.NewSource(time.Now().UnixNano()))
+)
+
+func homeShufflePlaylists(list []model.Playlist) {
+	homeRandMu.Lock()
+	defer homeRandMu.Unlock()
+	homeRand.Shuffle(len(list), func(i, j int) { list[i], list[j] = list[j], list[i] })
+}
+
+// mixSpecialPlaylists 多排序结果去重打乱，随机取 n 个。
+func mixSpecialPlaylists(groups [][]model.Playlist, n int) []model.Playlist {
+	seen := map[string]bool{}
+	var pool []model.Playlist
+	for _, g := range groups {
+		for _, pl := range g {
+			if pl.ID == "" || seen[pl.ID] {
+				continue
+			}
+			seen[pl.ID] = true
+			pool = append(pool, pl)
+		}
 	}
-	if playlists, err := c.fetchSpecialListPage(page); err == nil && len(playlists) > 0 {
-		return playlists, nil
+	homeShufflePlaylists(pool)
+	if n > 0 && len(pool) > n {
+		pool = pool[:n]
+	}
+	return pool
+}
+
+// GetRecommendedPlaylistsPage 拉随机页的三种排序混池取 12。
+// 分页全失败回退首页推荐轮换，并把分页失败原因作为 error
+// 一并带回（data 非空+err 非空=回退成功但要小字提示）。
+func (c *kugouClient) GetRecommendedPlaylistsPage(page int) ([]model.Playlist, error) {
+	if page < 1 {
+		page = 1
+	}
+	type result struct {
+		list []model.Playlist
+		err  error
+	}
+	results := make(chan result, len(specialListSorts))
+	for _, sort := range specialListSorts {
+		go func(sort int) {
+			list, err := c.fetchSpecialListPageSort(page, sort)
+			results <- result{list, err}
+		}(sort)
+	}
+	var groups [][]model.Playlist
+	var firstErr error
+	for range specialListSorts {
+		r := <-results
+		if r.err != nil {
+			if firstErr == nil {
+				firstErr = r.err
+			}
+			continue
+		}
+		groups = append(groups, r.list)
+	}
+	if mixed := mixSpecialPlaylists(groups, 12); len(mixed) > 0 {
+		return mixed, nil
 	}
 	playlists, err := c.kg.GetRecommendedPlaylists()
 	if err != nil {
+		if firstErr != nil {
+			return nil, fmt.Errorf("推荐歌单分页失败（%v），首页推荐也拉不到：%w", firstErr, err)
+		}
 		return nil, err
 	}
-	return rotatePlaylists(playlists, page), nil
+	rotated := rotatePlaylists(playlists, page)
+	if len(rotated) > 12 {
+		rotated = rotated[:12]
+	}
+	if firstErr != nil {
+		return rotated, fmt.Errorf("推荐歌单分页拉取失败（%v），先显示首页推荐", firstErr)
+	}
+	return rotated, nil
 }

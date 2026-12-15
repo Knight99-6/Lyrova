@@ -1,0 +1,131 @@
+import { useEffect, useRef } from 'react';
+import type { ReactNode } from 'react';
+import type { LyricLine } from '../../lib/lyrics';
+import type { FsLayout } from '../../lib/fullscreenLayout';
+
+// 透视空间四版（captain 2026-12-15 定，预览 554–557 为原画）：
+// 深空掠影（纵深飞掠）/星团环绕（轨道环绕）/暮光旋升
+// （螺旋上升）/潮汐星尘（景深漂浮）。真三维透视投影：
+// 相机在原点看向 +z，f=H*1.15，远小近大、空气透视淡化、
+// 按深度排序近遮挡远；字带朝向，横向压扁+剪切模拟转身，
+// 唱到的字放大 1.35 倍、完全转正、点亮（无圈无光晕，
+// captain 定）。130 颗三维星尘同投影。原画参数逐项移植，
+// 适配真实歌词：逐字时间戳算连续进度 idx（中文逐字、
+// 外文按单词不拆字母），上一句淡退、下一句预淡入，
+// 背景透明叠版式渐变/自定义背景/透桌面；环境漂移用
+// performance.now（暂停时歌词进度静止、空间照漂）。
+
+import { drawPerspectiveScene } from '../../lib/perspective';
+export { perspectiveMode, perspectiveLineFade, perspectiveCharAlpha, perspectiveSquishX, softLimit } from '../../lib/perspective';
+export type { PerspectiveMode } from '../../lib/perspective';
+
+export default function PerspectiveLayout(props: {
+  layout: FsLayout;
+  line?: LyricLine;
+  prevLine?: LyricLine;
+  nextLine?: LyricLine;
+  lineIndex: number;
+  tMs: number;
+  palette: { accent: string; body: string; theme: string };
+  watermarkOpacity: number;
+  sub?: ReactNode;
+  onSeek?: () => void;
+  nextColor?: string;
+}) {
+  const { sub, onSeek } = props;
+
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const sizeRef = useRef({ W: 0, H: 0, dpr: 1 });
+  const latestRef = useRef(props);
+  latestRef.current = props;
+
+  useEffect(() => {
+    const wrap = wrapRef.current;
+    const canvas = canvasRef.current;
+    if (!wrap || !canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const resize = () => {
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      const W = wrap.clientWidth;
+      const H = wrap.clientHeight;
+      sizeRef.current = { W, H, dpr };
+      canvas.width = Math.round(W * dpr);
+      canvas.height = Math.round(H * dpr);
+    };
+    resize();
+    const ro = new ResizeObserver(resize);
+    ro.observe(wrap);
+
+    let raf = 0;
+    const render = (now: number) => {
+      raf = requestAnimationFrame(render);
+      const { W, H, dpr } = sizeRef.current;
+      if (!W || !H) return;
+      const p = latestRef.current;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, W, H);
+      drawPerspectiveScene(ctx, W, H, {
+        layout: p.layout, prevLine: p.prevLine, line: p.line, nextLine: p.nextLine,
+        lineIndex: p.lineIndex, tMs: p.tMs, nowSec: now / 1000,
+        accent: p.palette.accent, body: p.palette.body, nextColor: p.nextColor,
+      });
+    };
+    raf = requestAnimationFrame(render);
+    return () => {
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+    };
+  }, []);
+
+  return (
+    <div
+      ref={wrapRef}
+      onClick={onSeek}
+      style={{
+        position: 'relative', zIndex: 2,
+        flex: 1,
+        minHeight: 0,
+        overflow: 'hidden',
+        background: 'transparent',
+        fontFamily: "'Noto Serif SC','Songti SC','SimSun',serif",
+        userSelect: 'none',
+        cursor: onSeek ? 'pointer' : undefined,
+      }}
+    >
+      <canvas
+        ref={canvasRef}
+        aria-hidden="true"
+        style={{
+          position: 'absolute',
+          inset: 0,
+          width: '100%',
+          height: '100%',
+          pointerEvents: 'none',
+        }}
+      />
+      {sub ? (
+        <div
+          style={{
+            position: 'absolute',
+            left: 0,
+            right: 0,
+            bottom: '4%',
+            zIndex: 3,
+            textAlign: 'center',
+            fontSize: 14,
+            lineHeight: 1.5,
+            color: props.palette.body,
+            opacity: 0.8,
+            pointerEvents: 'none',
+            padding: '0 24px',
+          }}
+        >
+          {sub}
+        </div>
+      ) : null}
+    </div>
+  );
+}

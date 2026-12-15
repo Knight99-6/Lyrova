@@ -1,0 +1,5 @@
+# 统一 LF，避免 Windows checkout CRLF 让源码字符串断言在 CI 挂掉
+* text=auto eol=lf
+*.bat text eol=crlf
+*.png binary
+*.ico binary

@@ -24,7 +24,7 @@ check(views.includes('homePart') && views.includes('lyrova-home-cache'), '首页
 check(views.includes('已换一换') && views.includes('换一换') && views.includes('spin-icon'), '换一换反馈+转圈');
 check(views.includes('lastHomePlaylistEntryAt') && views.includes("part === 'playlists' && rotatePlaylists"), '进主页推荐歌单后台换下一批（2分钟内返回不换）');
 check(!views.includes("if (loading) return"), '不再整页 loading 白等');
-const css = readFileSync('src/index.css', 'utf8');
+const css = readFileSync('src/index.css', 'utf8').replace(/\r\n/g, '\n'); // Windows CRLF checkout
 check(css.includes('--btn-bg:#7d8fd0') && css.includes('--btn-bg:#f2a9c4') && css.includes('--btn-bg:#8fae9b') && css.includes('--btn-bg:#e8e8ea'), '四主题柔和按钮色 107-110');
 const app = readFileSync('src/App.tsx', 'utf8');
 check(app.includes('dominantColor') && app.includes('sampleBgColor'), '自定义取背景主色');

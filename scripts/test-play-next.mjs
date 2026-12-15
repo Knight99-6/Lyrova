@@ -37,7 +37,7 @@ r = insertPlayNext([song('a'), song('x', 'qq'), song('c')], 0, song('x', 'neteas
 check(r.queue.length === 4 && r.at === 1 && r.queue[1].source === 'netease', '同 id 异源当新歌插入不挪旧的');
 check(ids(q) === 'a,b,c,d', '不改原队列数组');
 
-const player = fs.readFileSync('src/lib/player.tsx', 'utf8');
+const player = fs.readFileSync('src/lib/player.tsx', 'utf8').replace(/\r\n/g, '\n'); // Windows CRLF checkout
 const actions = fs.readFileSync('src/components/SongActions.tsx', 'utf8');
 const views = fs.readFileSync('src/components/Views.tsx', 'utf8');
 const queuePanel = fs.readFileSync('src/components/QueuePanel.tsx', 'utf8');

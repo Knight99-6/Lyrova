@@ -135,6 +135,9 @@ const BG_GRADIENTS: Partial<Record<FsLayout, [string, string]>> = {
   starcluster: ['#262052', '#070818'],
   twilightrise: ['#3a2040', '#0d0814'],
   tidedust: ['#14303e', '#050d12'],
+  neonblinds: ['#0c1022', '#121126'],
+  prism: ['#0c0d1c', '#0b0918'],
+  shadowduet: ['#0e1024', '#12102a'],
   karaoke: ['#3a2a14', '#070503'],
   minimal: ['#0a0a0e', '#050507'],
 };

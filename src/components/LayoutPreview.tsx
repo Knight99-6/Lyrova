@@ -1,5 +1,5 @@
 // 版式菜单迷你预览（captain 批准）：每版式一个简化示意图，
-// 纯 SVG 画字排列方式，不用外部图片。20 版式各有可辨识图案。
+// 纯 SVG 画字排列方式，不用外部图片。23 版式各有可辨识图案。
 import { FS_LAYOUT_DEFAULT_COLORS } from '../lib/fullscreenLayout';
 import type { FsLayout } from '../lib/fullscreenLayout';
 
@@ -37,6 +37,9 @@ export default function LayoutPreview({ layout }: { layout: FsLayout }) {
     : layout === 'starcluster' ? '#0d1024'
     : layout === 'twilightrise' ? '#1a1020'
     : layout === 'tidedust' ? '#08141c'
+    : layout === 'neonblinds' ? '#0c1022'
+    : layout === 'prism' ? '#0a0b16'
+    : layout === 'shadowduet' ? '#0e1024'
     : 'rgba(10,12,24,0.85)';
   switch (layout) {
     case 'ambience': // 左封面方块 + 右三行歌词
@@ -251,6 +254,35 @@ export default function LayoutPreview({ layout }: { layout: FsLayout }) {
         {[[23, 41], [44, 41], [90, 8], [8, 34], [58, 25]].map(([x, y], i) => (
           <ellipse key={i} cx={x} cy={y} rx="2.6" ry="3.9" fill="#f7a8c5" opacity="0.8" transform={`rotate(${20 + i * 28} ${x} ${y})`} />
         ))}
+      </>);
+      break;
+    case 'neonblinds': // 窗棂流光：粉青金斜切光带+字拖同色叠影
+      inner = (<>
+        {['#ff5c96', '#48d6ff', '#ffc45c', '#ff5c96', '#48d6ff'].map((c, i) => (
+          <rect key={i} x={-10 + i * 24} y="-8" width="11" height="62" fill={c} opacity="0.22" transform="rotate(22 48 23)" />
+        ))}
+        <Chars pts={row(27, 6, 20, 11)} body={body} accent={accent} size={10} />
+      </>);
+      break;
+    case 'prism': // 七色归一：字散七色影+底部细光谱线（无实体棱镜）
+      inner = (<>
+        {['#f27070', '#ecd06a', '#6fd598', '#5cc4e8', '#b07fe0'].map((c, i) => (
+          <g key={i} opacity="0.55" transform={`translate(${(i - 2) * 1.6} ${(i - 2) * 1.1})`}>
+            <Chars pts={row(24, 6, 20, 11)} body={c} accent={c} size={10} />
+          </g>
+        ))}
+        <Chars pts={row(24, 6, 20, 11)} body={body} accent={body} size={10} />
+        <rect x="18" y="36" width="60" height="1" fill={accent} opacity="0.35" />
+      </>);
+      break;
+    case 'shadowduet': // 影随声至：正文上+影子下镜像+中线相遇光
+      inner = (<>
+        <Chars pts={row(17, 6, 20, 11)} body={body} accent={accent} size={10} />
+        <line x1="14" y1="23" x2="82" y2="23" stroke="rgba(205,190,255,0.4)" strokeWidth="0.7" />
+        <ellipse cx="48" cy="23" rx="7" ry="1.8" fill="#fff2dc" opacity="0.75" />
+        <g transform="translate(0 62) scale(1 -1)" opacity="0.55">
+          <Chars pts={row(24, 6, 20, 11)} body="#b39dff" accent="#b39dff" size={10} />
+        </g>
       </>);
       break;
   }

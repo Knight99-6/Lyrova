@@ -6,7 +6,7 @@
 // 放行，免得打字/搜索时被抢；全局默认组合都是
 // Ctrl+Alt+Shift+…，Shift+D 不与之冲突）。判断逻辑抽成
 // 纯函数方便离线测；实际监听在 player.tsx，复用现成播放器
-// 方法，版式轮换只在全屏时生效。装饰轮换与版式随机抽取
+// 方法，版式轮换只在全屏时生效。装饰轮换与版式/装饰随机抽取
 // 的纯逻辑也放这里（全屏组件本地监听 Shift+D 执行，
 // 不经 player 分发，见 FullscreenPlayer）。
 
@@ -96,4 +96,42 @@ export function pickRandomLayoutId<T extends string>(
   const from = pool.length ? pool : ids;
   const idx = Math.min(from.length - 1, Math.max(0, Math.floor(rand() * from.length)));
   return from[idx];
+}
+
+/** 装饰随机档位：single 每首抽一个，multi 每首抽 2–3 个叠加。 */
+export type DecorRandomMode = 'single' | 'multi';
+
+/**
+ * 装饰随机抽一组：从 ids（不含素心）里不重复抽，single 抽
+ * 1 个、multi 抽 2–3 个（池子不够时抽满池子）。尽量避开
+ * excludeSets 里已有的整组（当前显示/这首原本的/上一首抽到
+ * 的），保证切歌换样子；重试多次仍撞组就接受，不卡死。
+ * rand 可注入方便离线测，默认 Math.random。返回按 ids 原
+ * 顺序排好的组，与菜单/存储口径一致。
+ */
+export function pickRandomDecorSet<T extends string>(
+  ids: readonly T[],
+  mode: DecorRandomMode,
+  excludeSets: readonly (readonly T[])[] = [],
+  rand: () => number = Math.random,
+): T[] {
+  if (!ids.length) return [];
+  const count = mode === 'single'
+    ? 1
+    : Math.min(ids.length, 2 + Math.floor(Math.min(0.999999, Math.max(0, rand())) * 2));
+  const excluded = excludeSets.map((set) => new Set(set));
+  const sameSet = (picked: readonly T[]) => excluded.some(
+    (set) => set.size === picked.length && picked.every((id) => set.has(id)),
+  );
+  let picked: T[] = [];
+  for (let attempt = 0; attempt < 12; attempt++) {
+    const pool = [...ids];
+    for (let i = pool.length - 1; i > 0; i--) {
+      const j = Math.min(i, Math.floor(Math.max(0, rand()) * (i + 1)));
+      [pool[i], pool[j]] = [pool[j], pool[i]];
+    }
+    picked = ids.filter((id) => pool.slice(0, count).includes(id));
+    if (!sameSet(picked)) break;
+  }
+  return picked;
 }

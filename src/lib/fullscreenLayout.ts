@@ -24,7 +24,10 @@ export type FsLayout =
   | 'deepspace' // 深空掠影（透视空间，captain 2026-12-15 定）
   | 'starcluster' // 星团环绕
   | 'twilightrise' // 暮光旋升
-  | 'tidedust'; // 潮汐星尘
+  | 'tidedust' // 潮汐星尘
+  | 'neonblinds' // 窗棂流光（610 定版，captain 2026-12-16 定留）
+  | 'prism' // 七色归一（611 去碍眼定版）
+  | 'shadowduet'; // 影随声至（608 光晕定版）
 // 星河落字 captain 2026-12-15 定不要了，已删注册项：旧设置/
 // 歌曲记忆/预设存的 'starriver' 经 normalizeFsLayout 回退
 // 默认素心如简，不白屏。
@@ -50,6 +53,9 @@ export const FS_LAYOUTS: { id: FsLayout; label: string }[] = [
   { id: 'starcluster', label: '星团环绕' },
   { id: 'twilightrise', label: '暮光旋升' },
   { id: 'tidedust', label: '潮汐星尘' },
+  { id: 'neonblinds', label: '窗棂流光' },
+  { id: 'prism', label: '七色归一' },
+  { id: 'shadowduet', label: '影随声至' },
 ];
 
 // captain 2026-12-15 定：版式默认素心如简（原默认雾里看花）。
@@ -81,6 +87,9 @@ export const FS_LAYOUT_DEFAULT_COLORS: Record<FsLayout, FsColorPair> = {
   starcluster: { body: '#ffffff', highlight: '#b39dff' }, // 星团环绕星云紫
   twilightrise: { body: '#ffffff', highlight: '#ffb08a' }, // 暮光旋升暮光橙
   tidedust: { body: '#ffffff', highlight: '#7fd8c8' }, // 潮汐星尘潮汐青
+  neonblinds: { body: '#ffffff', highlight: '#ff5c96' }, // 窗棂流光霓虹粉
+  prism: { body: '#ffffff', highlight: '#7d83e8' }, // 七色归一光谱靛
+  shadowduet: { body: '#ffffff', highlight: '#b39dff' }, // 影随声至影紫
 };
 
 // 181 浮生若梦关键字：圈里放当前句最戳人的一个字（captain
@@ -466,6 +475,10 @@ export const FS_NEW_LAYOUTS: FsLayout[] = ['starletter', 'rainpoem', 'fallflower
 // 与新版式同走 FullscreenNewLayout 分发；导出视频走
 // lib/perspective 同一份真绘制，不再降级。
 export const FS_PERSPECTIVE_LAYOUTS: FsLayout[] = ['deepspace', 'starcluster', 'twilightrise', 'tidedust'];
+// 窗棂流光/七色归一/影随声至（610/611/608 定版）：与新版式
+// 同走 FullscreenNewLayout 分发；导出视频暂降级居中逐字，
+// exportLayoutNote 如实说明，不冒充原版式。
+export const FS_TRIO_LAYOUTS: FsLayout[] = ['neonblinds', 'prism', 'shadowduet'];
 
 // 四版式逐字坐标：长句靠组件缩字号，坐标本身全屏铺开；
 // 一两字短句居中放大不硬套路径。

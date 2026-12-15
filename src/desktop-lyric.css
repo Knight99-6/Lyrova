@@ -445,13 +445,13 @@ body {
   bottom: auto;
   top: 50%;
   transform: translateY(-50%);
-  /* 按钮加到 15 个（字距/样式），竖排收紧间距免得超出
-     420px 最小窗高、遮住歌词列。 */
-  gap: 2px;
-  padding: 6px 3px;
+  /* 按钮加到 20 个（字距/样式/全/淡/深/行），竖排收紧
+     间距免得超出 420px 最小窗高、遮住歌词列。 */
+  gap: 1px;
+  padding: 4px 2px;
 }
 .dl-vertical-family .dl-toolbar button {
-  padding: 3px 5px;
+  padding: 2px 4px;
 }
 .dl-vertical-family .dl-toolbar-sep {
   width: auto;
@@ -733,3 +733,61 @@ body {
 /* 多行模式前后句：比次行更淡，不抢当前句 */
 .dl-context { opacity: .42; }
 .dl-vcol-sub.dl-context { opacity: .42; }
+
+/* 颜色加深（工具条「深」/设置页同一开关，默认关）：只抬
+   浓度不改形状/角标/动画。未唱正文拉满、次行/前后句/
+   竖排次列/倒影不再淡显；有色颜色的饱和加深在
+   dlDeepenHex（CSS 变量已是加深色），自动半透明整窗
+   淡得浅些在 dlAutoFadeOpacity。 */
+.dl-color-deepen .dl-layer-base,
+.dl-color-deepen.dl-variant-neon .dl-layer-base,
+.dl-color-deepen.dl-variant-minimal .dl-layer-base,
+.dl-color-deepen.dl-variant-double .dl-layer-base {
+  color: var(--dl-color, #ffffff);
+}
+.dl-color-deepen .dl-sub { opacity: 0.95; }
+.dl-color-deepen.dl-variant-double .dl-sub { opacity: 0.9; }
+.dl-color-deepen .dl-vcol-sub { opacity: 0.9; }
+.dl-color-deepen .dl-context,
+.dl-color-deepen .dl-vcol-sub.dl-context { opacity: 0.75; }
+.dl-color-deepen .dl-idle,
+.dl-color-deepen .dl-flow-idle,
+.dl-color-deepen .dl-vidle { opacity: 1; }
+.dl-color-deepen .dl-laser-main {
+  color: color-mix(in srgb, var(--dl-color, #ffffff) 78%, transparent);
+}
+.dl-color-deepen .dl-laser-reflect { opacity: 0.8; }
+.dl-color-deepen .dl-double-reflect { opacity: 0.8; }
+
+/* 音量滑杆浮层：工具条上方居中，与色块排同族毛玻璃胶囊。 */
+.dl-volume-pop {
+  position: absolute;
+  bottom: 38px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(10, 12, 20, 0.65);
+  color: rgba(255, 255, 255, 0.9);
+}
+.dl-volume-pop button {
+  border: none;
+  background: transparent;
+  color: inherit;
+  display: flex;
+  padding: 2px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.dl-volume-pop button:hover { background: rgba(255, 255, 255, 0.18); color: #fff; }
+.dl-volume-pop input[type='range'] { width: 120px; accent-color: #ffd166; cursor: pointer; }
+.dl-volume-pct { font-size: 12px; font-weight: 700; min-width: 36px; text-align: right; }
+.dl-vertical-family .dl-volume-pop {
+  left: 48px;
+  bottom: auto;
+  top: 50%;
+  transform: translateY(-50%);
+}

@@ -5,7 +5,8 @@ import { OPEN_FONT_DOWNLOADS, downloadOpenFont } from '../lib/customFonts';
 import { usePlayer, usePlayerSettings } from '../lib/player';
 import { albumAudioId, formatBytes, formatDuration, songIdOf } from '../lib/types';
 import ShortcutSettings from './ShortcutSettings';
-import { AddToPlaylistButton, DownloadButton } from './SongActions';
+import Dropdown from './Dropdown';
+import { AddToPlaylistButton, DownloadButton, PlayNextButton } from './SongActions';
 import { EQ_FREQUENCIES, EQ_MAX_DB, EQ_MIN_DB, EQ_PRESETS, presetGains } from '../lib/equalizer';
 import { normalizeQuality, qualityLabel } from '../lib/quality';
 import { filterHistoryByQuery } from '../lib/historySearch';
@@ -89,6 +90,7 @@ export function SongRow({ song, index, queue, onPlay, onArtist, onSimilar, onRem
         <span className="song-bars" aria-hidden="true"><i /><i /><i /></span>
       )}
       <span className="song-dur">{formatDuration(song.duration)}</span>
+      <PlayNextButton song={song} />
       {onSimilar && (
         <button
           className="btn ghost sm"
@@ -577,9 +579,9 @@ export function ArtistView({ view, go, onBack }: { view: Extract<View, { name: '
       <div className="view-head-row">
         <h2>专辑</h2>
         {albums.length > 1 && (
-          <select value={albumSort} onChange={(e) => setAlbumSort(e.target.value as AlbumSort)} aria-label="专辑排序">
-            {ALBUM_SORTS.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
-          </select>
+          <Dropdown value={albumSort} ariaLabel="专辑排序" align="right"
+            options={ALBUM_SORTS.map((x) => ({ value: x.id, label: x.label }))}
+            onChange={(val) => setAlbumSort(val as AlbumSort)} />
         )}
       </div>
       {albums.length === 0 && !loading && <p className="hint">暂无专辑</p>}
@@ -1169,20 +1171,11 @@ function LyricFontSelect({ value, customFonts, onChange }: {
 }) {
   return (
     <>
-      <select value={value} onChange={(e) => onChange(e.target.value)}>
-        <optgroup label="系统字体">
-          {DL_FONTS.map((f) => (
-            <option key={f.id} value={f.id}>{f.label}</option>
-          ))}
-        </optgroup>
-        {customFonts.length > 0 && (
-          <optgroup label="自定义导入">
-            {customFonts.map((f) => (
-              <option key={f.id} value={`custom:${f.id}`}>{f.name}</option>
-            ))}
-          </optgroup>
-        )}
-      </select>
+      <Dropdown value={value} ariaLabel="歌词字体" onChange={onChange}
+        options={[
+          ...DL_FONTS.map((f) => ({ value: f.id, label: f.label, group: '系统字体' })),
+          ...customFonts.map((f) => ({ value: `custom:${f.id}`, label: f.name, group: '自定义导入' })),
+        ]} />
       {/* 实时预览：选哪个字体，样字就用哪个字体渲染。 */}
       <span
         className="lyric-font-preview"
@@ -1815,12 +1808,12 @@ export const SettingsView = memo(function SettingsView() {
       <SearchHistoryBackup />
       <section className="setting-block">
         <h2>音质</h2>
-        <select value={currentQuality} onChange={(e) => void save({ quality: e.target.value })}>
-          <option value="auto">自动（VIP 优先）</option>
-          {qualityOptions.map((q) => (
-            <option key={q.value} value={q.value}>{qualityLabel(q.value)}{q.vip ? ' · VIP' : ''}</option>
-          ))}
-        </select>
+        <Dropdown value={currentQuality} ariaLabel="音质"
+          options={[
+            { value: 'auto', label: '自动（VIP 优先）' },
+            ...qualityOptions.map((q) => ({ value: q.value, label: qualityLabel(q.value), badge: q.vip ? 'VIP' : undefined })),
+          ]}
+          onChange={(val) => void save({ quality: val })} />
         <p className="hint">只列服务端真实有的四档：标准 128k、高品质 320k、无损、Hi-Res。实际拿到什么以播放条显示为准，取不到所选档位时自动回退（可能返回更高音质）。</p>
         <div className="setting-row">
           <label>弱网自动降音质</label>
@@ -2018,14 +2011,9 @@ export const SettingsView = memo(function SettingsView() {
         </div>
         <div className="setting-row">
           <label>滚轮动作</label>
-          <select
-            value={p.fullscreenWheelAction}
-            onChange={(e) => p.setFullscreenWheelAction(e.target.value as FsWheelAction)}
-          >
-            {FS_WHEEL_ACTIONS.map((a) => (
-              <option key={a.id} value={a.id}>{a.label}</option>
-            ))}
-          </select>
+          <Dropdown value={p.fullscreenWheelAction} ariaLabel="滚轮动作"
+            options={FS_WHEEL_ACTIONS.map((a) => ({ value: a.id, label: a.label }))}
+            onChange={(val) => p.setFullscreenWheelAction(val as FsWheelAction)} />
         </div>
         <p className="hint">
           全屏歌词页滚鼠标滚轮做什么：默认关闭（和原来一样，滚轮只在音量控件上调音量）；
@@ -2064,17 +2052,15 @@ export const SettingsView = memo(function SettingsView() {
         </div>
         <div className="setting-row">
           <label>显示屏幕</label>
-          <select
-            value={p.multiMonitorIndex}
-            onChange={(e) => p.setMultiMonitorIndex(parseInt(e.target.value, 10))}
-          >
-            <option value={-1}>自动（第二块屏）</option>
-            {monitors.map((m) => (
-              <option key={m.index} value={m.index}>
-                {`屏幕 ${m.index + 1}${m.name ? ` · ${m.name}` : ''} · ${m.width}×${m.height}${m.primary ? '（主屏）' : ''}`}
-              </option>
-            ))}
-          </select>
+          <Dropdown value={p.multiMonitorIndex} ariaLabel="显示屏幕"
+            options={[
+              { value: -1, label: '自动（第二块屏）' },
+              ...monitors.map((m) => ({
+                value: m.index,
+                label: `屏幕 ${m.index + 1}${m.name ? ` · ${m.name}` : ''} · ${m.width}×${m.height}${m.primary ? '（主屏）' : ''}`,
+              })),
+            ]}
+            onChange={(val) => p.setMultiMonitorIndex(val)} />
           <button className="btn sm ghost" onClick={refreshMonitors}>刷新屏幕列表</button>
         </div>
         <p className="hint">
@@ -2137,26 +2123,23 @@ export const SettingsView = memo(function SettingsView() {
         </div>
         <p className="hint">开启后桌面歌词同时显示上一句、当前句、下一句（当前句最亮，前后句小字淡显）；翻译/罗马音照常。默认关。</p>
         <div className="setting-row">
+          <label>颜色加深</label>
+          <button className="btn" onClick={() => p.setDesktopLyricStyle({ colorDeepen: !p.desktopLyricStyle.colorDeepen })}>
+            {p.desktopLyricStyle.colorDeepen ? '已开启，点击关闭' : '已关闭，点击开启'}
+          </button>
+        </div>
+        <p className="hint">歌词太淡时开启：未唱、次行和前后句更浓，有色颜色更饱和，鼠标远离自动半透明也淡得浅些；样式形状和动画不变。桌面歌词工具条「深」按钮也能开关。默认关。</p>
+        <div className="setting-row">
           <label>样式</label>
-          <select
-            value={p.desktopLyricStyle.variant}
-            onChange={(e) => p.setDesktopLyricStyle({ variant: e.target.value as typeof p.desktopLyricStyle.variant })}
-          >
-            {DL_VARIANTS.map((v) => (
-              <option key={v.id} value={v.id}>{v.label}</option>
-            ))}
-          </select>
+          <Dropdown value={p.desktopLyricStyle.variant} ariaLabel="桌面歌词样式"
+            options={DL_VARIANTS.map((x) => ({ value: x.id, label: x.label }))}
+            onChange={(val) => p.setDesktopLyricStyle({ variant: val as typeof p.desktopLyricStyle.variant })} />
         </div>
         <div className="setting-row">
           <label>字角标</label>
-          <select
-            value={p.desktopLyricStyle.badge}
-            onChange={(e) => p.setDesktopLyricStyle({ badge: e.target.value as typeof p.desktopLyricStyle.badge })}
-          >
-            {DL_BADGES.map((b) => (
-              <option key={b.id} value={b.id}>{b.label}</option>
-            ))}
-          </select>
+          <Dropdown value={p.desktopLyricStyle.badge} ariaLabel="字角标"
+            options={DL_BADGES.map((x) => ({ value: x.id, label: x.label }))}
+            onChange={(val) => p.setDesktopLyricStyle({ badge: val as typeof p.desktopLyricStyle.badge })} />
         </div>
         <p className="hint">
           字角标是唱到的字右上角的小装饰（旧版定版形状位置不变，
@@ -2167,14 +2150,9 @@ export const SettingsView = memo(function SettingsView() {
         </p>
         <div className="setting-row">
           <label>歌词动画</label>
-          <select
-            value={p.lyricAnim}
-            onChange={(e) => p.setLyricAnim(e.target.value as LyricAnimStyle)}
-          >
-            {LYRIC_ANIM_STYLES.map((a) => (
-              <option key={a.id} value={a.id}>{a.label}</option>
-            ))}
-          </select>
+          <Dropdown value={p.lyricAnim} ariaLabel="歌词动画"
+            options={LYRIC_ANIM_STYLES.map((a) => ({ value: a.id, label: a.label }))}
+            onChange={(val) => p.setLyricAnim(val as LyricAnimStyle)} />
         </div>
         <p className="hint">
           歌词动画桌面歌词与全屏通用：点亮（原有逐字点亮）/逐字升起/波浪律动/
@@ -2896,10 +2874,12 @@ export function LocalPlaylistsView({ go }: { go: (v: View) => void }) {
         <div>
           <p className="hint">从已登录平台导入歌单为本地歌单（酷狗/网易云/QQ音乐/汽水），歌曲来源会保存，播放走来源直取或严格补播。</p>
           <label className="hint">导入到：
-            <select value={importTarget} onChange={(e) => setImportTarget(e.target.value)}>
-              <option value="">新建本地歌单</option>
-              {playlists.map((pl) => <option key={pl.id} value={pl.id}>合并进「{pl.name}」</option>)}
-            </select>
+            <Dropdown value={importTarget} ariaLabel="导入到"
+              options={[
+                { value: '', label: '新建本地歌单' },
+                ...playlists.map((pl) => ({ value: pl.id, label: `合并进「${pl.name}」` })),
+              ]}
+              onChange={setImportTarget} />
           </label>
           {[{ platform: 'kugou', name: '酷狗' }, ...PLATFORM_PLAYLIST_SECTIONS].map((sec) => (
             <div key={sec.platform}>

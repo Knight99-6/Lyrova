@@ -5,6 +5,7 @@ import StarLetter from './newlayouts/StarLetter';
 import RainPoem from './newlayouts/RainPoem';
 import FallFlower from './newlayouts/FallFlower';
 import PerspectiveLayout from './newlayouts/PerspectiveLayout';
+import { NeonBlinds, Prism, ShadowDuet } from './newlayouts/TrioLayouts';
 
 // 新版式（captain 2026-12-15 定型，13:31 要求与预览百分百
 // 复刻）：星轨折信/雨落成诗/落花化蝶（星河落字同日删）
@@ -34,6 +35,9 @@ export default function FullscreenNewLayout(props: {
     case 'twilightrise':
     case 'tidedust':
       return <PerspectiveLayout layout={layout} {...rest} />;
+    case 'neonblinds': return <NeonBlinds {...rest} />;
+    case 'prism': return <Prism {...rest} />;
+    case 'shadowduet': return <ShadowDuet {...rest} />;
     default: return <StarLetter {...rest} />;
   }
 }

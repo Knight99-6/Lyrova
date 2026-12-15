@@ -15,7 +15,7 @@ execFileSync(process.execPath, ['node_modules/typescript/bin/tsc',
   '--ignoreConfig',
 ], { stdio: 'inherit' });
 
-const { inAppActionForKey, nextSingleDecor, pickRandomLayoutId } = await import(pathToFileURL(path.join(os.tmpdir(), 'in-app-shortcuts-out', 'inAppShortcuts.js')).href);
+const { inAppActionForKey, nextSingleDecor, pickRandomLayoutId, pickRandomDecorSet } = await import(pathToFileURL(path.join(os.tmpdir(), 'in-app-shortcuts-out', 'inAppShortcuts.js')).href);
 import { readFileSync } from 'node:fs';
 
 let failures = 0;
@@ -88,12 +88,28 @@ check(pickRandomLayoutId(layoutIds, layoutIds, () => 0) === 'a', '全被排除�
 check(pickRandomLayoutId([], 'a', () => 0) === null, '空版式池回 null');
 check(pickRandomLayoutId(layoutIds, 'x', () => 1) === 'd', 'rand=1 钳到最后一个不越界');
 
+// 装饰随机抽组：一个/多个可选，不重复、避开整组、池子不够不卡死
+const decorPool = ['ripple', 'snow', 'firefly', 'sakura', 'galaxy'];
+const seq = (vals) => { let i = 0; return () => vals[i++ % vals.length]; };
+check(pickRandomDecorSet(decorPool, 'single', [], () => 0).length === 1, '装饰随机一个只抽 1 个');
+const multiPick = pickRandomDecorSet(decorPool, 'multi', [], seq([0.9, 0.1, 0.5, 0.3, 0.7, 0.2]));
+check(multiPick.length === 3 && new Set(multiPick).size === 3, '装饰随机多个抽 2–3 个不重复');
+check(pickRandomDecorSet(decorPool, 'multi', [], seq([0, 0.1, 0.5, 0.3, 0.7])).length === 2, '装饰随机多个下限 2 个');
+check(pickRandomDecorSet(['snow'], 'multi', [], () => 0).join() === 'snow', '池子只剩 1 个时多个档抽满池子不卡死');
+check(pickRandomDecorSet([], 'multi', [], () => 0).length === 0, '空装饰池回空集');
+const avoidPick = pickRandomDecorSet(decorPool, 'single', [['galaxy']], seq([0.99, 0.99, 0.99, 0.99, 0, 0, 0, 0]));
+check(avoidPick.join() !== 'galaxy', '装饰随机避开当前整组保证换样子');
+check(pickRandomDecorSet(decorPool, 'multi', [], () => 1).length >= 2, 'rand=1 不越界');
+
 // 接线：全屏组件本地拦截 Shift+D、装饰菜单提示、版式随机开关
 const fsx = readFileSync('src/components/FullscreenPlayer.tsx', 'utf8');
 check(fsx.includes("'decor-next'") && fsx.includes('nextSingleDecor'), '全屏 Shift+D 装饰轮换接线');
 check(fsx.includes('Shift+D 轮换单装饰/素心'), '装饰菜单 Shift+D 提示');
 check(fsx.includes('版式随机') && fsx.includes('pickRandomLayoutId'), '版式随机开关接线');
 check(!fsx.includes('setFullscreenLayout(picked)'), '随机抽取不走 setFullscreenLayout（不写歌曲记忆）');
+check(fsx.includes('装饰随机') && fsx.includes('随机一个') && fsx.includes('随机多个') && fsx.includes('pickRandomDecorSet'), '装饰随机一个/多个开关接线');
+check(fsx.includes('decor={effectiveDecor}'), '全屏装饰层用随机覆盖组显示');
+check(!fsx.includes('setFullscreenDecor(picked)'), '装饰随机抽取不走 setFullscreenDecor（不写歌曲记忆）');
 
 if (failures > 0) {
   console.error(`${failures} 个失败`);

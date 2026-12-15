@@ -154,6 +154,8 @@ export interface DesktopLyricUpdate {
   romaOn?: boolean;
   // 全局模式状态随推送，工具条「全」高亮用。
   globalMode?: boolean;
+  // 当前音量随推送，工具条音量滑杆同步（与播放栏同一音量）。
+  volume?: number;
   // 歌词动画样式随推送（桌面横排样式用；镭射/竖排保留自身）。
   anim?: LyricAnimStyle;
   line: {

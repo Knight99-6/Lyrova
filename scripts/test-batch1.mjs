@@ -95,7 +95,7 @@ check(fsx.includes("FS_TOPBAR_DEFAULT_PINNED = ['volume', 'desktopLyric', 'queue
 check(fsx.includes('歌词海报') && fsx.includes('保存 PNG') && fsx.includes('复制图片'), '海报菜单三动作');
 check(fsx.includes('drawLyricPoster') && fsx.includes('savePosterPng') && fsx.includes('copyPngToClipboard'),
   '海报生成/保存/复制接线');
-check(fsx.includes('decor: p.fullscreenDecor') && fsx.includes('带当前装饰'),
+check(fsx.includes('decor: effectiveDecor') && fsx.includes('带当前装饰'),
   '海报带当前装饰接线并明说');
 // 海报装饰真版绘制：假 canvas 数 arc 调用，带装饰应明显
 // 多于素心（雪/星河粒子走 decorDraw 同一份 DecorRenderer）。

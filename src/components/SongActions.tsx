@@ -3,7 +3,7 @@ import { api } from '../lib/api';
 import { usePlayer } from '../lib/player';
 import type { LocalPlaylist, Song } from '../lib/types';
 
-// 歌曲行功能按钮（下载/加入本地歌单）：歌曲列表与播放列表
+// 歌曲行功能按钮（下一首播放/下载/加入本地歌单）：歌曲列表与播放列表
 // 面板共用同一套（captain 定播放列表加歌曲行功能按钮），
 // 不各写一份漂移。
 
@@ -174,3 +174,30 @@ export function AddToPlaylistButton({ song }: { song: Song }) {
   );
 }
 
+
+// 「下一首」下一首播放：插到当前歌后面并锁定，当前歌播完
+// 就播它（随机/单曲循环也先播它一次）。点完按钮短暂报
+// 结果，不静默；选的就是当前歌如实说正在播。
+export function PlayNextButton({ song }: { song: Song }) {
+  const p = usePlayer();
+  const [msg, setMsg] = useState('');
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+  }, []);
+  return (
+    <button
+      className="btn ghost sm"
+      title={`下一首播放「${song.name}」：当前歌播完就播它`}
+      onClick={(e) => {
+        e.stopPropagation();
+        const ok = p.playNext(song);
+        setMsg(ok ? '已设下一首' : '正在播这首');
+        if (timerRef.current) clearTimeout(timerRef.current);
+        timerRef.current = setTimeout(() => setMsg(''), 1800);
+      }}
+    >
+      {msg || '下一首'}
+    </button>
+  );
+}

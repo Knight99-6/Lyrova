@@ -53,9 +53,11 @@ const fsx = fs.readFileSync('src/components/FullscreenPlayer.tsx', 'utf8');
 const dl = fs.readFileSync('src/components/DesktopLyric.tsx', 'utf8');
 const player = fs.readFileSync('src/lib/player.tsx', 'utf8');
 check(views.includes('拼图封面选四首') && views.includes('sortAlbums(albums, albumSort)'), '拼图自选+歌手排序接线');
-check(queue.includes('reorderQueue') && queue.includes('draggable'), '队列拖拽接线');
+check(queue.includes('reorderQueue') && queue.includes('onPointerDown') && queue.includes('data-queue-index') && !queue.includes('onDragStart'), '队列拖拽 pointer 接线（不用 HTML5 draggable，Tauri 会吞）');
 check(fsx.includes('fs-cursor-hidden') && fsx.includes('wakeCursor'), '全屏藏光标接线');
 check(dl.includes('contextPrev') && dl.includes('contextNext'), '桌面多行接线');
+check(dl.includes("control('multi-line')") && dl.includes('toggleMultiLine') && dl.includes('>行</button>'), '桌面工具条多行开关按钮');
+check(player.includes("case 'multi-line': setDesktopLyricStyle({ multiLine: !desktopLyricStyleRef.current.multiLine })"), '主窗口处理工具条多行开关');
 check(player.includes('eqGainsRef.current = c.eqGains') && player.includes('recordCovered({ eqPreset: preset'), '均衡按歌套用+记录接线');
 if (failures) { console.error(`${failures} 项失败`); process.exit(1); }
 console.log('全部通过');

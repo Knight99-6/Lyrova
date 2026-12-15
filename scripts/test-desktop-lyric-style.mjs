@@ -23,7 +23,7 @@ const {
   dlVerticalFontSize, dlVerticalWindowSize, dlWindowSize, dlHighlightClipVertical,
   dlFlowChars, dlHexHue, dlSpectrumHeight, dlLaserCharColor, dlLaserUnifiedColor, DL_LASER_UNIFIED_COLOR,
   dlVerticalLayout, dlNeonChars, dlNeonCharMotion, dlAutoFadeOpacity, dlAutoFadeDelayMs, dlNearScreenEdge, DL_AUTO_FADE_OPACITY, DL_AUTO_FADE_EDGE_OPACITY,
-  dlIsVerticalVariant, dlVerticalTheme, DL_BADGES, normalizeDlBadge, resolveDlBadge, dlLaserCharMotion, dlVerticalCharColor, parseFsLyricStyle, fsLyricStyleToSettings, dlCustomColors, dlDisplayColors, DL_VARIANT_DEFAULT_COLORS, mergeDlStylePatch,
+  dlIsVerticalVariant, dlVerticalTheme, DL_BADGES, normalizeDlBadge, resolveDlBadge, dlLaserCharMotion, dlVerticalCharColor, parseFsLyricStyle, fsLyricStyleToSettings, dlCustomColors, dlDeepenHex, dlDisplayColors, DL_VARIANT_DEFAULT_COLORS, mergeDlStylePatch, DL_AUTO_FADE_DEEPEN_OPACITY, DL_AUTO_FADE_DEEPEN_EDGE_OPACITY,
 } = await import(pathToFileURL(path.join(os.tmpdir(), 'desktop-lyric-style-out', 'desktopLyricStyle.js')).href);
 
 let failures = 0;
@@ -416,6 +416,33 @@ check(dlNearScreenEdge({ x: 10, y: 400, width: 228, height: 560 }, mon) === true
 check(dlNearScreenEdge({ x: 510, y: 400, width: 900, height: 160 }, mon) === false, '屏幕中间不贴边');
 const dlCompSrc = readFileSync('src/components/DesktopLyric.tsx', 'utf8');
 check(dlCompSrc.includes('toggleAutoFade') && dlCompSrc.includes('dlAutoFadeOpacity({'), '桌面歌词工具条开关与整窗淡接线');
+
+// 颜色加深（captain 实报有时太淡）：默认关旧观感不变，
+// 设置往返、白不压灰、有色更饱和压暗、星芒未唱浓度抬高、
+// 竖排未唱不淡、自动半透明淡得浅些、工具条/设置页/主窗口接线。
+check(DL_DEFAULT_STYLE.colorDeepen === false, '颜色加深默认关');
+check(normalizeDlStyle({}).colorDeepen === false, '旧存档无 colorDeepen 默认关');
+check(parseDlStyle({ desktop_lyric_color_deepen: '1' }).colorDeepen === true, '颜色加深读设置');
+check(dlStyleToSettings({ ...DL_DEFAULT_STYLE, colorDeepen: true }).desktop_lyric_color_deepen === '1', '颜色加深存设置');
+check(serverSrc.includes('"desktop_lyric_color_deepen"'), 'sidecar 颜色加深白名单与默认');
+check(dlDeepenHex('#ffffff') === '#ffffff', '加深不把白压成灰');
+check(dlDeepenHex('#8fd8ff') !== '#8fd8ff' && dlDeepenHex('#8fd8ff').startsWith('#'), '冰蓝加深变色');
+check(dlVariantColors({ ...DL_DEFAULT_STYLE, variant: 'neon' }).highlightColor === '#8fd8ff', '加深关定版色不变');
+check(dlVariantColors({ ...DL_DEFAULT_STYLE, variant: 'neon', colorDeepen: true }).highlightColor === dlDeepenHex('#8fd8ff'), '加深开渲染高亮加深');
+check(dlDisplayColors({ ...DL_DEFAULT_STYLE, variant: 'neon', colorDeepen: true }).highlight === '#8fd8ff', '加深不改色板显示色');
+check(dlLaserCharColor(false, { ...laserNone, colorDeepen: true }) === 'color-mix(in srgb, #ffffff 78%, transparent)', '加深星芒未唱78%');
+check(dlLaserCharColor(true, { ...laserNone, colorDeepen: true }) === dlDeepenHex('#8fd8ff'), '加深星芒已唱加深冰蓝');
+check(!dlVerticalCharColor('sakura', 0.5, 1000, false, false, { ...defColors, colorDeepen: true }).includes('/ 0.'), '加深竖排未唱不淡');
+check(dlAutoFadeOpacity({ ...fadeBase, deepen: true }) === DL_AUTO_FADE_DEEPEN_OPACITY
+  && DL_AUTO_FADE_DEEPEN_OPACITY > DL_AUTO_FADE_OPACITY, '加深自动半透明淡得浅些');
+check(dlAutoFadeOpacity({ ...fadeBase, nearEdge: true, deepen: true }) === DL_AUTO_FADE_DEEPEN_EDGE_OPACITY
+  && DL_AUTO_FADE_DEEPEN_EDGE_OPACITY > DL_AUTO_FADE_EDGE_OPACITY, '加深贴边淡得浅些');
+check(dlCompSrc.includes("control('color-deepen')") && dlCompSrc.includes('toggleColorDeepen') && dlCompSrc.includes('>深</button>'), '桌面工具条颜色加深按钮');
+check(viewsSrc.includes('颜色加深') && viewsSrc.includes('colorDeepen'), '设置页颜色加深开关');
+const playerSrc = readFileSync('src/lib/player.tsx', 'utf8');
+check(playerSrc.includes("case 'color-deepen': setDesktopLyricStyle({ colorDeepen: !desktopLyricStyleRef.current.colorDeepen })"), '主窗口处理工具条颜色加深');
+const dlCssSrc = readFileSync('src/desktop-lyric.css', 'utf8');
+check(dlCssSrc.includes('.dl-color-deepen .dl-sub') && dlCssSrc.includes('.dl-color-deepen .dl-context'), '加深次行/前后句浓度 CSS');
 
 if (failures > 0) {
   console.error(`${failures} 项失败`);

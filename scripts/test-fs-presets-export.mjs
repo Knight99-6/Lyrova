@@ -113,6 +113,8 @@ check(fsx.includes('从高潮段开始') && fsx.includes('planClimaxExportClip')
   && fsx.includes('estimateClimaxSegments'), '导出从高潮段开始接线（复用 climax 估算）');
 check(fsx.includes('没估算出可录的高潮段') && fsx.includes('播放位置 3 秒内没跟上'), '高潮导出失败明说不冒充');
 check(fsx.includes('EXPORT_DURATIONS'), '导出菜单 15/30 秒走同一档位表');
+check(!fsx.includes('先播放歌曲再导出') && fsx.includes('正在自动播放，播起来就开始录') && fsx.includes('自动播放没播起来'), '暂停时导出自动续播不静默拒绝');
+check(fsx.includes('fs-export-msg'), '导出结果提示单独一行不埋小字');
 const player = readFileSync('src/lib/player.tsx', 'utf8');
 check(player.includes('fullscreen_presets'), '预设存设置');
 check(player.includes('getExportAudioStream'), '音频抓流出口');

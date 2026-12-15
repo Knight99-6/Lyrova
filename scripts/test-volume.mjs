@@ -86,5 +86,13 @@ check(vc.includes("addEventListener('wheel', onWheel, { passive: false })")
 const server = readFileSync('sidecar/server.go', 'utf8');
 check(server.includes('"volume", "volume_before_mute"'), 'sidecar 设置白名单放行音量两键');
 
+// 桌面歌词工具条音量：推送带 volume，滑杆 emit volume:/mute，
+// 主窗口走同一 setVolume/toggleMute（分设备记忆照旧）。
+const dl = readFileSync('src/components/DesktopLyric.tsx', 'utf8');
+check(dl.includes('dl-volume-pop') && dl.includes('control(`volume:${clamped.toFixed(3)}`)')
+  && dl.includes("control('mute')"), '桌面工具条音量滑杆+静音 emit');
+check(player.includes('volume: s.volume,') && player.includes("case 'mute': toggleMute(); break;")
+  && player.includes("event.payload.startsWith('volume:')"), '主窗口推送音量并处理工具条 volume/mute');
+
 if (failures) { console.error(`${failures} 项失败`); process.exit(1); }
 console.log('test-volume OK');

@@ -16,7 +16,7 @@ execFileSync(process.execPath, ['node_modules/typescript/bin/tsc',
   '--ignoreConfig',
 ], { stdio: 'inherit' });
 
-const { FS_LAYOUTS, FS_DEFAULT_LAYOUT, FS_LAYOUT_DEFAULT_COLORS, fsDisplayColors, fsThemeAccent, normalizeFsLayout, normalizeFsSpectrum, normalizeFsOpacity, normalizeFsFontScale, FS_FONT_SCALE_MIN, FS_FONT_SCALE_MAX, normalizeFsAutoHide, FS_DECORS, FS_DEFAULT_DECOR, normalizeFsDecor, normalizeFsDecors, serializeFsDecors, toggleFsDecor, normalizeFsLyricOffset, clampFsLyricOffset, FS_LYRIC_OFFSET_X_MAX, FS_LYRIC_OFFSET_Y_MAX, fsVerticalFontVh, fsLineSungFrac, fsLineSungWidthPx, fsFillClipPx, fsCharFillFrac, fsFillClip, fsKeywordChar, fsBubbleSide, fsBubbleTimeLabel, fsBubbleFit, fsStressedChar, fsScatterPos, fsCharCells, fsLongestChar, normalizeFsWatermark, normalizeFsDecorDensity, fsDecorDensityScale, fsNewLayoutPositions, fsNewLayoutFontPx, FS_NEW_LAYOUTS, FS_PERSPECTIVE_LAYOUTS } =
+const { FS_LAYOUTS, FS_DEFAULT_LAYOUT, FS_LAYOUT_DEFAULT_COLORS, fsDisplayColors, fsThemeAccent, normalizeFsLayout, normalizeFsSpectrum, normalizeFsOpacity, normalizeFsFontScale, FS_FONT_SCALE_MIN, FS_FONT_SCALE_MAX, normalizeFsAutoHide, FS_DECORS, FS_DEFAULT_DECOR, normalizeFsDecor, normalizeFsDecors, serializeFsDecors, toggleFsDecor, normalizeFsLyricOffset, clampFsLyricOffset, FS_LYRIC_OFFSET_X_MAX, FS_LYRIC_OFFSET_Y_MAX, fsVerticalFontVh, fsLineSungFrac, fsLineSungWidthPx, fsFillClipPx, fsCharFillFrac, fsFillClip, fsKeywordChar, fsBubbleSide, fsBubbleTimeLabel, fsBubbleFit, fsStressedChar, fsScatterPos, fsCharCells, fsLongestChar, normalizeFsWatermark, normalizeFsDecorDensity, fsDecorDensityScale, fsNewLayoutPositions, fsNewLayoutFontPx, FS_NEW_LAYOUTS, FS_PERSPECTIVE_LAYOUTS, FS_TRIO_LAYOUTS } =
   await import(pathToFileURL(path.join(os.tmpdir(), 'fullscreen-layout-out', 'fullscreenLayout.js')).href);
 
 let failures = 0;
@@ -24,12 +24,27 @@ function check(cond, msg) {
   if (!cond) { failures++; console.error('FAIL:', msg); }
 }
 
-check(FS_LAYOUTS.length === 20, '二十版式（十三版+星轨折信/雨落成诗/落花化蝶+透视四版，星河落字已删）');
+check(FS_LAYOUTS.length === 23, '二十三版式（十三版+星轨折信/雨落成诗/落花化蝶+透视四版+窗棂流光/七色归一/影随声至，星河落字已删）');
 check(FS_DEFAULT_LAYOUT === 'minimal', '默认素心如简');
-check(new Set(FS_LAYOUTS.map((l) => l.id)).size === 20, '版式 id 不重复');
+check(new Set(FS_LAYOUTS.map((l) => l.id)).size === 23, '版式 id 不重复');
 for (const l of FS_LAYOUTS) check(normalizeFsLayout(l.id) === l.id, `版式 ${l.id} 合法`);
 check(normalizeFsLayout('nope') === 'minimal', '非法回默认素心如简');
 check(normalizeFsLayout('starriver') === 'minimal', '已删星河落字存档回退默认不白屏');
+// 窗棂流光 610 / 七色归一 611 / 影随声至 608（captain 定留）。
+for (const [id, label] of Object.entries({ neonblinds: '窗棂流光', prism: '七色归一', shadowduet: '影随声至' })) {
+  check(FS_LAYOUTS.find((l) => l.id === id)?.label === label, `版式 ${id} 名 ${label}`);
+  check(FS_LAYOUT_DEFAULT_COLORS[id].body === '#ffffff', `版式 ${id} 默认正文白`);
+}
+check(JSON.stringify(FS_TRIO_LAYOUTS) === JSON.stringify(['neonblinds', 'prism', 'shadowduet']), '三版注册表');
+const trioTsx = readFileSync('src/components/newlayouts/TrioLayouts.tsx', 'utf8');
+check(trioTsx.includes('export function NeonBlinds') && trioTsx.includes('export function Prism') && trioTsx.includes('export function ShadowDuet'), '三版组件齐');
+check(trioTsx.includes('Math.pow(1 - t, 1.9)'), '霓虹叠影自然衰减无硬轮廓（610）');
+check(!trioTsx.includes('棱镜三角') && trioTsx.includes('settled * 0.16'), '棱镜无实体、唱过留 16% 色边（611）');
+check(trioTsx.includes('width: 76, height: 20') && trioTsx.includes("scaleY(-1)"), '对唱细长透镜光+影子镜像翻正（608）');
+const newLayoutsTsx = readFileSync('src/components/FullscreenNewLayouts.tsx', 'utf8');
+check(newLayoutsTsx.includes("case 'neonblinds'") && newLayoutsTsx.includes("case 'prism'") && newLayoutsTsx.includes("case 'shadowduet'"), '三版分发接线');
+const trioPreviewTsx = readFileSync("src/components/LayoutPreview.tsx", "utf8");
+check(trioPreviewTsx.includes("case 'neonblinds'") && trioPreviewTsx.includes("case 'prism'") && trioPreviewTsx.includes("case 'shadowduet'"), '三版菜单缩略图');
 check(normalizeFsLayout(undefined) === 'minimal', '缺失回默认素心如简');
 check(normalizeFsLayout('') === 'minimal', '空串回默认素心如简');
 check(FS_LAYOUTS.find((l) => l.id === 'karaoke')?.label === '电影片尾', 'karaoke 版式改名电影片尾（id 不变兼容旧设置）');
@@ -168,6 +183,7 @@ const expectedDefaults = {
   bubble: ['#ffffff', '#fff0d6'], tilt: ['#ffffff', '#7cc4ff'], tiltmirror: ['#ffffff', '#7cc4ff'], scatter: ['#ffffff', '#7cc4ff'],
   starletter: ['#ffffff', '#ffd98a'], rainpoem: ['#ffffff', '#8fd0ff'], fallflower: ['#ffffff', '#ff9ec4'],
   deepspace: ['#ffffff', '#8fb4ff'], starcluster: ['#ffffff', '#b39dff'], twilightrise: ['#ffffff', '#ffb08a'], tidedust: ['#ffffff', '#7fd8c8'],
+  neonblinds: ['#ffffff', '#ff5c96'], prism: ['#ffffff', '#7d83e8'], shadowduet: ['#ffffff', '#b39dff'],
 };
 for (const l of FS_LAYOUTS) {
   const d = fsDisplayColors(l.id, storedDef, noCustom);
@@ -330,7 +346,7 @@ check(clampFsLyricOffset(480, 320, 1920, 1080).x === 480 && clampFsLyricOffset(-
 check(clampFsLyricOffset(9999, 9999, 0, 0).x === FS_LYRIC_OFFSET_X_MAX, '窗口尺寸未知只钳存值上限');
 check(css.includes('clamp(-50vw, var(--fs-lyric-x') && css.includes('clamp(-50vh, var(--fs-lyric-y'), '歌词偏移CSS钳到窗口边缘不越界');
 check(fsTsx.includes('FullscreenDecor') && fsTsx.includes('装饰') && fsTsx.includes('FS_DECORS.map'), '顶栏装饰菜单切换');
-check(fsTsx.includes('toggleFsDecor(p.fullscreenDecor, d.id)') && fsTsx.includes('aria-pressed'), '装饰菜单多选勾选不关菜单');
+check(fsTsx.includes('toggleFsDecor(effectiveDecor, d.id)') && fsTsx.includes('aria-pressed'), '装饰菜单多选勾选不关菜单');
 check(JSON.stringify(normalizeFsDecors('snow')) === '["snow"]', '装饰旧单选迁移多选集');
 check(JSON.stringify(normalizeFsDecors('firefly,snow,snow,aurora,nope,plain')) === '["snow","firefly"]', '装饰多选去重剔非法极光按菜单序');
 check(normalizeFsDecors('plain').length === 0 && normalizeFsDecors(undefined).length === 0, '素心/空值为空集');
@@ -415,7 +431,8 @@ check(!/\.fs-wordsea-center \{[^}]*background/.test(css), '172字海漫游中央
 check(fsTsx.includes("layout === 'lightriver'") && css.includes('.fs-lightriver-band'), '173光河逐字实现');
 check(fsTsx.includes("layout === 'bubble'") && css.includes('.fs-bubble-avatar') && css.includes('.fs-bubble-time'), '568聊天气泡群唱实现');
 check(fsTsx.includes('fsStressedChar(line)') && fsTsx.includes('fsBubbleSide(i, line.start)') && fsTsx.includes('fsBubbleTimeLabel(line.start)'), '气泡重音字头像+左右随机+旁标时间');
-check(fsTsx.includes('专辑《{song.album}》'), '气泡版式顶部歌名歌手专辑');
+check(fsTsx.includes('专辑《${albumName}》') && fsTsx.includes("const albumName = song.album?.trim() ?? '';"), '气泡版式顶部歌名歌手专辑');
+check(!fsTsx.includes('专辑《{song.album}》') && !fsTsx.includes('{song.artist} · {song.album}'), '专辑为空不显空书名号/尾随分隔点');
 check(fsKeywordChar('风把故事吹向远方') === '风', '关键字风');
 check(fsKeywordChar('我们在歌声里相遇') === '遇', '关键字遇');
 check(fsKeywordChar('把这一刻轻轻收藏') === '藏', '关键字藏');

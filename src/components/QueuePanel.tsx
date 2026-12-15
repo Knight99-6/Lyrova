@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { usePlayer } from '../lib/player';
 import { markDisliked } from '../lib/dislikedStore';
-import { AddToPlaylistButton, DownloadButton } from './SongActions';
+import { AddToPlaylistButton, DownloadButton, PlayNextButton } from './SongActions';
 import type { Song } from '../lib/types';
 
 // 播放列表面板（播放栏 ☰ 与全屏歌词顶栏 ☰ 共用同一组件，
@@ -24,9 +24,72 @@ export default function QueuePanel({ queue, index, onPick, onClose, onSimilar, p
 }) {
   const p = usePlayer();
   const activeRef = useRef<HTMLButtonElement | null>(null);
-  // 拖拽排序：拖手柄起拖，悬停行上沿/下沿提示落点，放下重排。
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  // 拖拽排序走 pointer 事件，不用 HTML5 draggable：Tauri
+  // WebView2 原生文件拖放默认开着，会把 HTML5 拖拽吞掉，
+  // 真机表现为 ⠿ 完全拖不动。pointer 自己算落点不受影响。
+  // 手柄和歌名区都能起拖（歌名区要先移动过阈值，免得
+  // 误伤点歌）；拖过阈值后吞掉随后的 click 不切歌。
   const [dragFrom, setDragFrom] = useState<number | null>(null);
   const [dropAt, setDropAt] = useState<number | null>(null);
+  const suppressClickRef = useRef(false);
+  const startDrag = (from: number, e: React.PointerEvent) => {
+    if (e.button !== 0) return;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let active = false;
+    let target = from;
+    const rowAt = (x: number, y: number): number | null => {
+      const el = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-queue-index]');
+      if (!el || !panelRef.current?.contains(el)) return null;
+      const n = Number(el.dataset.queueIndex);
+      return Number.isInteger(n) ? n : null;
+    };
+    const onMove = (ev: PointerEvent) => {
+      if (!active) {
+        if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 6) return;
+        active = true;
+        suppressClickRef.current = true;
+        setDragFrom(from);
+        setDropAt(from);
+      }
+      ev.preventDefault();
+      const hit = rowAt(ev.clientX, ev.clientY);
+      if (hit !== null) { target = hit; setDropAt(hit); }
+      // 拖到面板上下沿自动滚动，长队列能拖到看不见的行。
+      const panel = panelRef.current;
+      if (panel) {
+        const r = panel.getBoundingClientRect();
+        if (ev.clientY < r.top + 36) panel.scrollTop -= 14;
+        else if (ev.clientY > r.bottom - 36) panel.scrollTop += 14;
+      }
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      if (active && target !== from) p.reorderQueue(from, target);
+      setDragFrom(null);
+      setDropAt(null);
+      // 拖完随后的 click（点歌/关面板）吞掉，只吞这一次。
+      if (active) {
+        const swallow = (ev: MouseEvent) => {
+          ev.stopPropagation();
+          ev.preventDefault();
+          window.removeEventListener('click', swallow, true);
+          suppressClickRef.current = false;
+        };
+        window.addEventListener('click', swallow, true);
+        window.setTimeout(() => {
+          window.removeEventListener('click', swallow, true);
+          suppressClickRef.current = false;
+        }, 300);
+      }
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
   useEffect(() => {
     // block nearest 只滚面板自身，不带动外层页面/歌词列。
     activeRef.current?.scrollIntoView({ block: 'nearest' });
@@ -34,32 +97,26 @@ export default function QueuePanel({ queue, index, onPick, onClose, onSimilar, p
   return (
     <>
       <div className={overlayClassName ?? 'pb-quality-overlay'} onClick={onClose} />
-      <div className={`pb-queue-panel ${panelClassName ?? ''}`} role="dialog" aria-label="播放列表">
+      <div ref={panelRef} className={`pb-queue-panel ${panelClassName ?? ''}${dragFrom !== null ? ' queue-dragging' : ''}`} role="dialog" aria-label="播放列表">
         <div className="pb-queue-head">播放列表（{queue.length} 首）<span className="pb-queue-drag-hint">拖 ⠿ 排序</span></div>
         {queue.length === 0 && <p className="hint">队列是空的</p>}
         {queue.map((s, i) => (
           <div
             key={s.id + i}
-            className={`pb-queue-item ${i === index ? 'active' : ''}${dragFrom === i ? ' dragging' : ''}${dropAt === i && dragFrom !== null && dragFrom !== i ? ' drop-target' : ''}`}
-            onDragOver={(e) => { if (dragFrom !== null) { e.preventDefault(); setDropAt(i); } }}
-            onDrop={(e) => {
-              e.preventDefault();
-              if (dragFrom !== null) p.reorderQueue(dragFrom, i);
-              setDragFrom(null); setDropAt(null);
-            }}
+            data-queue-index={i}
+            className={`pb-queue-item ${i === index ? 'active' : ''}${dragFrom === i ? ' dragging' : ''}${dropAt === i && dragFrom !== null && dragFrom !== i ? ` drop-target ${dragFrom < i ? 'drop-after' : 'drop-before'}` : ''}`}
           >
             <span
               className="pb-queue-drag"
               title="拖动排序"
-              draggable
-              onDragStart={(e) => { setDragFrom(i); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(i)); }}
-              onDragEnd={() => { setDragFrom(null); setDropAt(null); }}
+              onPointerDown={(e) => { e.preventDefault(); startDrag(i, e); }}
             >⠿</span>
             <button
               ref={i === index ? activeRef : undefined}
               className="pb-queue-pick"
               aria-current={i === index ? 'true' : undefined}
-              onClick={() => { onClose(); onPick(i); }}
+              onPointerDown={(e) => startDrag(i, e)}
+              onClick={() => { if (suppressClickRef.current) return; onClose(); onPick(i); }}
             >
               {i === index
                 ? <span className={`song-vinyl pb-queue-vinyl${p.playing ? ' spinning' : ''}`} aria-hidden="true"><i>▶</i></span>
@@ -70,9 +127,10 @@ export default function QueuePanel({ queue, index, onPick, onClose, onSimilar, p
                 <span className="song-bars pb-queue-bars" aria-hidden="true"><i /><i /><i /></span>
               )}
             </button>
-            {/* 歌曲行功能按钮与列表一致（captain 定）：相似/
+            {/* 歌曲行功能按钮与列表一致（captain 定）：下一首/相似/
                 不感兴趣/＋加入本地歌单/下载/收藏，点了不关
                 面板、不误触发点歌跳转。 */}
+            {i !== index && <PlayNextButton song={s} />}
             {onSimilar && (
               <button
                 className="btn ghost sm pb-queue-dislike"

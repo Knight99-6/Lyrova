@@ -1834,6 +1834,14 @@ func (s *server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		if _, ok := settings["desktop_lyric_color_deepen"]; !ok {
 			settings["desktop_lyric_color_deepen"] = "0"
 		}
+		if _, ok := settings["desktop_lyric_color_deepen_level"]; !ok {
+			// 旧存档只有开关：开=100 保持原加深观感，关=0。
+			if settings["desktop_lyric_color_deepen"] == "1" {
+				settings["desktop_lyric_color_deepen_level"] = "100"
+			} else {
+				settings["desktop_lyric_color_deepen_level"] = "0"
+			}
+		}
 		if _, ok := settings["desktop_lyric_font"]; !ok {
 			settings["desktop_lyric_font"] = "dengxian"
 		}
@@ -2026,7 +2034,7 @@ func (s *server) handleSettings(w http.ResponseWriter, r *http.Request) {
 				v = normalizeQuality(v)
 			}
 			switch k {
-			case "cache_max_bytes", "cache_max_count", "quality", "quality_network_auto", "desktop_lyric", "restore_playback", "playback_state", "eq_preset", "eq_gains", "lyric_translation", "lyric_roma", "lyric_translation_font_size", "desktop_lyric_translation", "desktop_lyric_roma", "fullscreen_lyric_color", "fullscreen_lyric_highlight_color", "fullscreen_lyric_color_custom", "fullscreen_lyric_highlight_custom", "fullscreen_lyric_letter_spacing", "fullscreen_lyric_translation", "fullscreen_lyric_roma", "fullscreen_lyric_translation_font_size", "desktop_lyric_style", "desktop_lyric_font", "desktop_lyric_font_size", "desktop_lyric_letter_spacing", "desktop_lyric_color", "desktop_lyric_highlight_color", "desktop_lyric_color_custom", "desktop_lyric_highlight_custom", "desktop_lyric_opacity", "desktop_lyric_badge", "desktop_lyric_multi_line", "desktop_lyric_color_deepen", "desktop_lyric_locked", "desktop_lyric_auto_fade", "fullscreen_layout", "fullscreen_spectrum", "fullscreen_opacity", "fullscreen_autohide", "fullscreen_decor", "fullscreen_lyric_x", "fullscreen_lyric_y", "song_memory", "global_config_mode", "fullscreen_bg_file", "lyric_time_offset_ms", "app_theme", "app_theme_bg_type", "app_theme_bg_name", "app_theme_bg_shade", "fullscreen_bg_enabled", "fullscreen_bg_type", "fullscreen_bg_name", "download_dir", "crossfade_seconds", "mini_player", "volume", "volume_before_mute", "fullscreen_lyric_font_scale", "fullscreen_lyric_font", "fullscreen_topbar_pinned", "disliked_songs", "disclaimer_accepted_version", "onboarding_done", "fullscreen_presets", "fullscreen_decor_density", "fullscreen_watermark", "fullscreen_auto_recommend", "desktop_lyric_sync_fs_color", "lyric_anim_style":
+			case "cache_max_bytes", "cache_max_count", "quality", "quality_network_auto", "desktop_lyric", "restore_playback", "playback_state", "eq_preset", "eq_gains", "lyric_translation", "lyric_roma", "lyric_translation_font_size", "desktop_lyric_translation", "desktop_lyric_roma", "fullscreen_lyric_color", "fullscreen_lyric_highlight_color", "fullscreen_lyric_color_custom", "fullscreen_lyric_highlight_custom", "fullscreen_lyric_letter_spacing", "fullscreen_lyric_translation", "fullscreen_lyric_roma", "fullscreen_lyric_translation_font_size", "desktop_lyric_style", "desktop_lyric_font", "desktop_lyric_font_size", "desktop_lyric_letter_spacing", "desktop_lyric_color", "desktop_lyric_highlight_color", "desktop_lyric_color_custom", "desktop_lyric_highlight_custom", "desktop_lyric_opacity", "desktop_lyric_badge", "desktop_lyric_multi_line", "desktop_lyric_color_deepen", "desktop_lyric_color_deepen_level", "desktop_lyric_locked", "desktop_lyric_auto_fade", "fullscreen_layout", "fullscreen_spectrum", "fullscreen_opacity", "fullscreen_autohide", "fullscreen_decor", "fullscreen_lyric_x", "fullscreen_lyric_y", "song_memory", "global_config_mode", "fullscreen_bg_file", "lyric_time_offset_ms", "app_theme", "app_theme_bg_type", "app_theme_bg_name", "app_theme_bg_shade", "fullscreen_bg_enabled", "fullscreen_bg_type", "fullscreen_bg_name", "download_dir", "crossfade_seconds", "mini_player", "volume", "volume_before_mute", "fullscreen_lyric_font_scale", "fullscreen_lyric_font", "fullscreen_topbar_pinned", "disliked_songs", "disclaimer_accepted_version", "onboarding_done", "fullscreen_presets", "fullscreen_decor_density", "fullscreen_watermark", "fullscreen_auto_recommend", "desktop_lyric_sync_fs_color", "lyric_anim_style":
 				if err := s.store.setSetting(k, v); err != nil {
 					writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 					return

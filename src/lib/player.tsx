@@ -23,6 +23,7 @@ import { FS_DEFAULT_LAYOUT, FS_FONT_SCALE_DEFAULT, FS_OPACITY_DEFAULT, normalize
 import { recommendLayout } from './layoutRecommend';
 import { moveQueueItem } from './batch7';
 import { insertPlayNext, sameSongIdentity } from './playNext';
+import { taskbarTitle } from './taskbarTitle';
 import { LYRIC_ANIM_DEFAULT, normalizeLyricAnim } from './lyricAnim';
 import {
   duetLineColor, effectiveLyricTimeMs, normalizeFsWheelAction,
@@ -46,7 +47,7 @@ import type { LyricAnimStyle } from './lyricAnim';
 import type { FsDecorDensity, FsDecorSet, FsLayout } from './fullscreenLayout';
 import type { ParsedLyric } from './lyrics';
 import type { DesktopLyricUpdate, Song } from './types';
-import { normalizeAppBgShade, normalizeAppTheme, APP_BG_SHADE_DEFAULT } from './appTheme';
+import { normalizeAccentColor, normalizeAppBgShade, normalizeAppTheme, APP_BG_SHADE_DEFAULT, APP_THEME_ACCENTS } from './appTheme';
 import { FS_BUILTIN_PRESETS, fsPresetFromCurrent, normalizeFsPresets, serializeFsPresets } from './fsPresets';
 import type { FsPreset } from './fsPresets';
 import type { AppTheme } from './appTheme';
@@ -1856,6 +1857,21 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     })();
   }, [state.playing]);
 
+  // 任务栏显示歌曲歌手（2026-12-16 captain 要）：主窗口标题
+  // 改成「歌名 - 歌手 · Lyrova」（暂停加 ⏸），任务栏按钮与
+  // 悬停缩略图、托盘悬停提示都显这一串；切歌/播放暂停即推，
+  // 没歌恢复 Lyrova。非 Tauri 环境静默跳过。
+  useEffect(() => {
+    void (async () => {
+      try {
+        const { invoke } = await import('@tauri-apps/api/core');
+        await invoke('set_taskbar_title', {
+          title: taskbarTitle(state.current, state.playing),
+        });
+      } catch { /* 非 Tauri 环境忽略 */ }
+    })();
+  }, [state.current?.id, state.current?.name, state.current?.artist, state.playing]);
+
   useEffect(() => {
     if (!state.playing) {
       if (settingsLoadedRef.current && stateRef.current.current) savePlaybackState();
@@ -2792,6 +2808,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   // 迷你播放器推送：开着时每 200ms 推状态（封面走 sidecar
   // 代理 URL，CSP 只放行 127.0.0.1）；控制动作回主窗执行，
   // 播放逻辑只一份。expand 显示主窗并隐藏迷你窗。
+  // 迷你窗是独立窗口、不加载主界面 index.css，必须把主界面
+  // 当前 --app-accent 一并推过去（固定主题、自定义背景取色、
+  // AI 封面取色都在这个计算值里），否则小窗只能写死一种颜色，
+  // captain 实报换了主题迷你还是粉。
   useEffect(() => {
     if (!miniPlayer) return;
     let stopped = false;
@@ -2811,7 +2831,12 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           coverFor = cover;
           coverCache = cover ? await api.coverUrl(cover) : '';
         }
+        const appEl = document.querySelector('.app');
+        const computedAccent = appEl
+          ? getComputedStyle(appEl).getPropertyValue('--app-accent')
+          : '';
         await emitFn('mini-update', {
+          accent: normalizeAccentColor(computedAccent, APP_THEME_ACCENTS[appTheme]),
           title: st.current?.name ?? '',
           artist: st.current?.artist ?? '',
           cover: coverCache,
@@ -2825,7 +2850,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     void push();
     const timer = setInterval(() => void push(), 200);
     return () => { stopped = true; clearInterval(timer); };
-  }, [miniPlayer]);
+  }, [miniPlayer, appTheme]);
 
   useEffect(() => {
     let unlisteners: (() => void)[] = [];
@@ -3076,7 +3101,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
             case 'auto-fade': setDesktopLyricStyle({ autoFade: !desktopLyricStyleRef.current.autoFade }); break;
             // 工具条「行」：与设置页「多行模式」同一开关，推送同步回歌词窗。
             case 'multi-line': setDesktopLyricStyle({ multiLine: !desktopLyricStyleRef.current.multiLine }); break;
-            // 工具条「深」：与设置页「颜色加深」同一开关，推送同步回歌词窗。
+            // 工具条「深」旧开关动作保留兼容；深度条走下面
+            // color-deepen-level:N，与设置页同一深度。
             case 'color-deepen': setDesktopLyricStyle({ colorDeepen: !desktopLyricStyleRef.current.colorDeepen }); break;
             // 工具条音量：与播放栏同一 setVolume（分设备记忆/持久化照旧），
             // 静音走 toggleMute 恢复静音前音量。
@@ -3107,6 +3133,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
                 setDesktopLyricStyle({ color: event.payload.slice('color:'.length) });
               } else if (event.payload.startsWith('highlight:')) {
                 setDesktopLyricStyle({ highlightColor: event.payload.slice('highlight:'.length) });
+              } else if (event.payload.startsWith('color-deepen-level:')) {
+                setDesktopLyricStyle({ colorDeepenLevel: parseInt(event.payload.slice('color-deepen-level:'.length), 10) || 0 });
               } else if (event.payload.startsWith('volume:')) {
                 setVolume(parseFloat(event.payload.slice('volume:'.length)) || 0);
               } else if (event.payload.startsWith('variant:')) {

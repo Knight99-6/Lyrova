@@ -36,6 +36,7 @@ const mini = readFileSync('src/components/MiniPlayer.tsx', 'utf8');
 const miniCss = readFileSync('src/mini.css', 'utf8');
 const mainRs = readFileSync('src-tauri/src/main.rs', 'utf8');
 const caps = readFileSync('src-tauri/capabilities/default.json', 'utf8');
+const player = readFileSync('src/lib/player.tsx', 'utf8');
 
 let failures = 0;
 function check(cond, msg) {
@@ -163,6 +164,12 @@ for (const edge of ['left', 'right', 'top', 'bottom']) {
 for (const dir of ['north', 'south', 'west', 'east', 'northwest', 'northeast', 'southwest', 'southeast']) {
   check(miniCss.includes(`.mini-resize-${dir}`), `${dir} 拉伸把手样式`);
 }
+// 主题色跟随（captain 实报迷你一直粉）：独立窗拿不到主界面
+// CSS 变量，主窗须推当前 --app-accent 计算值（含自定义/AI
+// 取色），小窗注入 --mini-accent，CSS 不得再写死粉色。
+check(player.includes("getPropertyValue('--app-accent')") && player.includes('APP_THEME_ACCENTS[appTheme]'), '主窗推当前主题色计算值、取不到按主题回退');
+check(mini.includes('accent?: string') && mini.includes("'--mini-accent': accent"), '迷你窗接收并注入主题色');
+check(miniCss.includes('var(--mini-accent') && !miniCss.includes('#e88bb0') && !miniCss.includes('rgba(232,139,176'), '迷你 CSS 跟主题变量不写死粉色');
 // Rust：缩进位置（中心出屏）不落盘，下次打开是整窗。
 check(mainRs.includes('mini_center_on_monitor'), 'Rust 缩进位置不记');
 

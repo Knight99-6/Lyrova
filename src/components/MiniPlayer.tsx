@@ -5,6 +5,7 @@ import {
 } from '../lib/miniEdge';
 import type { MiniEdge } from '../lib/miniEdge';
 import { pressHandlers } from '../lib/pressAction';
+import { normalizeAccentColor } from '../lib/appTheme';
 
 // 迷你播放器窗：只渲染主窗口推送的状态、只发控制动作，
 // 绝不挂 PlayerProvider / audio（播放逻辑只在主窗口一份）。
@@ -25,6 +26,9 @@ import { pressHandlers } from '../lib/pressAction';
 //  - Alt+F4 等系统关闭走 Rust：隐藏 + emit 'mini-closed'
 //    给主窗口同步开关状态（同桌面歌词窗先例）。
 export interface MiniUpdate {
+  // 主界面当前主题色（--app-accent 计算值）：迷你窗独立加载
+  // mini.css、拿不到主界面变量，靠推送跟随主题，不写死粉色。
+  accent?: string;
   title: string;
   artist: string;
   cover: string;
@@ -397,6 +401,7 @@ export default function MiniPlayer() {
   const position = scrub ?? Math.min(pushed, duration > 0 ? duration : pushed);
   const volume = volDrag ?? clamp01(data?.volume ?? 0);
   const cover = data?.cover ?? '';
+  const accent = normalizeAccentColor(data?.accent);
   const coverBroken = cover !== '' && brokenCover === cover;
 
   const emitSeek = (sec: number) => {
@@ -445,6 +450,7 @@ export default function MiniPlayer() {
       data-tauri-drag-region
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
+      style={{ '--mini-accent': accent } as CSSProperties}
     >
       {/* 藏进边缘后露在外面的箭头：碰到露边或点箭头展开整窗，箭头指向
           屏幕内侧（贴左箭头朝右，余类推）。 */}

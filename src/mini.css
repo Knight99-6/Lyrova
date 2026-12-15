@@ -254,12 +254,15 @@ body {
   color: rgba(242, 244, 248, 0.62);
 }
 
-/* 迷你播放器同 530 语言：毛玻璃光晕+圆角封面+按钮光晕 */
+/* 迷你播放器同 530 语言：毛玻璃光晕+圆角封面+按钮光晕。
+   强调色走主窗推送的 --mini-accent（主界面当前 --app-accent），
+   不写死粉色：换固定主题、自定义背景取色、AI 封面取色都跟随；
+   只有樱粉主题本身才是粉。推送到达前回退深蓝紫默认主题色。 */
 .mini-card {
   border-radius: 20px;
   background:
-    radial-gradient(240px 140px at 100% 0%, rgba(232,139,176,.28), transparent),
-    rgba(24,19,38,.82);
+    radial-gradient(240px 140px at 100% 0%, color-mix(in srgb, var(--mini-accent, #7d8fd0) 28%, transparent), transparent),
+    color-mix(in srgb, var(--mini-accent, #7d8fd0) 12%, rgba(24,19,38,.82));
   -webkit-backdrop-filter: blur(24px) saturate(1.3);
   backdrop-filter: blur(24px) saturate(1.3);
   border: 1px solid rgba(255,255,255,.14);
@@ -267,15 +270,25 @@ body {
 }
 .mini-cover { border-radius: 16px; box-shadow: 0 12px 30px rgba(0,0,0,.42); }
 .mini-play {
-  background: linear-gradient(135deg, #e88bb0, #b06fd8);
-  box-shadow: 0 8px 22px rgba(232,139,176,.42);
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--mini-accent, #7d8fd0) 82%, #ffffff),
+    var(--mini-accent, #7d8fd0)
+  );
+  box-shadow: 0 8px 22px color-mix(in srgb, var(--mini-accent, #7d8fd0) 42%, transparent);
 }
-.mini-play:hover { background: linear-gradient(135deg, #efa3c2, #bd82e2); }
+.mini-play:hover {
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--mini-accent, #7d8fd0) 68%, #ffffff),
+    color-mix(in srgb, var(--mini-accent, #7d8fd0) 88%, #ffffff)
+  );
+}
 .mini-btn:hover { background: rgba(255,255,255,.12); }
 .mini-range {
   background: linear-gradient(
     to right,
-    #e88bb0 var(--mini-fill, 0%),
+    var(--mini-accent, #7d8fd0) var(--mini-fill, 0%),
     rgba(255,255,255,.18) var(--mini-fill, 0%)
   );
 }

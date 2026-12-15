@@ -25,6 +25,21 @@ export function normalizeAppTheme(v: string | undefined): AppTheme {
   return APP_THEMES.some((t) => t.value === v) ? (v as AppTheme) : 'blue-purple';
 }
 
+// 独立小窗（迷你播放器）收主窗推送的主题色时只认明确的
+// hex/rgb(a)，坏值回退默认蓝紫，避免 CSS 变量变成无效值后
+// 整块强调色消失。主窗计算样式里 --app-accent 正是这几种写法。
+export function normalizeAccentColor(
+  value: string | undefined | null,
+  fallback = APP_THEME_ACCENTS['blue-purple'],
+): string {
+  const v = value?.trim();
+  if (!v) return fallback;
+  if (/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(v)) return v;
+  const rgb = v.match(/^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\)$/i);
+  if (rgb && rgb.slice(1).every((n) => Number(n) <= 255)) return v;
+  return fallback;
+}
+
 // 自定义背景暗遮罩（百分比）：亮背景上白字看不见，背景层上
 // 压一层可调暗遮罩保证对比度。默认 40，0=不压，最高 80。
 export const APP_BG_SHADE_DEFAULT = 40;

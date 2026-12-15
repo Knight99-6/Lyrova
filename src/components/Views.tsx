@@ -2124,11 +2124,15 @@ export const SettingsView = memo(function SettingsView() {
         <p className="hint">开启后桌面歌词同时显示上一句、当前句、下一句（当前句最亮，前后句小字淡显）；翻译/罗马音照常。默认关。</p>
         <div className="setting-row">
           <label>颜色加深</label>
-          <button className="btn" onClick={() => p.setDesktopLyricStyle({ colorDeepen: !p.desktopLyricStyle.colorDeepen })}>
-            {p.desktopLyricStyle.colorDeepen ? '已开启，点击关闭' : '已关闭，点击开启'}
-          </button>
+          <input
+            type="range" min={0} max={100} step={1}
+            value={p.desktopLyricStyle.colorDeepenLevel}
+            aria-label="颜色加深深度"
+            onChange={(e) => p.setDesktopLyricStyle({ colorDeepenLevel: Number(e.target.value) })}
+          />
+          <span>{p.desktopLyricStyle.colorDeepenLevel}%</span>
         </div>
-        <p className="hint">歌词太淡时开启：未唱、次行和前后句更浓，有色颜色更饱和，鼠标远离自动半透明也淡得浅些；样式形状和动画不变。桌面歌词工具条「深」按钮也能开关。默认关。</p>
+        <p className="hint">歌词太淡时拉深：0=关，越大未唱、次行和前后句越浓，有色颜色越饱和，鼠标远离自动半透明也淡得越浅；样式形状和动画不变。桌面歌词工具条「深」按钮也能拉同一条深度。默认 0。</p>
         <div className="setting-row">
           <label>样式</label>
           <Dropdown value={p.desktopLyricStyle.variant} ariaLabel="桌面歌词样式"

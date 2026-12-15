@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 execFileSync(process.execPath, ['node_modules/typescript/bin/tsc','src/lib/appTheme.ts', '--outDir', path.join(os.tmpdir(), 'home-theme-out'),
   '--module', 'esnext', '--target', 'es2020', '--moduleResolution', 'bundler', '--skipLibCheck', '--ignoreConfig'],
   { stdio: 'inherit' });
-const { dominantColor, softButtonVars, aiThemeVars, APP_THEMES, normalizeAppTheme, normalizeAppBgShade, APP_BG_SHADE_DEFAULT, APP_THEME_ACCENTS } = await import(pathToFileURL(path.join(os.tmpdir(), 'home-theme-out', 'appTheme.js')).href);
+const { dominantColor, softButtonVars, aiThemeVars, APP_THEMES, normalizeAppTheme, normalizeAppBgShade, APP_BG_SHADE_DEFAULT, APP_THEME_ACCENTS, normalizeAccentColor } = await import(pathToFileURL(path.join(os.tmpdir(), 'home-theme-out', 'appTheme.js')).href);
 let failures = 0;
 const check = (c, m) => { if (!c) { failures++; console.error('FAIL:', m); } };
 // 红色像素主色
@@ -60,6 +60,8 @@ const bar = readFileSync('src/components/PlayerBar.tsx', 'utf8');
 check(bar.includes("'--fs-accent': 'var(--app-accent") && !bar.includes('fsThemeAccent'), '播放栏跟主界面主题不跟全屏高亮色');
 check(css.includes('--app-accent:#7d8fd0') && css.includes('--app-accent:#f28bb4') && css.includes('--app-accent:#c9a44c') && css.includes('--app-accent:#9aa3b8'), 'CSS各主题--app-accent');
 check(css.includes('--accent-soft: color-mix(in srgb, var(--app-accent'), '列表/队列强调色跟主界面主题');
+check(normalizeAccentColor('#c9a44c') === '#c9a44c' && normalizeAccentColor('rgb(90, 120, 140)') === 'rgb(90, 120, 140)', '主题色推送认 hex/rgb 计算值');
+check(normalizeAccentColor('pink') === APP_THEME_ACCENTS['blue-purple'] && normalizeAccentColor('rgb(999,0,0)') === APP_THEME_ACCENTS['blue-purple'] && normalizeAccentColor('') === APP_THEME_ACCENTS['blue-purple'], '坏主题色回退默认不让小窗失色');
 check(css.includes('height: 5px;\n  border-radius: 999px; pointer-events: none; z-index: 0;') && !css.includes('.climax-mark.active { opacity: 1; box-shadow'), '高潮标记同高加亮不突出无光晕');
 if (failures) process.exit(1);
 console.log('test-home-theme ok');

@@ -41,6 +41,25 @@ fn set_thumbbar_playing(playing: bool) {
     let _ = playing;
 }
 
+/// 任务栏显示歌曲歌手（2026-12-16 captain 要）：任务栏按钮
+/// 文字与悬停缩略图标题取主窗口标题，托盘悬停提示一并同步
+/// 同一串（「歌名 - 歌手 · Lyrova」，拼法见前端 taskbarTitle）。
+/// 空标题回退 Lyrova，不让任务栏变空白。
+#[tauri::command]
+fn set_taskbar_title(app: tauri::AppHandle, title: String) {
+    let title = if title.trim().is_empty() {
+        "Lyrova".to_string()
+    } else {
+        title
+    };
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.set_title(&title);
+    }
+    if let Some(tray) = app.tray_by_id("main-tray") {
+        let _ = tray.set_tooltip(Some(&title));
+    }
+}
+
 /// 系统媒体控件 SMTC 同步（队列第 3 批）：标题/歌手/专辑/
 /// 封面/播放状态/进度推给 Windows 锁屏与音量浮层。
 /// 锁屏不开放自定义歌词，能做的就是把这些信息做齐
@@ -2749,6 +2768,7 @@ fn main() {
             set_shortcut,
             reset_shortcuts,
             set_thumbbar_playing,
+            set_taskbar_title,
             set_smtc_state,
             open_font_download,
             open_platform_web_login,

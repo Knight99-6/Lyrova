@@ -111,10 +111,14 @@ export interface DesktopLyricStyle {
   // 贴边时淡得更深。工具条可关，设置页开关待接线。
   autoFade: boolean;
   multiLine: boolean; // 多行模式：上一句+当前句+下一句，默认关不改变旧观感
-  // 颜色加深（captain 2026-12-15 实报有时太淡）：默认关，
-  // 开后未唱/次行/前后句浓度抬高、有色颜色更饱和略压暗，
-  // 自动半透明也淡得浅些；样式形状/角标/动画不动。
+  // 颜色加深（captain 2026-12-15 实报有时太淡，12-16 定
+  // 加深度滑杆）：colorDeepenLevel 0–100 是深度，0=关，
+  // 越大未唱/次行/前后句浓度抬得越高、有色颜色越饱和
+  // 略压暗，自动半透明也淡得越浅；样式形状/角标/动画
+  // 不动。colorDeepen 是派生开关（level>0），旧存档只有
+  // 开关时开=100 保持原观感。
   colorDeepen: boolean;
+  colorDeepenLevel: number; // 0–100，0=关
 }
 
 // 可选 Windows 系统字体。captain 说字本身不好看，默认等线
@@ -208,6 +212,7 @@ export const DL_DEFAULT_STYLE: DesktopLyricStyle = {
   autoFade: true,
   multiLine: false,
   colorDeepen: false,
+  colorDeepenLevel: 0,
 };
 
 // 正文常用色块（浅色系，桌面上看得清）。
@@ -236,6 +241,36 @@ export function normalizeDlColor(v: unknown, fallback: string = DL_DEFAULT_STYLE
   return fallback;
 }
 
+export const DL_COLOR_DEEPEN_DEFAULT_LEVEL = 60;
+export function normalizeDlDeepenLevel(v: unknown): number {
+  return clampInt(v, 0, 100, 0);
+}
+// 深度归一：显式 level 说了算；旧存档只有开关，开=100
+// （原二值加深的满档观感不变）、关=0。
+function normalizeDlDeepen(
+  raw: Partial<DesktopLyricStyle> | null | undefined,
+): { colorDeepen: boolean; colorDeepenLevel: number } {
+  const hasLevel = raw?.colorDeepenLevel !== undefined && raw?.colorDeepenLevel !== null
+    && Number.isFinite(Number(raw.colorDeepenLevel));
+  const rawLevel = hasLevel ? normalizeDlDeepenLevel(raw!.colorDeepenLevel) : 0;
+  // 开关开但深度 0 是旧二值写法（满档）；滑杆拉到 0 时
+  // mergeDlStylePatch 会同步把开关关掉，不会误判成满档。
+  const level = hasLevel && !(raw?.colorDeepen === true && rawLevel === 0)
+    ? rawLevel
+    : (raw?.colorDeepen === true ? 100 : 0);
+  return { colorDeepen: level > 0, colorDeepenLevel: level };
+}
+// 深度系数 0–1：level 优先，旧调用只有开关时开=1。
+export function dlDeepenAmount(
+  v: { colorDeepen?: boolean; colorDeepenLevel?: number } | number | boolean | undefined,
+): number {
+  if (typeof v === 'number') return Math.min(1, Math.max(0, v > 1 ? v / 100 : v));
+  if (typeof v === 'boolean') return v ? 1 : 0;
+  if (!v) return 0;
+  if (v.colorDeepenLevel !== undefined) return normalizeDlDeepenLevel(v.colorDeepenLevel) / 100;
+  return v.colorDeepen ? 1 : 0;
+}
+
 export function normalizeDlStyle(raw: Partial<DesktopLyricStyle> | null | undefined): DesktopLyricStyle {
   const color = normalizeDlColor(raw?.color, DL_DEFAULT_STYLE.color);
   const highlightColor = normalizeDlColor(raw?.highlightColor, DL_DEFAULT_STYLE.highlightColor);
@@ -257,7 +292,7 @@ export function normalizeDlStyle(raw: Partial<DesktopLyricStyle> | null | undefi
     // 旧存档没这字段默认开（第 7 项定默认开）。
     autoFade: typeof raw?.autoFade === 'boolean' ? raw.autoFade : DL_DEFAULT_STYLE.autoFade,
     multiLine: raw?.multiLine === true,
-    colorDeepen: raw?.colorDeepen === true,
+    ...normalizeDlDeepen(raw),
   };
 }
 
@@ -272,6 +307,15 @@ export function mergeDlStylePatch(
   const next: Partial<DesktopLyricStyle> = { ...current, ...patch };
   if ('color' in patch && patch.colorCustom === undefined) next.colorCustom = true;
   if ('highlightColor' in patch && patch.highlightCustom === undefined) next.highlightCustom = true;
+  // 只拨旧开关不带深度：关=0，开=沿用现深度、没深度给默认档。
+  if ('colorDeepenLevel' in patch && patch.colorDeepen === undefined) {
+    next.colorDeepen = normalizeDlDeepenLevel(patch.colorDeepenLevel) > 0;
+  }
+  if ('colorDeepen' in patch && patch.colorDeepenLevel === undefined) {
+    next.colorDeepenLevel = patch.colorDeepen
+      ? (current.colorDeepenLevel > 0 ? current.colorDeepenLevel : DL_COLOR_DEEPEN_DEFAULT_LEVEL)
+      : 0;
+  }
   return normalizeDlStyle(next);
 }
 
@@ -297,6 +341,8 @@ export function parseDlStyle(settings: Record<string, string> | null | undefined
       ? undefined : settings.desktop_lyric_auto_fade !== '0',
     multiLine: settings?.desktop_lyric_multi_line === '1',
     colorDeepen: settings?.desktop_lyric_color_deepen === '1',
+    colorDeepenLevel: settings?.desktop_lyric_color_deepen_level === undefined
+      ? undefined : Number(settings.desktop_lyric_color_deepen_level),
   });
 }
 
@@ -316,6 +362,7 @@ export function dlStyleToSettings(style: DesktopLyricStyle): Record<string, stri
     desktop_lyric_auto_fade: s.autoFade ? '1' : '0',
     desktop_lyric_multi_line: s.multiLine ? '1' : '0',
     desktop_lyric_color_deepen: s.colorDeepen ? '1' : '0',
+    desktop_lyric_color_deepen_level: String(s.colorDeepenLevel),
   };
 }
 
@@ -327,8 +374,9 @@ export function dlStyleToSettings(style: DesktopLyricStyle): Record<string, stri
 // 旧样式画法（形状/角标/流动层次）不动，只对齐默认色。
 export function dlVariantColors(style: DesktopLyricStyle): { color: string; highlightColor: string } {
   const d = dlDisplayColors(style);
-  if (!normalizeDlStyle(style).colorDeepen) return { color: d.body, highlightColor: d.highlight };
-  return { color: dlDeepenHex(d.body), highlightColor: dlDeepenHex(d.highlight) };
+  const t = dlDeepenAmount(normalizeDlStyle(style));
+  if (t <= 0) return { color: d.body, highlightColor: d.highlight };
+  return { color: dlDeepenHex(d.body, t), highlightColor: dlDeepenHex(d.highlight, t) };
 }
 
 // 译文小字随主字号等比缩放（现值 19/34 ≈ 0.56）。
@@ -482,13 +530,13 @@ export function dlNearScreenEdge(
  * 鼠标远离（idle 已过延迟）按是否贴边淡。 */
 export function dlAutoFadeOpacity(opts: {
   enabled: boolean; hover: boolean; locked: boolean; idle: boolean; nearEdge: boolean;
-  deepen?: boolean;
+  deepen?: boolean | number; // 深度系数 0–1（旧布尔开=1）
 }): number {
   if (!opts.enabled || opts.hover || opts.locked || !opts.idle) return 1;
-  if (opts.deepen) {
-    return opts.nearEdge ? DL_AUTO_FADE_DEEPEN_EDGE_OPACITY : DL_AUTO_FADE_DEEPEN_OPACITY;
-  }
-  return opts.nearEdge ? DL_AUTO_FADE_EDGE_OPACITY : DL_AUTO_FADE_OPACITY;
+  const t = dlDeepenAmount(opts.deepen);
+  const base = opts.nearEdge ? DL_AUTO_FADE_EDGE_OPACITY : DL_AUTO_FADE_OPACITY;
+  const deep = opts.nearEdge ? DL_AUTO_FADE_DEEPEN_EDGE_OPACITY : DL_AUTO_FADE_DEEPEN_OPACITY;
+  return base + (deep - base) * t;
 }
 
 /** 鼠标移开后多久开始淡（贴边更快）。 */
@@ -586,13 +634,13 @@ export function dlHexHue(hex: string): number {
 export const DL_LASER_UNIFIED_COLOR = '#8fd8ff';
 export interface DlLaserColors {
   color: string; highlightColor: string; colorCustom: boolean; highlightCustom: boolean;
-  colorDeepen?: boolean;
+  colorDeepen?: boolean; colorDeepenLevel?: number;
 }
 export function dlLaserUnifiedColor(colors: DlLaserColors): string {
   const base = colors.highlightCustom
     ? normalizeDlColor(colors.highlightColor, DL_LASER_UNIFIED_COLOR)
     : DL_LASER_UNIFIED_COLOR;
-  return colors.colorDeepen ? dlDeepenHex(base) : base;
+  return dlDeepenHex(base, dlDeepenAmount(colors));
 }
 
 // 星芒逐字色：已唱高亮色全浓度，未唱正文色 40% 淡显
@@ -601,9 +649,10 @@ export function dlLaserCharColor(sung: boolean, colors: DlLaserColors): string {
   if (sung) return dlLaserUnifiedColor(colors);
   const bodyRaw = colors.colorCustom
     ? normalizeDlColor(colors.color, '#ffffff') : '#ffffff';
-  const body = colors.colorDeepen ? dlDeepenHex(bodyRaw) : bodyRaw;
-  // 加深时未唱从 40% 抬到 78%，星芒未唱不再淡没。
-  return `color-mix(in srgb, ${body} ${colors.colorDeepen ? 78 : 40}%, transparent)`;
+  const t = dlDeepenAmount(colors);
+  const body = dlDeepenHex(bodyRaw, t);
+  // 加深时未唱从 40% 按深度抬到 78%，星芒未唱不再淡没。
+  return `color-mix(in srgb, ${body} ${Math.round(40 + 38 * t)}%, transparent)`;
 }
 
 // 频谱律动条高度（0–1）：中间高两边低的包络 × 伪随机
@@ -688,12 +737,15 @@ export function dlHexHsl(hex: string): { h: number; s: number; l: number } {
 // 颜色加深：有色颜色饱和度抬高、明度略压，桌面上更实；
 // 白/灰/黑等无色相色原样返回（白色靠浓度抬高解决太淡，
 // 不把白压成灰）。非法值回默认蓝同 dlHexHsl 口径。
-export function dlDeepenHex(hex: string): string {
+export function dlDeepenHex(hex: string, amount: number = 1): string {
+  const t = Math.min(1, Math.max(0, amount));
   const normalized = normalizeDlColor(hex, DL_DEFAULT_STYLE.highlightColor);
+  if (t <= 0) return normalized;
   const { h, s, l } = dlHexHsl(normalized);
   if (s < 0.08) return normalized;
-  const ns = Math.min(1, s * 1.4 + 0.08);
-  const nl = Math.min(0.82, Math.max(0.18, l * 0.88));
+  const ns = Math.min(1, s * (1 + 0.4 * t) + 0.08 * t);
+  const targetL = Math.min(0.82, Math.max(0.18, l * 0.88));
+  const nl = l + (targetL - l) * t;
   const c = (1 - Math.abs(2 * nl - 1)) * ns;
   const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
   const m = nl - c / 2;
@@ -749,9 +801,10 @@ export function dlDisplayColors(style: DesktopLyricStyle): DlColorPair {
 // 时间流动，不走 background-clip:text。
 export function dlVerticalCharColor(
   theme: DlVerticalTheme, posFrac: number, timeMs: number, sung: boolean, current: boolean,
-  colors?: { color: string; highlightColor: string; colorCustom?: boolean; highlightCustom?: boolean; colorDeepen?: boolean },
+  colors?: { color: string; highlightColor: string; colorCustom?: boolean; highlightCustom?: boolean; colorDeepen?: boolean; colorDeepenLevel?: number },
 ): string {
-  const deepen = !!colors?.colorDeepen;
+  const t = dlDeepenAmount(colors);
+  const lerp = (a: number, b: number) => a + (b - a) * t;
   const flow = Math.sin(timeMs / 2400 + posFrac * Math.PI * 2) * 0.5 + 0.5;
   // 标记缺失（旧调用）才按旧哨兵推断；有标记以标记为准，
   // 白色正文/蓝色高亮主动选了就真跟随。
@@ -761,30 +814,30 @@ export function dlVerticalCharColor(
     ?? normalizeDlColor(colors.highlightColor) !== DL_DEFAULT_STYLE.highlightColor);
   if (!sung && bodyCustom) {
     const body = normalizeDlColor(colors!.color);
-    return `color-mix(in srgb, ${deepen ? dlDeepenHex(body) : body} ${deepen ? 100 : 85}%, transparent)`;
+    return `color-mix(in srgb, ${dlDeepenHex(body, t)} ${Math.round(85 + 15 * t)}%, transparent)`;
   }
   // 高亮色相偏移：已唱色带中心移到高亮色相，版式内 ±流动保留。
   const hi = hiCustom ? dlHexHsl(colors!.highlightColor) : null;
   const shift = (baseHue: number) => (hi && hi.s >= 0.2 ? hi.h - baseHue : 0);
   const achromatic = hi !== null && hi.s < 0.2;
   if (theme === 'sakura') {
-    if (!sung) return deepen ? 'hsl(335 45% 72%)' : 'hsla(335 25% 78% / 0.92)';
+    if (!sung) return `hsla(335 ${lerp(25, 45).toFixed(0)}% ${lerp(78, 72).toFixed(0)}% / ${lerp(0.92, 1).toFixed(2)})`;
     if (achromatic) return normalizeDlColor(colors!.highlightColor);
-    const l = (current ? 86 : 74 + flow * 8) - (deepen ? 10 : 0);
-    return `hsl(${(((332 + flow * 14 + shift(339)) % 360 + 360) % 360).toFixed(0)} ${deepen ? 96 : 88}% ${l.toFixed(0)}%)`;
+    const l = (current ? 86 : 74 + flow * 8) - 10 * t;
+    return `hsl(${(((332 + flow * 14 + shift(339)) % 360 + 360) % 360).toFixed(0)} ${lerp(88, 96).toFixed(0)}% ${l.toFixed(0)}%)`;
   }
   if (theme === 'moon') {
-    if (!sung) return deepen ? 'hsl(215 42% 74%)' : 'hsla(215 22% 80% / 0.92)';
+    if (!sung) return `hsla(215 ${lerp(22, 42).toFixed(0)}% ${lerp(80, 74).toFixed(0)}% / ${lerp(0.92, 1).toFixed(2)})`;
     if (achromatic) return normalizeDlColor(colors!.highlightColor);
-    const l = (current ? 97 : 84 + flow * 10) - (deepen ? 12 : 0);
-    return `hsl(${(((212 + flow * 10 + shift(217)) % 360 + 360) % 360).toFixed(0)} ${deepen ? 68 : 42}% ${l.toFixed(0)}%)`;
+    const l = (current ? 97 : 84 + flow * 10) - 12 * t;
+    return `hsl(${(((212 + flow * 10 + shift(217)) % 360 + 360) % 360).toFixed(0)} ${lerp(42, 68).toFixed(0)}% ${l.toFixed(0)}%)`;
   }
   // ice：偏蓝但克制，冰白高光压饱和。
-  if (!sung) return deepen ? 'hsl(210 52% 72%)' : 'hsla(210 30% 78% / 0.92)';
+  if (!sung) return `hsla(210 ${lerp(30, 52).toFixed(0)}% ${lerp(78, 72).toFixed(0)}% / ${lerp(0.92, 1).toFixed(2)})`;
   if (achromatic) return normalizeDlColor(colors!.highlightColor);
   const shine = Math.max(0, Math.sin(timeMs / 1600 - posFrac * Math.PI * 3));
-  const l = (current ? 92 : 70 + flow * 8 + shine * 12) - (deepen ? 10 : 0);
-  return `hsl(${(((205 + flow * 8 + shift(209)) % 360 + 360) % 360).toFixed(0)} ${deepen ? 92 : 78}% ${Math.min(94, l).toFixed(0)}%)`;
+  const l = (current ? 92 : 70 + flow * 8 + shine * 12) - 10 * t;
+  return `hsl(${(((205 + flow * 8 + shift(209)) % 360 + 360) % 360).toFixed(0)} ${lerp(78, 92).toFixed(0)}% ${Math.min(94, l).toFixed(0)}%)`;
 }
 
 

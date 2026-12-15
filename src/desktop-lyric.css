@@ -734,30 +734,38 @@ body {
 .dl-context { opacity: .42; }
 .dl-vcol-sub.dl-context { opacity: .42; }
 
-/* 颜色加深（工具条「深」/设置页同一开关，默认关）：只抬
-   浓度不改形状/角标/动画。未唱正文拉满、次行/前后句/
-   竖排次列/倒影不再淡显；有色颜色的饱和加深在
-   dlDeepenHex（CSS 变量已是加深色），自动半透明整窗
-   淡得浅些在 dlAutoFadeOpacity。 */
-.dl-color-deepen .dl-layer-base,
-.dl-color-deepen.dl-variant-neon .dl-layer-base,
-.dl-color-deepen.dl-variant-minimal .dl-layer-base,
-.dl-color-deepen.dl-variant-double .dl-layer-base {
-  color: var(--dl-color, #ffffff);
+/* 颜色加深深度（工具条「深」滑杆/设置页同一深度，
+   --dl-deepen 0–1，0=原观感、1=原二值加深满档）：
+   只抬浓度不改形状/角标/动画，各项浓度按深度插值。
+   有色颜色的饱和加深在 dlDeepenHex（CSS 变量已是
+   按深度加深色），自动半透明整窗淡得浅些在
+   dlAutoFadeOpacity。 */
+.dl-wrap .dl-layer-base {
+  color: color-mix(in srgb, var(--dl-color, #ffffff) calc(78% + 22% * var(--dl-deepen, 0)), transparent);
 }
-.dl-color-deepen .dl-sub { opacity: 0.95; }
-.dl-color-deepen.dl-variant-double .dl-sub { opacity: 0.9; }
-.dl-color-deepen .dl-vcol-sub { opacity: 0.9; }
-.dl-color-deepen .dl-context,
-.dl-color-deepen .dl-vcol-sub.dl-context { opacity: 0.75; }
-.dl-color-deepen .dl-idle,
-.dl-color-deepen .dl-flow-idle,
-.dl-color-deepen .dl-vidle { opacity: 1; }
-.dl-color-deepen .dl-laser-main {
-  color: color-mix(in srgb, var(--dl-color, #ffffff) 78%, transparent);
+.dl-wrap.dl-variant-neon .dl-layer-base {
+  color: color-mix(in srgb, var(--dl-color, #ffffff) calc(62% + 38% * var(--dl-deepen, 0)), transparent);
 }
-.dl-color-deepen .dl-laser-reflect { opacity: 0.8; }
-.dl-color-deepen .dl-double-reflect { opacity: 0.8; }
+.dl-wrap.dl-variant-minimal .dl-layer-base {
+  color: color-mix(in srgb, var(--dl-color, #ffffff) calc(82% + 18% * var(--dl-deepen, 0)), transparent);
+}
+.dl-wrap.dl-variant-double .dl-layer-base {
+  color: color-mix(in srgb, var(--dl-color, #ffffff) calc(85% + 15% * var(--dl-deepen, 0)), transparent);
+}
+.dl-wrap .dl-sub { opacity: calc(0.65 + 0.3 * var(--dl-deepen, 0)); }
+.dl-wrap.dl-variant-double .dl-sub { opacity: calc(0.55 + 0.35 * var(--dl-deepen, 0)); }
+.dl-wrap .dl-vcol-sub { opacity: calc(0.5 + 0.4 * var(--dl-deepen, 0)); }
+.dl-wrap .dl-context,
+.dl-wrap .dl-vcol-sub.dl-context { opacity: calc(0.42 + 0.33 * var(--dl-deepen, 0)); }
+.dl-wrap .dl-idle,
+.dl-wrap .dl-flow-idle,
+.dl-wrap .dl-vidle { opacity: calc(0.9 + 0.1 * var(--dl-deepen, 0)); }
+.dl-wrap .dl-laser-main {
+  color: color-mix(in srgb, var(--dl-color, #ffffff) calc(40% + 38% * var(--dl-deepen, 0)), transparent);
+}
+.dl-wrap .dl-laser-reflect { opacity: calc(0.55 + 0.25 * var(--dl-deepen, 0)); }
+.dl-wrap .dl-double-reflect { opacity: calc(0.55 + 0.25 * var(--dl-deepen, 0)); }
+.dl-deepen-label { font-size: 12px; font-weight: 700; }
 
 /* 音量滑杆浮层：工具条上方居中，与色块排同族毛玻璃胶囊。 */
 .dl-volume-pop {
@@ -785,7 +793,8 @@ body {
 .dl-volume-pop button:hover { background: rgba(255, 255, 255, 0.18); color: #fff; }
 .dl-volume-pop input[type='range'] { width: 120px; accent-color: #ffd166; cursor: pointer; }
 .dl-volume-pct { font-size: 12px; font-weight: 700; min-width: 36px; text-align: right; }
-.dl-vertical-family .dl-volume-pop {
+.dl-vertical-family .dl-volume-pop,
+.dl-vertical-family .dl-deepen-pop {
   left: 48px;
   bottom: auto;
   top: 50%;

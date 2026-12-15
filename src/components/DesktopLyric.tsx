@@ -402,9 +402,11 @@ export default function DesktopLyric() {
   const [volumeOpen, setVolumeOpen] = useState(false);
   const [localVolume, setLocalVolume] = useState<number | null>(null);
   const lastVolEmitRef = useRef(0);
-  // 颜色加深工具条开关的本地乐观值，口径同多行：点按立即
-  // 变浓/恢复，不等 200ms 推送追上。
-  const [localColorDeepen, setLocalColorDeepen] = useState<boolean | null>(null);
+  // 颜色加深深度滑杆：展开开关 + 拖动本地乐观值（0–100，
+  // 推送追上清掉，免得滑杆跳），口径同音量滑杆。
+  const [deepenOpen, setDeepenOpen] = useState(false);
+  const [localColorDeepen, setLocalColorDeepen] = useState<number | null>(null);
+  const lastDeepenEmitRef = useRef(0);
   const [autoFadeIdle, setAutoFadeIdle] = useState(false);
   const [nearEdge, setNearEdge] = useState(false);
   const baseRef = useRef<{ tMs: number; at: number; playing: boolean }>({
@@ -425,7 +427,7 @@ export default function DesktopLyric() {
   const lastSungRef = useRef(-1);
   // 竖排主题逐字 ref 直改 DOM，不重渲染。
   const flowCharsRef = useRef<{ text: string; start: number; end: number }[]>([]);
-  const flowStateRef = useRef({ baseColor: '#ffffff', colorCustom: false, highlightCustom: false, colorDeepen: false });
+  const flowStateRef = useRef({ baseColor: '#ffffff', colorCustom: false, highlightCustom: false, colorDeepenLevel: 0 });
   // 霓虹逐字动效：底层/顶层逐字 span 同步 transform 对齐，
   // 顶层当前字发光呼吸。ref 直改，不重渲染。
   const neonCharsRef = useRef<{ text: string; start: number; end: number }[]>([]);
@@ -463,7 +465,7 @@ export default function DesktopLyric() {
       const m = dlLaserCharMotion(tMs, c.start, c.end);
       const sung = tMs >= c.start;
       const color = dlLaserCharColor(sung,
-        { color: st.baseColor, highlightColor: highlightColorRef.current, colorCustom: st.colorCustom, highlightCustom: st.highlightCustom, colorDeepen: st.colorDeepen });
+        { color: st.baseColor, highlightColor: highlightColorRef.current, colorCustom: st.colorCustom, highlightCustom: st.highlightCustom, colorDeepenLevel: st.colorDeepenLevel });
       // 主字/倒影/星光各自独立判空：任一 ref 没挂上不连带
       // 跳过倒影（之前主字 ref 缺失整字 return，倒影有概率
       // 整行不刷新丢失，captain 实证）。
@@ -481,7 +483,7 @@ export default function DesktopLyric() {
       if (refl) {
         // 倒影跟高亮色（预览 560 冰蓝），不跟未唱正文白。
         refl.style.color = dlLaserUnifiedColor(
-          { color: st.baseColor, highlightColor: highlightColorRef.current, colorCustom: st.colorCustom, highlightCustom: st.highlightCustom, colorDeepen: st.colorDeepen });
+          { color: st.baseColor, highlightColor: highlightColorRef.current, colorCustom: st.colorCustom, highlightCustom: st.highlightCustom, colorDeepenLevel: st.colorDeepenLevel });
         const ripple = Math.sin(wall / 320 + i * 1.3) * 1.6;
         // 镜像同步：主字上跳，倒影下沉同等距离。
         refl.style.transform = `translate(${ripple.toFixed(1)}px, ${m.jumpPx.toFixed(1)}px) scaleY(-1)`;
@@ -490,7 +492,7 @@ export default function DesktopLyric() {
       if (spark) {
         spark.style.opacity = m.glow > 0.02 ? String(Math.min(1, m.glow * 1.15)) : '0';
         spark.style.color = dlLaserUnifiedColor(
-          { color: st.baseColor, highlightColor: highlightColorRef.current, colorCustom: st.colorCustom, highlightCustom: st.highlightCustom, colorDeepen: st.colorDeepen });
+          { color: st.baseColor, highlightColor: highlightColorRef.current, colorCustom: st.colorCustom, highlightCustom: st.highlightCustom, colorDeepenLevel: st.colorDeepenLevel });
         // 144 星芒柔和呼吸：小幅摆动不整圈旋转。
         spark.style.transform = `scale(${(0.6 + 0.55 * m.glow).toFixed(2)}) rotate(${(Math.sin(wall / 420 + i) * 14).toFixed(0)}deg)`;
       }
@@ -513,7 +515,7 @@ export default function DesktopLyric() {
       const isCurrent = tMs > c.start && tMs < c.end;
       el.style.color = dlVerticalCharColor(
         theme, chars.length > 1 ? i / (chars.length - 1) : 0, wall, tMs >= c.start, isCurrent,
-        { color: flowStateRef.current.baseColor, highlightColor: highlightColorRef.current, colorCustom: flowStateRef.current.colorCustom, highlightCustom: flowStateRef.current.highlightCustom, colorDeepen: flowStateRef.current.colorDeepen });
+        { color: flowStateRef.current.baseColor, highlightColor: highlightColorRef.current, colorCustom: flowStateRef.current.colorCustom, highlightCustom: flowStateRef.current.highlightCustom, colorDeepenLevel: flowStateRef.current.colorDeepenLevel });
       el.style.transform = m.glow > 0 ? `scale(${(1 + 0.16 * m.glow).toFixed(3)})` : '';
       // 竖排不要阴影光晕（captain 截图字糊）：当前字只放大
       // +颜色提亮区分，不加 text-shadow。
@@ -522,7 +524,7 @@ export default function DesktopLyric() {
       if (badge) {
         // 角标跟高亮色（改过才跟，默认定版角标色走 CSS）。
         badge.style.color = flowStateRef.current.highlightCustom
-          ? (flowStateRef.current.colorDeepen ? dlDeepenHex(highlightColorRef.current) : highlightColorRef.current) : '';
+          ? dlDeepenHex(highlightColorRef.current, flowStateRef.current.colorDeepenLevel / 100) : '';
         badge.style.opacity = m.glow > 0.02 ? String(Math.min(1, 0.25 + m.glow)) : '0';
         const kind = badgeKindRef.current;
         const rot = kind === 'snow' ? (wall / 55) % 360
@@ -540,15 +542,15 @@ export default function DesktopLyric() {
     const tMs = base.playing ? base.tMs + (performance.now() - base.at) : base.tMs;
     const chars = animCharsRef.current;
     const cur = lyricAnimCurrentIndex(chars, tMs);
-    const deepen = flowStateRef.current.colorDeepen;
-    const body = deepen ? dlDeepenHex(flowStateRef.current.baseColor) : flowStateRef.current.baseColor;
-    const hi = deepen ? dlDeepenHex(highlightColorRef.current) : highlightColorRef.current;
+    const deepenT = flowStateRef.current.colorDeepenLevel / 100;
+    const body = dlDeepenHex(flowStateRef.current.baseColor, deepenT);
+    const hi = dlDeepenHex(highlightColorRef.current, deepenT);
     chars.forEach((c, i) => {
       const el = animCharElsRef.current[i];
       if (!el) return;
       const st = lyricAnimCharState(animRef.current, tMs, c.start, c.end, i, cur);
       el.style.transform = `translateY(${st.translateYEm.toFixed(3)}em) scale(${st.scale.toFixed(3)})`;
-      el.style.opacity = String(deepen ? Math.max(st.opacity, 0.85) : st.opacity);
+      el.style.opacity = String(Math.max(st.opacity, 0.85 * deepenT));
       el.style.filter = st.blurEm > 0.004 ? `blur(${st.blurEm.toFixed(3)}em)` : '';
       if (animRef.current === 'fill') {
         const pct = Math.round(st.fill * 100);
@@ -577,7 +579,7 @@ export default function DesktopLyric() {
       if (!badge) return;
       const m = dlNeonCharMotion(tMs, c.start, c.end);
       badge.style.color = flowStateRef.current.highlightCustom
-        ? (flowStateRef.current.colorDeepen ? dlDeepenHex(highlightColorRef.current) : highlightColorRef.current) : '';
+        ? dlDeepenHex(highlightColorRef.current, flowStateRef.current.colorDeepenLevel / 100) : '';
       badge.style.opacity = m.glow > 0.02 ? String(Math.min(1, 0.25 + m.glow)) : '0';
       const rot = kind === 'snow' ? (wall / 55) % 360
         : kind === 'petal' ? Math.sin(wall / 600 + i) * 16 : 0;
@@ -693,7 +695,8 @@ export default function DesktopLyric() {
   // 多行模式：上一句/下一句小字淡显；下一句已作次行时不重复。
   // 工具条点按的本地乐观值优先，推送追上后清掉（见下方 effect）。
   const multiLineEnabled = localMultiLine ?? style.multiLine;
-  const colorDeepenEnabled = localColorDeepen ?? style.colorDeepen;
+  const colorDeepenLevel = localColorDeepen ?? style.colorDeepenLevel;
+  const colorDeepenEnabled = colorDeepenLevel > 0;
   const contextPrev = multiLineEnabled ? (update?.prevLine ?? '') : '';
   const contextNext = multiLineEnabled && update?.nextLine && !displaySubs.includes(update.nextLine)
     ? update.nextLine : '';
@@ -735,7 +738,7 @@ export default function DesktopLyric() {
     neonCharsRef.current = dlNeonChars(line?.words ?? []);
     highlightColorRef.current = style.highlightColor;
     flowStateRef.current.baseColor = dlDisplayColors(style).body;
-    flowStateRef.current.colorDeepen = colorDeepenEnabled;
+    flowStateRef.current.colorDeepenLevel = colorDeepenLevel;
     flowStateRef.current.colorCustom = style.colorCustom;
     flowStateRef.current.highlightCustom = style.highlightCustom;
     fontSizeRef.current = effFontSize;
@@ -759,7 +762,7 @@ export default function DesktopLyric() {
     return () => { cancelled = true; };
     // line 对象每推送都换引用，靠 lineKey 判行变化。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lineKey, style.font, style.fontSize, style.letterSpacing, style.variant, style.color, style.highlightColor, style.colorCustom, style.highlightCustom, style.badge, style.colorDeepen, update?.anim]);
+  }, [lineKey, style.font, style.fontSize, style.letterSpacing, style.variant, style.color, style.highlightColor, style.colorCustom, style.highlightCustom, style.badge, style.colorDeepenLevel, update?.anim]);
 
   // 每次推送（暂停/拖进度/同行位置跳变）后同步位置应用一次。
   useEffect(() => {
@@ -772,7 +775,7 @@ export default function DesktopLyric() {
     animCharsRef.current = lyricAnimChars(update?.line?.words ?? []);
     highlightColorRef.current = style.highlightColor;
     flowStateRef.current.baseColor = dlDisplayColors(style).body;
-    flowStateRef.current.colorDeepen = colorDeepenEnabled;
+    flowStateRef.current.colorDeepenLevel = colorDeepenLevel;
     lastSungRef.current = -1;
     applyProgress();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -797,6 +800,7 @@ export default function DesktopLyric() {
     setPaletteTarget(null);
     setStyleMenuOpen(false);
     setVolumeOpen(false);
+    setDeepenOpen(false);
   }, [locked]);
 
   // 自动半透明开关有效值：本地乐观值优先，其次推送样式
@@ -829,26 +833,32 @@ export default function DesktopLyric() {
     void api.saveSettings({ desktop_lyric_multi_line: next ? '1' : '0' }).catch(() => undefined);
   };
 
-  // 颜色加深开关同理：本地乐观值优先，推送追上清掉，设置页
-  // 改开关也能即时同步。点按 emit 给主窗口同步状态（player
-  // 接 'color-deepen'）并直接落盘，重启不丢；与设置页
-  // 「颜色加深」是同一开关、同一设置键。逐字色走 ref，
-  // 开关变化时同步 ref 并立即重绘一帧（暂停时也生效）。
+  // 颜色加深深度同理：本地乐观值优先，推送追上清掉，设置页
+  // 拉滑杆也能即时同步。拖动节流 emit 给主窗口同步状态
+  // （player 接 'color-deepen-level:N'）并直接落盘，重启不丢；
+  // 与设置页「颜色加深」滑杆同一深度、同一设置键。逐字色
+  // 走 ref，深度变化时同步 ref 并立即重绘一帧（暂停也生效）。
   useEffect(() => {
-    if (localColorDeepen !== null && style.colorDeepen === localColorDeepen) setLocalColorDeepen(null);
-  }, [localColorDeepen, style.colorDeepen]);
+    if (localColorDeepen !== null && style.colorDeepenLevel === localColorDeepen) setLocalColorDeepen(null);
+  }, [localColorDeepen, style.colorDeepenLevel]);
   useEffect(() => {
-    flowStateRef.current.colorDeepen = colorDeepenEnabled;
+    flowStateRef.current.colorDeepenLevel = colorDeepenLevel;
     lastSungRef.current = -1;
     applyProgress();
     // applyProgress 只读 ref，闭包稳定。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [colorDeepenEnabled]);
-  const toggleColorDeepen = () => {
-    const next = !colorDeepenEnabled;
-    setLocalColorDeepen(next);
-    void control('color-deepen');
-    void api.saveSettings({ desktop_lyric_color_deepen: next ? '1' : '0' }).catch(() => undefined);
+  }, [colorDeepenLevel]);
+  const emitColorDeepen = (level: number, force = false) => {
+    const clamped = Math.min(100, Math.max(0, Math.round(level)));
+    setLocalColorDeepen(clamped);
+    const now = performance.now();
+    if (!force && now - lastDeepenEmitRef.current < 50) return;
+    lastDeepenEmitRef.current = now;
+    void control(`color-deepen-level:${clamped}`);
+    void api.saveSettings({
+      desktop_lyric_color_deepen: clamped > 0 ? '1' : '0',
+      desktop_lyric_color_deepen_level: String(clamped),
+    }).catch(() => undefined);
   };
 
   // 音量有效值：拖动本地值优先，其次推送（旧主窗口没带回 0.8）。
@@ -948,7 +958,7 @@ export default function DesktopLyric() {
   }, [variant, fontSize, letterSpacing, subCount, multiLineEnabled]); // 不随歌词行字数 resize，工具条稳定
 
   // 版式配色一律用设置双色，改色立即生效（dlVariantColors）。
-  const colors = dlVariantColors({ ...style, colorDeepen: colorDeepenEnabled });
+  const colors = dlVariantColors({ ...style, colorDeepenLevel });
   // 工具条圆点/色板显示当前实际颜色：未自定义显示样式定版色，
   // 自定义显示自定义色（同全屏，captain 实报都显示蓝色）。
   const displayColors = dlDisplayColors(style);
@@ -965,14 +975,16 @@ export default function DesktopLyric() {
     '--dl-laser-color': dlLaserUnifiedColor({
       color: style.color, highlightColor: style.highlightColor,
       colorCustom: style.colorCustom, highlightCustom: style.highlightCustom,
-      colorDeepen: colorDeepenEnabled,
+      colorDeepenLevel,
     }),
     '--dl-bg-opacity': String(style.opacity / 100),
+    // 颜色加深深度系数，CSS 浓度按它插值（0=原观感）。
+    '--dl-deepen': String(colorDeepenLevel / 100),
     // 自动半透明整窗淡（工具条悬停时 hover 恒恢复 1，
     // 不会淡到点不着）；过渡平滑不闪。
     opacity: dlAutoFadeOpacity({
       enabled: autoFadeEnabled, hover, locked, idle: autoFadeIdle, nearEdge,
-      deepen: colorDeepenEnabled,
+      deepen: colorDeepenLevel / 100,
     }),
     transition: 'opacity .45s ease',
   } as CSSProperties;
@@ -984,7 +996,7 @@ export default function DesktopLyric() {
       style={wrapStyle}
       onMouseEnter={() => { if (!locked) setHover(true); }}
       onMouseMove={() => { if (!locked) setHover(true); }}
-      onMouseLeave={() => { setHover(false); setPaletteTarget(null); setStyleMenuOpen(false); }}
+      onMouseLeave={() => { setHover(false); setPaletteTarget(null); setStyleMenuOpen(false); setDeepenOpen(false); }}
     >
       {style.variant === 'neon' ? (
         // 镭射角标（40 版定版）：整行统一色、镜面倒影、扫描
@@ -1270,7 +1282,7 @@ export default function DesktopLyric() {
         <button
           title={`音量 ${Math.round(volume * 100)}%（点击调节）`}
           className={volumeOpen ? 'active' : ''}
-          onClick={() => { setVolumeOpen((v) => !v); setPaletteTarget(null); setStyleMenuOpen(false); }}
+          onClick={() => { setVolumeOpen((v) => !v); setPaletteTarget(null); setStyleMenuOpen(false); setDeepenOpen(false); }}
         >
           <IconVolume muted={volume <= 0} />
         </button>
@@ -1292,9 +1304,9 @@ export default function DesktopLyric() {
           className={`dl-font-btn${autoFadeEnabled ? ' active' : ''}`}
           onClick={toggleAutoFade}>淡</button>
         <button
-          title={colorDeepenEnabled ? '颜色加深：开（未唱/次行更浓、自动半透明淡得浅些；点击关闭）' : '颜色加深：关（点击开启，歌词太淡时变浓）'}
-          className={`dl-font-btn${colorDeepenEnabled ? ' active' : ''}`}
-          onClick={toggleColorDeepen}>深</button>
+          title={`颜色加深 ${colorDeepenLevel}%（点击拉深度条，0=关，歌词太淡时拉深）`}
+          className={`dl-font-btn${colorDeepenEnabled || deepenOpen ? ' active' : ''}`}
+          onClick={() => { setDeepenOpen((v) => !v); setPaletteTarget(null); setStyleMenuOpen(false); setVolumeOpen(false); }}>深</button>
         <button
           title={multiLineEnabled ? '多行模式：开（上一句+当前句+下一句；点击关闭）' : '多行模式：关（点击开启，显示上一句和下一句）'}
           className={`dl-font-btn${multiLineEnabled ? ' active' : ''}`}
@@ -1302,19 +1314,19 @@ export default function DesktopLyric() {
         <button
           title="切换样式"
           className={`dl-font-btn${styleMenuOpen ? ' active' : ''}`}
-          onClick={() => { setStyleMenuOpen((v) => !v); setPaletteTarget(null); setVolumeOpen(false); }}
+          onClick={() => { setStyleMenuOpen((v) => !v); setPaletteTarget(null); setVolumeOpen(false); setDeepenOpen(false); }}
         >式</button>
         <button
           title={`正文颜色 ${displayColors.body}${customColors.body ? '（自定义）' : '（样式默认）'}`}
           className={paletteTarget === 'color' ? 'active' : ''}
-          onClick={() => { setPaletteTarget((v) => (v === 'color' ? null : 'color')); setStyleMenuOpen(false); setVolumeOpen(false); }}
+          onClick={() => { setPaletteTarget((v) => (v === 'color' ? null : 'color')); setStyleMenuOpen(false); setVolumeOpen(false); setDeepenOpen(false); }}
         >
           <span className="dl-color-dot" style={{ background: displayColors.body }} />
         </button>
         <button
           title={`高亮颜色 ${displayColors.highlight}${customColors.highlight ? '（自定义）' : '（样式默认）'}`}
           className={paletteTarget === 'highlight' ? 'active' : ''}
-          onClick={() => { setPaletteTarget((v) => (v === 'highlight' ? null : 'highlight')); setStyleMenuOpen(false); setVolumeOpen(false); }}
+          onClick={() => { setPaletteTarget((v) => (v === 'highlight' ? null : 'highlight')); setStyleMenuOpen(false); setVolumeOpen(false); setDeepenOpen(false); }}
         >
           <span className="dl-color-dot" style={{ background: displayColors.highlight }} />
         </button>
@@ -1339,6 +1351,22 @@ export default function DesktopLyric() {
             onWheel={(e) => emitVolume(volume + (e.deltaY < 0 ? 0.05 : -0.05), true)}
           />
           <span className="dl-volume-pct">{Math.round(volume * 100)}%</span>
+        </div>
+      )}
+      {/* 颜色加深深度条：工具条「深」点开，0=关、100=最深，
+          与设置页同一深度；拖动节流 emit、松手补发终值。 */}
+      {chromeVisible && deepenOpen && (
+        <div className="dl-volume-pop dl-deepen-pop">
+          <span className="dl-deepen-label">深</span>
+          <input
+            type="range" min={0} max={100} step={1}
+            value={colorDeepenLevel}
+            aria-label="颜色加深深度"
+            onChange={(e) => emitColorDeepen(Number(e.target.value))}
+            onPointerUp={(e) => emitColorDeepen(Number((e.target as HTMLInputElement).value), true)}
+            onWheel={(e) => emitColorDeepen(colorDeepenLevel + (e.deltaY < 0 ? 5 : -5), true)}
+          />
+          <span className="dl-volume-pct">{colorDeepenLevel}%</span>
         </div>
       )}
       {/* 样式菜单：工具条「式」点开列全部样式，当前打勾，

@@ -23,7 +23,7 @@ const {
   dlVerticalFontSize, dlVerticalWindowSize, dlWindowSize, dlHighlightClipVertical,
   dlFlowChars, dlHexHue, dlSpectrumHeight, dlLaserCharColor, dlLaserUnifiedColor, DL_LASER_UNIFIED_COLOR,
   dlVerticalLayout, dlNeonChars, dlNeonCharMotion, dlAutoFadeOpacity, dlAutoFadeDelayMs, dlNearScreenEdge, DL_AUTO_FADE_OPACITY, DL_AUTO_FADE_EDGE_OPACITY,
-  dlIsVerticalVariant, dlVerticalTheme, DL_BADGES, normalizeDlBadge, resolveDlBadge, dlLaserCharMotion, dlVerticalCharColor, parseFsLyricStyle, fsLyricStyleToSettings, dlCustomColors, dlDeepenHex, dlDisplayColors, DL_VARIANT_DEFAULT_COLORS, mergeDlStylePatch, DL_AUTO_FADE_DEEPEN_OPACITY, DL_AUTO_FADE_DEEPEN_EDGE_OPACITY,
+  dlIsVerticalVariant, dlVerticalTheme, DL_BADGES, normalizeDlBadge, resolveDlBadge, dlLaserCharMotion, dlVerticalCharColor, parseFsLyricStyle, fsLyricStyleToSettings, dlCustomColors, dlDeepenHex, dlDeepenAmount, dlDisplayColors, DL_VARIANT_DEFAULT_COLORS, mergeDlStylePatch, DL_AUTO_FADE_DEEPEN_OPACITY, DL_AUTO_FADE_DEEPEN_EDGE_OPACITY,
 } = await import(pathToFileURL(path.join(os.tmpdir(), 'desktop-lyric-style-out', 'desktopLyricStyle.js')).href);
 
 let failures = 0;
@@ -437,12 +437,32 @@ check(dlAutoFadeOpacity({ ...fadeBase, deepen: true }) === DL_AUTO_FADE_DEEPEN_O
   && DL_AUTO_FADE_DEEPEN_OPACITY > DL_AUTO_FADE_OPACITY, '加深自动半透明淡得浅些');
 check(dlAutoFadeOpacity({ ...fadeBase, nearEdge: true, deepen: true }) === DL_AUTO_FADE_DEEPEN_EDGE_OPACITY
   && DL_AUTO_FADE_DEEPEN_EDGE_OPACITY > DL_AUTO_FADE_EDGE_OPACITY, '加深贴边淡得浅些');
-check(dlCompSrc.includes("control('color-deepen')") && dlCompSrc.includes('toggleColorDeepen') && dlCompSrc.includes('>深</button>'), '桌面工具条颜色加深按钮');
-check(viewsSrc.includes('颜色加深') && viewsSrc.includes('colorDeepen'), '设置页颜色加深开关');
+check(dlCompSrc.includes('color-deepen-level:') && dlCompSrc.includes('emitColorDeepen') && dlCompSrc.includes('>深</button>') && dlCompSrc.includes('颜色加深深度'), '桌面工具条颜色加深深度条');
+check(viewsSrc.includes('颜色加深') && viewsSrc.includes('colorDeepenLevel'), '设置页颜色加深深度滑杆');
 const playerSrc = readFileSync('src/lib/player.tsx', 'utf8');
 check(playerSrc.includes("case 'color-deepen': setDesktopLyricStyle({ colorDeepen: !desktopLyricStyleRef.current.colorDeepen })"), '主窗口处理工具条颜色加深');
 const dlCssSrc = readFileSync('src/desktop-lyric.css', 'utf8');
-check(dlCssSrc.includes('.dl-color-deepen .dl-sub') && dlCssSrc.includes('.dl-color-deepen .dl-context'), '加深次行/前后句浓度 CSS');
+check(dlCssSrc.includes('var(--dl-deepen') && dlCssSrc.includes('.dl-wrap .dl-sub') && dlCssSrc.includes('.dl-wrap .dl-context'), '加深次行/前后句浓度按深度插值 CSS');
+
+// 深度滑杆（captain 2026-12-16）：0=关、旧开关开=100、
+// 中间档浓度/饱和/自动半透明都介于关与满档之间。
+check(DL_DEFAULT_STYLE.colorDeepenLevel === 0, '颜色加深深度默认0');
+check(normalizeDlStyle({ colorDeepen: true }).colorDeepenLevel === 100, '旧开关开迁移深度100');
+check(parseDlStyle({ desktop_lyric_color_deepen: '1' }).colorDeepenLevel === 100, '旧设置开迁移深度100');
+check(parseDlStyle({ desktop_lyric_color_deepen: '1', desktop_lyric_color_deepen_level: '35' }).colorDeepenLevel === 35, '深度读设置');
+check(dlStyleToSettings({ ...DL_DEFAULT_STYLE, colorDeepenLevel: 35 }).desktop_lyric_color_deepen_level === '35'
+  && dlStyleToSettings({ ...DL_DEFAULT_STYLE, colorDeepenLevel: 35 }).desktop_lyric_color_deepen === '1', '深度存设置');
+check(normalizeDlStyle({ colorDeepenLevel: 250 }).colorDeepenLevel === 100
+  && normalizeDlStyle({ colorDeepenLevel: -5 }).colorDeepenLevel === 0, '深度钳制0-100');
+check(mergeDlStylePatch({ ...DL_DEFAULT_STYLE, colorDeepen: true, colorDeepenLevel: 60 }, { colorDeepenLevel: 0 }).colorDeepen === false, '滑杆拉0关加深');
+check(mergeDlStylePatch(DL_DEFAULT_STYLE, { colorDeepen: true }).colorDeepenLevel === 60, '旧开关开给默认深度');
+check(dlDeepenHex('#8fd8ff', 0) === '#8fd8ff' && dlDeepenHex('#8fd8ff', 0.5) !== '#8fd8ff'
+  && dlDeepenHex('#8fd8ff', 0.5) !== dlDeepenHex('#8fd8ff', 1), '深度中间档颜色介于关与满档');
+check(dlLaserCharColor(false, { ...laserNone, colorDeepenLevel: 50 }) === 'color-mix(in srgb, #ffffff 59%, transparent)', '深度50星芒未唱59%');
+check(dlAutoFadeOpacity({ ...fadeBase, deepen: 0.5 }) > DL_AUTO_FADE_OPACITY
+  && dlAutoFadeOpacity({ ...fadeBase, deepen: 0.5 }) < DL_AUTO_FADE_DEEPEN_OPACITY, '深度50自动半透明介于两者');
+check(serverSrc.includes('"desktop_lyric_color_deepen_level"'), 'sidecar 深度白名单');
+check(playerSrc.includes("color-deepen-level:"), '主窗口处理深度条');
 
 if (failures > 0) {
   console.error(`${failures} 项失败`);

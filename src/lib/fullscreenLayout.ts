@@ -476,8 +476,8 @@ export const FS_NEW_LAYOUTS: FsLayout[] = ['starletter', 'rainpoem', 'fallflower
 // lib/perspective 同一份真绘制，不再降级。
 export const FS_PERSPECTIVE_LAYOUTS: FsLayout[] = ['deepspace', 'starcluster', 'twilightrise', 'tidedust'];
 // 窗棂流光/七色归一/影随声至（610/611/608 定版）：与新版式
-// 同走 FullscreenNewLayout 分发；导出视频暂降级居中逐字，
-// exportLayoutNote 如实说明，不冒充原版式。
+// 同走 FullscreenNewLayout 分发；导出视频走
+// exportNewLayouts 真绘制，不再降级。
 export const FS_TRIO_LAYOUTS: FsLayout[] = ['neonblinds', 'prism', 'shadowduet'];
 
 // 四版式逐字坐标：长句靠组件缩字号，坐标本身全屏铺开；

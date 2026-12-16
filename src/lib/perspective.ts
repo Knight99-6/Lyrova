@@ -2,6 +2,27 @@
 // 2026-12-15 定导出真绘制）：真三维投影、字朝向压扁剪切、
 // 唱到放大1.35转正点亮无圈无光晕、130星尘、安全边距
 // 软限位、暮光不提前淡出。改画法只改这里，两处自动一致。
+//
+// 2026-12-16 导出审计修复（captain 报各样式都有问题、
+// 英文 Wonder 重叠）：
+// 1. 英文单词用 measureText 真实宽度算半宽。旧公式
+//    halfW=size*0.62*sqrt(字母数) 把 6 字母词真实半宽
+//    （约 0.55em/字母）低估约 1.5 倍，软限位拦不住、
+//    相邻词互相压。长句 fit 改按有效宽度（中文=1、
+//    英文词≈真实 em 宽）算，英文长句不再按词数误判短句。
+// 2. 上/下句与当前句同几何叠画是重叠主因：上句在当前句
+//    开唱时 fade 仍为 1、0.7s 才退完，下句提前 0.6s
+//    淡入，三句同空间。现上/下句推远一层（z+280/380、
+//    纵向错开、透明度封顶），上句在当前句开唱前 0.3s
+//    开始加速退、开唱后 0.2s 退干净，下句只提前 0.35s
+//    预淡入。当前句几何/字号/颜色不变。
+// 3. 屏幕空间重叠分离：同深度层（|Δz|≤240）的字盒
+//    重叠时迭代推开，当前字不动、上/下句让位最多；
+//    深空掠影只纵向推（横向飞出是设计动作不拦）。
+//    分离后仍压住当前句的上/下句字再压暗，不抢读。
+// 4. 字号基准改 refDim=min(W,H)：旧 H*0.085 在竖屏
+//    720×1280 导出里字号是横屏的 1.78 倍，词宽占屏
+//    过大。横屏/常规全屏 refDim=H，观感不变。
 import type { LyricLine } from './lyrics.js';
 import { fsCharCells } from './fullscreenLayout.js';
 import type { FsLayout } from './fullscreenLayout.js';
@@ -45,6 +66,12 @@ function hash(i: number): number {
 
 const clamp = (v: number, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 
+// 字号/间距基准边：横屏 = H（与定版一致），竖屏 = W，
+// 不让竖屏字号随高度膨胀。
+export function perspectiveRefDim(W: number, H: number): number {
+  return Math.max(1, Math.min(W, H));
+}
+
 // 句淡入淡出：0.6s 入、0.7s 出。淡出锚点取行尾与末字
 // 结束的较晚者——当前句没唱完（末字未结束）绝不开始淡出，
 // 行尾时间戳早于末字时也不提前（captain 2026-12-15 实测
@@ -58,6 +85,33 @@ export function perspectiveLineFade(
   const fadeOutStart = Math.max(endMs, lastCellEndMs);
   return clamp((tMs - (startMs - 600)) / 600)
     * clamp((fadeOutStart + 700 - tMs) / 700);
+}
+
+// 三句分层淡化：slot 0=上一句、1=当前句、2=下一句。
+// 上一句锚当前句开唱时刻 curStartMs：开唱前 300ms 开始
+// 加速退、开唱时只剩 40%、开唱后 200ms 退干净（旧口径
+// 开唱时仍 100%、叠在当前句上 0.7s）。下一句锚自己开唱
+// 时刻：只提前 350ms 预淡入（旧 600ms 与当前句尾叠画）。
+// 当前句原样。anchor 缺失（无当前/下句）时退回原 fade。
+export function perspectiveSlotFade(
+  slot: 0 | 1 | 2,
+  fade: number,
+  tMs: number,
+  anchorMs: number | undefined,
+): number {
+  if (slot === 1 || anchorMs === undefined || !Number.isFinite(anchorMs)) return fade;
+  if (slot === 0) return fade * clamp((anchorMs + 200 - tMs) / 500);
+  return fade * clamp((tMs - (anchorMs - 350)) / 350);
+}
+
+// 上/下句透明度封顶倍率：退到背景层，不与当前句抢读。
+export function perspectiveSlotAlphaScale(slot: 0 | 1 | 2): number {
+  return slot === 0 ? 0.5 : slot === 2 ? 0.65 : 1;
+}
+
+// 上/下句纵深推远量（3D z）：投影自然缩小+空气透视变淡。
+export function perspectiveSlotZPush(slot: 0 | 1 | 2): number {
+  return slot === 0 ? 280 : slot === 2 ? 380 : 0;
 }
 
 // 暮光旋升（mode 2）字透明度：螺旋旋转会把未唱/已唱字
@@ -96,6 +150,143 @@ export function softLimit(v: number, center: number, extent: number): number {
   return center + Math.sign(d) * extent * (k + (1 - k) * Math.tanh(over));
 }
 
+// 无 measureText 时的宽度估算（em）：CJK/假名/谚文 1、
+// 拉丁字母 0.55、数字 0.56、空格 0.3、其余标点 0.35。
+export function perspectiveEstimateWidthEm(text: string): number {
+  let w = 0;
+  for (const ch of text) {
+    const cp = ch.codePointAt(0) ?? 0;
+    if (ch === ' ' || ch === '\t') w += 0.3;
+    else if (
+      (cp >= 0x1100 && cp <= 0x11ff) || (cp >= 0x2e80 && cp <= 0x9fff)
+      || (cp >= 0xa000 && cp <= 0xa4ff) || (cp >= 0xac00 && cp <= 0xd7af)
+      || (cp >= 0xf900 && cp <= 0xfaff) || (cp >= 0xfe30 && cp <= 0xfe6f)
+      || (cp >= 0xff00 && cp <= 0xff60) || cp >= 0x20000
+    ) w += 1;
+    else if (/[0-9]/.test(ch)) w += 0.56;
+    else if (/[\p{L}\p{M}]/u.test(ch)) w += 0.55;
+    else w += 0.35;
+  }
+  return w;
+}
+
+// 真实测宽（em，100px 基准测一次缓存）：英文词半宽、
+// 长句 fit 都以它为准。letterSpacingEm 计入每字间距。
+const widthCache = new Map<string, number>();
+export function perspectiveCellWidthEm(
+  ctx: CanvasRenderingContext2D | null,
+  text: string,
+  fontFamily: string,
+  letterSpacingEm = 0,
+): number {
+  const key = `${fontFamily}|${letterSpacingEm}|${text}`;
+  const hit = widthCache.get(key);
+  if (hit !== undefined) return hit;
+  let em = perspectiveEstimateWidthEm(text);
+  if (ctx && typeof ctx.measureText === 'function') {
+    try {
+      const prevFont = ctx.font;
+      const prevSpacing = (ctx as { letterSpacing?: string }).letterSpacing;
+      ctx.font = `600 100px ${fontFamily}`;
+      if (prevSpacing !== undefined) {
+        (ctx as { letterSpacing?: string }).letterSpacing = `${letterSpacingEm * 100}px`;
+      }
+      const w = ctx.measureText(text).width;
+      ctx.font = prevFont;
+      if (prevSpacing !== undefined) {
+        (ctx as { letterSpacing?: string }).letterSpacing = prevSpacing;
+      }
+      if (Number.isFinite(w) && w > 0) em = w / 100;
+    } catch {
+      // 测宽失败退估算，不让绘制崩。
+    }
+  }
+  if (widthCache.size > 4000) widthCache.clear();
+  widthCache.set(key, em);
+  return em;
+}
+
+// 长句字号缓缩：按有效宽度（em 总和）而非单元数。
+// 中文 22 字 = 22em 与旧口径一致；英文 8 个词约 26em
+// 开始缓缩，旧口径按 8 单元不缩、词宽叠满屏。
+export function perspectiveFitScale(effectiveEm: number): number {
+  return effectiveEm > 22 ? Math.sqrt(22 / effectiveEm) : 1;
+}
+
+// 屏幕空间重叠分离（纯函数可测）：字盒 AABB 重叠且深度
+// 接近（|Δz|≤240，远字被近字遮是空间感不算重叠）时
+// 沿穿透较小轴迭代推开。weight=移动意愿：0 不动（当前
+// 字）、当前句 1、上/下句 2.2 让位最多。单字位移封顶
+// maxDisp，不把版式推散架。onlyY 时只纵向推（深空掠影
+// 横向飞出不拦）。返回分离后仍存在的最大重叠面积占比
+// （相对较小字盒），供调用方压暗压住当前句的背景句字。
+export interface PerspectiveBox {
+  x: number; y: number; halfW: number; halfH: number;
+  z: number; weight: number;
+}
+export function resolvePerspectiveOverlaps(
+  boxes: PerspectiveBox[],
+  opts: { pad?: number; maxDisp?: number; onlyY?: boolean; iterations?: number } = {},
+): number {
+  const pad = opts.pad ?? 6;
+  const maxDisp = opts.maxDisp ?? 160;
+  const iterations = opts.iterations ?? 20;
+  const origin = boxes.map((b) => ({ x: b.x, y: b.y }));
+  const clampDisp = (i: number) => {
+    const dx = boxes[i].x - origin[i].x;
+    const dy = boxes[i].y - origin[i].y;
+    const d = Math.hypot(dx, dy);
+    if (d > maxDisp && d > 0) {
+      boxes[i].x = origin[i].x + dx / d * maxDisp;
+      boxes[i].y = origin[i].y + dy / d * maxDisp;
+    }
+  };
+  for (let iter = 0; iter < iterations; iter++) {
+    let moved = false;
+    for (let i = 0; i < boxes.length; i++) {
+      for (let j = i + 1; j < boxes.length; j++) {
+        const a = boxes[i];
+        const b = boxes[j];
+        if (Math.abs(a.z - b.z) > 240) continue;
+        const totalW = a.weight + b.weight;
+        if (totalW <= 0) continue;
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const overlapX = a.halfW + b.halfW + pad - Math.abs(dx);
+        const overlapY = a.halfH + b.halfH + pad - Math.abs(dy);
+        if (overlapX <= 0 || overlapY <= 0) continue;
+        moved = true;
+        if (!opts.onlyY && overlapX < overlapY) {
+          const sign = dx !== 0 ? Math.sign(dx) : (i < j ? 1 : -1);
+          a.x -= sign * overlapX * (a.weight / totalW);
+          b.x += sign * overlapX * (b.weight / totalW);
+        } else {
+          const sign = dy !== 0 ? Math.sign(dy) : (i < j ? 1 : -1);
+          a.y -= sign * overlapY * (a.weight / totalW);
+          b.y += sign * overlapY * (b.weight / totalW);
+        }
+        clampDisp(i);
+        clampDisp(j);
+      }
+    }
+    if (!moved) break;
+  }
+  let worst = 0;
+  for (let i = 0; i < boxes.length; i++) {
+    for (let j = i + 1; j < boxes.length; j++) {
+      const a = boxes[i];
+      const b = boxes[j];
+      if (Math.abs(a.z - b.z) > 240) continue;
+      const overlapX = a.halfW + b.halfW - Math.abs(b.x - a.x);
+      const overlapY = a.halfH + b.halfH - Math.abs(b.y - a.y);
+      if (overlapX <= 0 || overlapY <= 0) continue;
+      const smaller = Math.min(4 * a.halfW * a.halfH, 4 * b.halfW * b.halfH);
+      if (smaller > 0) worst = Math.max(worst, overlapX * overlapY / smaller);
+    }
+  }
+  return worst;
+}
+
 // 连续演唱进度：唱到第几字（含字内小数）。句前为负、
 // 句后越过末字，纵深飞掠靠它把字送过镜头。
 function lineIdx(pl: PreparedLine, tMs: number): number {
@@ -115,17 +306,37 @@ function lineIdx(pl: PreparedLine, tMs: number): number {
   return cells.length - 1 + Math.min(3, Math.max(0, (tMs - last.end) / 1000));
 }
 
-
 export interface PerspectiveDrawOptions {
   layout: FsLayout;
   prevLine?: LyricLine; line?: LyricLine; nextLine?: LyricLine;
   lineIndex: number; tMs: number; nowSec: number;
   accent: string; body: string; nextColor?: string;
   fontFamily?: string;
+  // 以下为可选增强，缺省与定版一致；全屏组件暂未传，
+  // 导出集成时传用户设置（见 exportPerspectiveFix 说明）。
+  fontScale?: number; // 歌词字号缩放倍率（100% = 1）
+  letterSpacingEm?: number; // 字距（em）
+  safeTopPx?: number; // 顶部保留区（字不进）
+  safeBottomPx?: number; // 底部保留区（译文/落款区，字不进）
+  safeLeftPx?: number;
+  safeRightPx?: number;
+  reduceMotion?: boolean; // 环境漂移/轨道旋转冻结
 }
+
+interface DrawItem extends PerspectiveBox {
+  ch: string; slot: 0 | 1 | 2; cur: boolean; on: boolean;
+  size: number; alpha: number; ry: number; rx: number;
+  accent: string; widthEm: number;
+}
+
 export function drawPerspectiveScene(ctx: CanvasRenderingContext2D, W: number, H: number, o: PerspectiveDrawOptions) {
   const MODE = perspectiveMode(o.layout);
-  const t = o.nowSec;
+  const t = o.reduceMotion ? 0 : o.nowSec;
+  const ref = perspectiveRefDim(W, H);
+  const fontFamily = o.fontFamily ?? "'Noto Serif SC','Songti SC','SimSun',serif";
+  const fontScale = Number.isFinite(o.fontScale) && (o.fontScale as number) > 0
+    ? Math.min(1.6, Math.max(0.6, o.fontScale as number)) : 1;
+  const spacingEm = Number.isFinite(o.letterSpacingEm) ? (o.letterSpacingEm as number) : 0;
   const p = { tMs: o.tMs, palette: { accent: o.accent, body: o.body }, nextColor: o.nextColor };
   const lines = [prepareLine(o.prevLine, o.lineIndex - 1), prepareLine(o.line, o.lineIndex), prepareLine(o.nextLine, o.lineIndex + 1)];
   const proj = (x: number, y: number, z: number, W2: number, H2: number) => {
@@ -145,24 +356,28 @@ export function drawPerspectiveScene(ctx: CanvasRenderingContext2D, W: number, H
         ctx.fill();
       }
 
+      // 三句先全部算成字盒，统一分离重叠后再按深度画。
+      const allItems: DrawItem[] = [];
       lines.forEach((pl, slotIdx) => {
         if (!pl) return;
+        const slot = slotIdx as 0 | 1 | 2;
         const idx = lineIdx(pl, p.tMs);
         // 句淡入淡出（原画 fade：0.6s 入、0.7s 出），
         // 淡出不早于末字结束，当前句没唱完不淡。
-        const fade = perspectiveLineFade(pl.startMs, pl.endMs, pl.lastCellEndMs, p.tMs);
+        const rawFade = perspectiveLineFade(pl.startMs, pl.endMs, pl.lastCellEndMs, p.tMs);
+        const anchor = slot === 0 ? lines[1]?.startMs : slot === 2 ? pl.startMs : undefined;
+        const fade = perspectiveSlotFade(slot, rawFade, p.tMs, anchor);
         if (fade <= 0.01) return;
         const si = pl.absIndex;
         const N = pl.cells.length;
-        // 长句（>22 字）字号缓缩，环绕/螺旋不挤成一团。
-        const fit = N > 22 ? Math.sqrt(22 / N) : 1;
+        // 长句字号缓缩按有效宽度：中文同旧口径，英文词
+        // 按真实 em 宽计，英文长句不再挤成一团。
+        const widthEms = pl.cells.map((c) => perspectiveCellWidthEm(ctx, c.ch, fontFamily, spacingEm));
+        const fit = perspectiveFitScale(widthEms.reduce((s, v) => s + v, 0));
         const accent = slotIdx === 2 && p.nextColor ? p.nextColor : p.palette.accent;
+        const zPush = perspectiveSlotZPush(slot);
+        const yShift = slot === 0 ? -ref * 0.05 : slot === 2 ? ref * 0.05 : 0;
 
-        interface Item {
-          ch: string; gi: number; x: number; y: number; s: number;
-          z: number; ry: number; rx: number;
-        }
-        const items: Item[] = [];
         pl.cells.forEach((cell, gi) => {
           const u = N === 1 ? 0.5 : gi / (N - 1);
           const rel = gi - idx;
@@ -198,51 +413,106 @@ export function drawPerspectiveScene(ctx: CanvasRenderingContext2D, W: number, H
             rx = Math.cos(t * 0.33 + gi) * 0.35;
             x += Math.sin(t * 0.18) * W * 0.10; // 镜头横摇，近层位移大（投影自然形成视差）
           }
+          // 上/下句退到背景层：推远缩小、纵向错开。
+          z += zPush;
+          y += yShift;
           const pp = proj(x, y, z, W, H);
-          items.push({ ch: cell.ch, gi, x: pp.x, y: pp.y, s: pp.s, z, ry, rx });
-        });
-        items.sort((a, b) => b.z - a.z); // 远先画，近遮挡远
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        items.forEach((it) => {
-          const cur = Math.floor(idx) === it.gi && idx >= 0 && idx < N;
-          const on = idx > it.gi;
-          const depthA = Math.max(0.12, Math.min(1, it.s * 1.15));
+          const cur = slot === 1 && Math.floor(idx) === gi && idx >= 0 && idx < N;
+          const on = idx > gi;
+          const depthA = Math.max(0.12, Math.min(1, pp.s * 1.15));
           // 三态透明度见 perspectiveCharAlpha：暮光抬下限
           // 防螺旋背面字淡没，其他三版原画口径不变。
-          let a = perspectiveCharAlpha(MODE, cur, on, depthA, fade);
-          if (it.z < -90) a *= Math.max(0, 1 - (-it.z - 90) / 160); // 掠过镜头后淡出
-          const unitLen = [...it.ch].length;
+          let a = perspectiveCharAlpha(MODE, cur, on, depthA, fade)
+            * perspectiveSlotAlphaScale(slot);
+          if (z < -90) a *= Math.max(0, 1 - (-z - 90) / 160); // 掠过镜头后淡出
+          const unitLen = [...cell.ch].length;
+          const widthEm = widthEms[gi];
           // 字号封顶 H*0.20：超宽屏近字透视倍率过大时
           // 字形不撑爆画面（正常比例下够不到此上限）。
-          const size = Math.min(H * 0.20, H * 0.085 * it.s * (cur ? 1.35 : 1) * fit
+          // 基准边 ref=min(W,H)：竖屏字号不再随高度膨胀；
+          // 英文词再按真实词宽封顶（不超屏宽 44%），
+          // 长词不横贯画面。
+          let size = Math.min(H * 0.20, ref * 0.085 * pp.s * (cur ? 1.35 : 1) * fit * fontScale
             / (unitLen > 1 ? Math.sqrt(unitLen) : 1));
+          const maxWordW = W * 0.44;
+          if (widthEm * size > maxWordW) size = maxWordW / Math.max(0.1, widthEm);
           if (size < 7 || a < 0.02) return;
-          // 安全边距：扣字半宽/半高软限位，字不被上下左右
-          // 挤出画面。深空掠影横向是唱过飞出镜头两侧的
-          // 设计动作，不拦 x，只保 y。
-          const halfW = size * 0.62 * Math.sqrt(unitLen);
-          const halfH = size * 0.62;
-          const drawX = MODE === 0 ? it.x
-            : softLimit(it.x, W / 2, W / 2 - halfW - 6);
-          const drawY = softLimit(it.y, H / 2, H / 2 - halfH - 6);
-          // 朝向压扁+剪切（原画 drawChar）；当前字转正。
-          const rotY = cur ? 0 : it.ry;
-          const rotX = cur ? 0 : it.rx;
+          const rotY = cur ? 0 : ry;
+          const rotX = cur ? 0 : rx;
           const sx = perspectiveSquishX(MODE, rotY);
           const sy = Math.max(0.35, Math.abs(Math.cos(rotX)));
-          // 暮光压扁保底后剪切同步减半，免字斜成细线。
-          const shear = MODE === 2 ? 0.5 : 1;
-          ctx.save();
-          ctx.translate(drawX, drawY);
-          ctx.transform(sx, Math.sin(rotY) * 0.22 * shear, -Math.sin(rotY) * 0.10 * shear, sy, 0, 0);
-          ctx.font = `600 ${size.toFixed(1)}px ${o.fontFamily ?? "'Noto Serif SC','Songti SC','SimSun',serif"}`;
-          ctx.globalAlpha = clamp(a);
-          ctx.fillStyle = cur ? accent : p.palette.body;
-          ctx.fillText(it.ch, 0, 0);
-          ctx.restore();
+          allItems.push({
+            ch: cell.ch, slot, cur, on,
+            x: pp.x, y: pp.y, z, ry, rx,
+            // 真实半宽：测宽 em × 字号 × 压扁，再留 8% 呼吸。
+            halfW: widthEm * size * sx * 0.54,
+            halfH: size * sy * 0.58,
+            weight: cur ? 0 : slot === 1 ? 1 : 2.2,
+            size, alpha: a, accent, widthEm,
+          });
         });
-        ctx.globalAlpha = 1;
       });
 
+      // 重叠分离：同深度层字盒推开，当前字不动。
+      resolvePerspectiveOverlaps(allItems, {
+        pad: Math.max(4, ref * 0.012),
+        maxDisp: ref * 0.22,
+        onlyY: MODE === 0,
+      });
+      // 分离后仍压住当前句的上/下句字再压暗到 35%，
+      // 背景句不抢当前句的可读性。
+      const curItems = allItems.filter((it) => it.slot === 1);
+      for (const it of allItems) {
+        if (it.slot === 1) continue;
+        const pressed = curItems.some((c) => Math.abs(c.z - it.z) <= 240
+          && Math.abs(c.x - it.x) < c.halfW + it.halfW
+          && Math.abs(c.y - it.y) < c.halfH + it.halfH);
+        if (pressed) it.alpha *= 0.35;
+      }
+
+      allItems.sort((a, b) => b.z - a.z); // 远先画，近遮挡远
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const safeTop = Math.max(0, o.safeTopPx ?? 0);
+      const safeBottom = Math.max(0, o.safeBottomPx ?? 0);
+      const safeLeft = Math.max(0, o.safeLeftPx ?? 0);
+      const safeRight = Math.max(0, o.safeRightPx ?? 0);
+      allItems.forEach((it) => {
+        const size = it.size;
+        const halfW = it.halfW;
+        const halfH = it.halfH;
+        // 安全边距：扣字半宽/半高软限位，字不被上下左右
+        // 挤出画面。深空掠影横向是唱过飞出镜头两侧的
+        // 设计动作，不拦 x，只保 y。保留区（译文/落款）
+        // 再硬钳一层，字不进底部文字区。
+        let drawX = MODE === 0 ? it.x
+          : softLimit(it.x, W / 2, W / 2 - halfW - 6);
+        let drawY = softLimit(it.y, H / 2, H / 2 - halfH - 6);
+        if (MODE !== 0 && (safeLeft > 0 || safeRight > 0)) {
+          drawX = Math.min(W - safeRight - halfW, Math.max(safeLeft + halfW, drawX));
+        }
+        if (safeTop > 0 || safeBottom > 0) {
+          drawY = Math.min(H - safeBottom - halfH, Math.max(safeTop + halfH, drawY));
+        }
+        // 朝向压扁+剪切（原画 drawChar）；当前字转正。
+        const rotY = it.cur ? 0 : it.ry;
+        const rotX = it.cur ? 0 : it.rx;
+        const sx = perspectiveSquishX(MODE, rotY);
+        const sy = Math.max(0.35, Math.abs(Math.cos(rotX)));
+        // 暮光压扁保底后剪切同步减半，免字斜成细线。
+        const shear = MODE === 2 ? 0.5 : 1;
+        ctx.save();
+        ctx.translate(drawX, drawY);
+        ctx.transform(sx, Math.sin(rotY) * 0.22 * shear, -Math.sin(rotY) * 0.10 * shear, sy, 0, 0);
+        ctx.font = `600 ${size.toFixed(1)}px ${fontFamily}`;
+        const spacing = (ctx as { letterSpacing?: string }).letterSpacing;
+        if (spacing !== undefined) {
+          (ctx as { letterSpacing?: string }).letterSpacing = `${spacingEm * size}px`;
+        }
+        ctx.globalAlpha = clamp(it.alpha);
+        ctx.fillStyle = it.cur ? it.accent : p.palette.body;
+        ctx.fillText(it.ch, 0, 0);
+        ctx.restore();
+      });
+      ctx.globalAlpha = 1;
 }

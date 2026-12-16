@@ -18,7 +18,7 @@ import FullscreenDecor from './FullscreenDecor';
 import FullscreenNewLayout from './FullscreenNewLayouts';
 import LayoutPreview from './LayoutPreview';
 import {
-  EXPORT_DURATIONS, LyricVideoRenderer, exportLayoutNote, exportVideoFilename,
+  EXPORT_DURATIONS, LyricVideoRenderer, exportLayoutNote, exportOpacityNote, exportVideoFilename,
   exportVideoSize, planClimaxExportClip, recordLyricVideo,
 } from '../lib/exportVideo';
 import type { ExportAspect, ExportDuration, ExportStartMode } from '../lib/exportVideo';
@@ -1613,6 +1613,24 @@ export default function FullscreenPlayer() {
           bgNote = '背景图没带上（加载失败），已用版式渐变底；';
         }
       }
+      // 版式内封面（黑胶中心/封面列）与背景图分开：
+      // 自定义背景时背景用自定义图，封面仍要另加载，
+      // 否则岁月留声/侧倾等版式导出只剩占位 ♪。
+      let coverImage: CanvasImageSource | null =
+        !customBg && !plainBg ? bgImage : null;
+      if (!coverImage && coverSrc) {
+        try {
+          coverImage = await new Promise<HTMLImageElement>((resolve, reject) => {
+            const img = new Image();
+            img.crossOrigin = 'anonymous';
+            img.onload = () => resolve(img);
+            img.onerror = () => reject(new Error('封面加载失败'));
+            img.src = coverSrc;
+          });
+        } catch {
+          coverImage = null; // 版式内退占位 ♪，同全屏无封面
+        }
+      }
       const size = exportVideoSize(exportAspect);
       const canvas = document.createElement('canvas');
       const renderer = new LyricVideoRenderer(canvas, {
@@ -1623,15 +1641,29 @@ export default function FullscreenPlayer() {
         lines,
         getTimeMs: () => effectiveLyricTimeMs(p.getMediaTimeMs(), p.lyricTimeOffsetMs),
         bodyColor: palette.body,
-        accentColor: palette.accent,
+        // 合唱分色跟当前句声部，同全屏 paletteFor。
+        accentColor: paletteFor(activeIdx, lines[activeIdx]).accent,
+        nextColor: duetColorOf(activeIdx + 1, lines[activeIdx + 1]),
         watermark: p.fullscreenWatermark,
         fontFamily: dlFontFamily(p.fullscreenLyricStyle.font),
         showTranslation: p.fullscreenLyricTranslation,
         showRoma: p.fullscreenLyricRoma,
         title: song.name,
         artist: song.artist,
-        bgImage,
-        bgOpacity: p.fullscreenOpacity / 100,
+        album: albumName,
+        // 背景口径同全屏：自定义替代渐变、封面模糊叠
+        // 渐变、定版深底不叠封面。透明度是透桌面程度，
+        // 不再误当图片 alpha（完成提示明说）。
+        bgKind: customBg && bgImage ? 'custom'
+          : !plainBg && bgImage ? 'cover' : 'none',
+        customBgImage: customBg ? bgImage : null,
+        coverImage,
+        coverColors: colors,
+        fontScale: p.fullscreenLyricFontScale / 100,
+        letterSpacingEm: p.fullscreenLyricStyle.letterSpacing / 100,
+        translationSizePx: p.fullscreenLyricTranslationFontSize,
+        playing: true, // 上面已确认播起来才走到这里
+        reduceMotion: p.reduceMotion,
       });
       // 高潮片段：画面备好后再 seek 到段首（扣歌词偏移，
       // 与点行跳转同口径），等播放位置跟上才开录；3 秒
@@ -1667,7 +1699,7 @@ export default function FullscreenPlayer() {
       );
       setExportState({
         status: 'idle', frac: 0,
-        msg: `已保存：${saved.path}（${clipPlan ? `高潮片段 ${formatDuration(clipPlan.startSec)} 起录 ${clipPlan.durationSec} 秒，${clipPlan.note}；` : ''}${exportLayoutNote(layout)}${result.hasAudio ? '，带音频' : '，没抓到音频轨，只有画面'}${bgNote ? `；${bgNote}` : ''}）`,
+        msg: `已保存：${saved.path}（${clipPlan ? `高潮片段 ${formatDuration(clipPlan.startSec)} 起录 ${clipPlan.durationSec} 秒，${clipPlan.note}；` : ''}${exportLayoutNote(layout)}${result.hasAudio ? '，带音频' : '，没抓到音频轨，只有画面'}${bgNote ? `；${bgNote}` : ''}${exportOpacityNote(p.fullscreenOpacity) ? `；${exportOpacityNote(p.fullscreenOpacity)}` : ''}）`,
       });
     } catch (e) {
       setExportState({

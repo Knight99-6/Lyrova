@@ -12,7 +12,8 @@ import type { Song } from '../lib/types';
 // （播放栏向上弹、全屏顶栏向下弹），条目样式共用 pb-queue-*。
 // 不感兴趣都加上（captain 2026-12-13 定）：每首后面都有，
 // 点了记黑名单并移出队列（当前歌跳下一首），面板不关，
-// 不误触发点歌跳转。
+// 不误触发点歌跳转。另有普通移除 ✕（captain 2026-12-16
+// 要）：只把这一份移出播放列表，不拉黑、不影响收藏歌单。
 export default function QueuePanel({ queue, index, onPick, onClose, onSimilar, panelClassName, overlayClassName }: {
   queue: Song[];
   index: number;
@@ -159,6 +160,14 @@ export default function QueuePanel({ queue, index, onPick, onClose, onSimilar, p
               onClick={(e) => { e.stopPropagation(); void p.toggleFavorite(s); }}
             >
               {p.favorites.has(s.id) ? '♥' : '♡'}
+            </button>
+            <button
+              className="icon-btn sm pb-queue-remove"
+              title={`从播放列表移除「${s.name}」（只移出队列，不拉黑）`}
+              aria-label={`从播放列表移除「${s.name}」`}
+              onClick={(e) => { e.stopPropagation(); p.removeQueueAt(i); }}
+            >
+              ✕
             </button>
           </div>
         ))}

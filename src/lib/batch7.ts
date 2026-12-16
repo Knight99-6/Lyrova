@@ -51,6 +51,24 @@ export function moveQueueItem<T>(queue: readonly T[], index: number, from: numbe
   return { queue: out, index: nextIndex };
 }
 
+// 播放列表移除一首：只删 removeAt 这一份（队列里同 id
+// 重复出现也只删点中的那份，不连坐）。删当前歌之前的，
+// 当前 index 前移跟住正在播的歌；删当前歌本身，index 落
+// 到顶上来的下一首，删的是最后一首则回第一首；删空
+// index=-1。removedCurrent 告诉调用方要不要接播/停住。
+export function removeQueueItem<T>(queue: readonly T[], index: number, removeAt: number): {
+  queue: T[]; index: number; removedCurrent: boolean;
+} {
+  if (removeAt < 0 || removeAt >= queue.length) {
+    return { queue: [...queue], index, removedCurrent: false };
+  }
+  const out = queue.filter((_, i) => i !== removeAt);
+  if (out.length === 0) return { queue: out, index: -1, removedCurrent: removeAt === index };
+  if (removeAt < index) return { queue: out, index: index - 1, removedCurrent: false };
+  if (removeAt > index) return { queue: out, index, removedCurrent: false };
+  return { queue: out, index: removeAt < out.length ? removeAt : 0, removedCurrent: true };
+}
+
 // 全屏鼠标静止 3 秒藏光标（captain 2026-12-15 定）；只藏
 // 光标不藏组件，组件仍手动隐藏。菜单开着时不藏，免得找不着。
 export const FS_CURSOR_HIDE_MS = 3000;

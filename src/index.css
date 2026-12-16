@@ -2021,6 +2021,10 @@ a { color: #8ab4ff; }
 .pb-queue-item.dragging { opacity: .45; }
 .pb-queue-item.drop-target.drop-before { box-shadow: inset 0 2px 0 var(--fs-accent, #4da3ff); }
 .pb-queue-item.drop-target.drop-after { box-shadow: inset 0 -2px 0 var(--fs-accent, #4da3ff); }
+/* 播放列表移除 ✕：常驻可见（不靠悬停才出现），悬停转红
+   提醒是移除动作；与「不感兴趣」分开，点了只移出队列。 */
+.pb-queue-remove { flex-shrink: 0; opacity: .65; }
+.pb-queue-remove:hover { opacity: 1; color: #ff9d9d; background: rgba(255,120,120,.14); }
 /* 全屏鼠标静止藏光标：只藏光标，组件不自动隐藏 */
 .fullscreen.fs-cursor-hidden, .fullscreen.fs-cursor-hidden * { cursor: none !important; }
 

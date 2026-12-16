@@ -81,10 +81,14 @@ check(exp.pickExportMime(() => false) === '', '都不支持回空如实报错');
 check(exp.exportExtForMime('video/mp4') === 'mp4' && exp.exportExtForMime('video/webm') === 'webm', '扩展名跟编码');
 check(exp.exportVideoFilename('歌手/甲', '歌:名', 'webm') === '歌手 甲 - 歌 名 歌词视频.webm', '文件名清洗非法字符');
 check(exp.exportLayoutNote('rainpoem').includes('当前版式'), '新版式按原样重绘说明');
-check(exp.exportLayoutNote('vinyl').includes('降级'), '旧版式降级明说');
+check(exp.exportLayoutNote('vinyl').includes('当前版式'), '旧版式导出真绘制不降级');
+for (const id of ['ambience','bigline','petals','vinyl','vertical','karaoke','minimal','wordsea','lightriver','bubble','tilt','tiltmirror','scatter','starletter','rainpoem','fallflower','neonblinds','prism','shadowduet']) check(exp.exportLayoutNote(id).includes('当前版式'), `版式${id}导出真绘制不降级`);
 for (const id of ['deepspace','starcluster','twilightrise','tidedust']) check(exp.exportLayoutNote(id).includes('当前版式'), `透视${id}导出真绘制不降级`);
 check(readFileSync('src/lib/exportVideo.ts','utf8').includes('drawPerspectiveScene'), '导出走透视共用真绘制');
 check(readFileSync('src/lib/exportVideo.ts','utf8').includes('new DecorRenderer(opts.decor, opts.decorScale)'), '导出带装饰真版共用绘制');
+check(readFileSync('src/lib/exportVideo.ts','utf8').includes('drawExportOldLayout'), '导出旧十三版真绘制接线');
+check(readFileSync('src/lib/exportVideo.ts','utf8').includes('drawExportNewLayout'), '导出新六版真绘制接线');
+check(!readFileSync('src/lib/exportVideo.ts','utf8').includes('bgOpacity: p.fullscreenOpacity'), '导出不再把透桌面透明度当图片 alpha');
 
 // 导出选片段：15/30 秒两档 + 从高潮段开始录的计划口径。
 check(exp.EXPORT_DURATIONS.join(',') === '15,30', '导出时长 15/30 秒两档');

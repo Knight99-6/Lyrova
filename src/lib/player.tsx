@@ -21,7 +21,7 @@ import { DL_DEFAULT_STYLE, DL_VARIANT_DEFAULT_COLORS, FS_LYRIC_DEFAULT_STYLE, dl
 import type { DesktopLyricStyle, DlVariant, FsLyricStyle } from './desktopLyricStyle';
 import { FS_DEFAULT_LAYOUT, FS_FONT_SCALE_DEFAULT, FS_OPACITY_DEFAULT, normalizeFsDecors, serializeFsDecors, normalizeFsFontScale, normalizeFsLayout, clampFsLyricOffset, normalizeFsLyricOffset, normalizeFsOpacity, normalizeFsSpectrum, FS_WATERMARK_DEFAULT, normalizeFsWatermark, normalizeFsDecorDensity, cycleFsLayout, fsDisplayColors, fsLayoutLabel } from './fullscreenLayout';
 import { recommendLayout } from './layoutRecommend';
-import { moveQueueItem } from './batch7';
+import { moveQueueItem, removeQueueItem } from './batch7';
 import { insertPlayNext, sameSongIdentity } from './playNext';
 import { taskbarTitle } from './taskbarTitle';
 import { LYRIC_ANIM_DEFAULT, normalizeLyricAnim } from './lyricAnim';
@@ -87,6 +87,7 @@ interface PlayerState {
 type Action =
   | { type: 'SET_QUEUE'; queue: Song[]; index: number }
   | { type: 'SET_CURRENT'; song: Song }
+  | { type: 'CLEAR_CURRENT' }
   | { type: 'SET_PLAYING'; playing: boolean }
   | { type: 'SET_LOADING'; loading: boolean }
   | { type: 'SET_BUFFERING'; buffering: boolean }
@@ -116,6 +117,7 @@ function reducer(s: PlayerState, a: Action): PlayerState {
   switch (a.type) {
     case 'SET_QUEUE': return { ...s, queue: a.queue, index: a.index };
     case 'SET_CURRENT': return { ...s, current: a.song, currentTime: 0, duration: 0, error: null, lyric: null, buffering: false, sourcePlatform: '', sourceKind: '' };
+    case 'CLEAR_CURRENT': return { ...s, current: null, currentTime: 0, duration: 0, error: null, lyric: null, lyricLoading: false, buffering: false, sourcePlatform: '', sourceKind: '' };
     case 'SET_PLAYING': return { ...s, playing: a.playing };
     case 'SET_LOADING': return { ...s, loading: a.loading };
     case 'SET_BUFFERING': return s.buffering === a.buffering ? s : { ...s, buffering: a.buffering };
@@ -285,6 +287,7 @@ interface PlayerApi extends PlayerState {
   // false=选的就是当前歌，没做任何事。
   playNext: (song: Song) => boolean;
   removeFromQueue: (songId: string) => void; // 不感兴趣：移出队列，当前歌则跳下一首
+  removeQueueAt: (index: number) => void; // 播放列表移除这一份（不拉黑、不影响同 id 其它份）
   reorderQueue: (from: number, to: number) => void; // 拖拽排序，当前歌跟着走
 }
 
@@ -2392,6 +2395,68 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     void playSong(nextSong, filtered, { source: s.queueSource });
   }, [invalidatePreload, playSong, cancelAutoSkip]);
 
+  // 播放列表移除歌曲（captain 2026-12-16 要）：与「不感兴趣」
+  // 分开——只把点中的这一份移出队列，不记黑名单、不影响
+  // 收藏/歌单，同 id 在队列里还有一份也不连坐。非当前歌
+  // 只删项不打断播放（当前 index 跟住正在播的歌）；当前歌
+  // 被移时，正在播/加载中就接播顶上来的下一首（删最后一
+  // 首回第一首），暂停时只选中下一首不擅自出声；删空停
+  // 干净并清重启恢复存档，免得重启把删掉的歌又放回来。
+  const removeQueueAt = useCallback((removeAt: number) => {
+    settleFade();
+    const s = stateRef.current;
+    const result = removeQueueItem(s.queue, s.index, removeAt);
+    if (result.queue.length === s.queue.length) return;
+    // 下一首可能变（删的正是预载/锁定那首，或位置全移了），
+    // 预载作废重新判定；锁定按歌身份校验，删掉锁定歌时
+    // pinnedNextIndex 自然对不上，不用连带清掉无关锁定。
+    invalidatePreload();
+    if (!result.removedCurrent) {
+      targetIndexRef.current = result.index;
+      dispatch({ type: 'SET_QUEUE', queue: result.queue, index: result.index });
+      return;
+    }
+    if (result.queue.length === 0) {
+      songSeqRef.current++;
+      playbackSeqRef.current++;
+      cancelRetry();
+      cancelAutoSkip();
+      playbackIntentRef.current = false;
+      pendingSeekRef.current = 0;
+      pinnedNextRef.current = null;
+      if (audioRef.current) resetDeck(audioRef.current);
+      if (standbyRef.current) resetDeck(standbyRef.current);
+      targetIndexRef.current = null;
+      dispatch({ type: 'SET_QUEUE', queue: [], index: -1 });
+      dispatch({ type: 'SET_QUEUE_SOURCE', source: '' });
+      dispatch({ type: 'CLEAR_CURRENT' });
+      dispatch({ type: 'SET_PLAYING', playing: false });
+      dispatch({ type: 'SET_LOADING', loading: false });
+      if (settingsLoadedRef.current) {
+        void api.saveSettings({ playback_state: '' }).catch(() => undefined);
+      }
+      return;
+    }
+    const nextSong = result.queue[result.index];
+    if (s.playing || s.loading || playbackIntentRef.current) {
+      void playSong(nextSong, result.queue, { source: s.queueSource, index: result.index });
+      return;
+    }
+    // 暂停时移除当前歌：选中下一首、歌词与歌曲记忆套好，
+    // 等 captain 按播放，不自己出声。旧歌的异步取链/记忆
+    // 用序号作废，免得回来盖掉新选中的歌。
+    songSeqRef.current++;
+    playbackSeqRef.current++;
+    pendingSeekRef.current = 0;
+    targetIndexRef.current = result.index;
+    dispatch({ type: 'SET_QUEUE', queue: result.queue, index: result.index });
+    switchImmediately(nextSong);
+    dispatch({ type: 'SET_PLAYING', playing: false });
+    dispatch({ type: 'SET_LOADING', loading: false });
+    void loadLyric(nextSong);
+    void prepareSongMemory(nextSong);
+  }, [settleFade, invalidatePreload, cancelRetry, cancelAutoSkip, playSong, switchImmediately, loadLyric, prepareSongMemory]);
+
   // 队列拖拽排序（captain 2026-12-15 定）：只换顺序不切歌，
   // 当前歌 index 跟着歌走；下一首可能变，作废预载重新判定，
   // 淡变进行中不许拖（新旧 deck 已定，拖了会串）。
@@ -3374,8 +3439,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     audioOutputLabel,
     focus, focusRemaining, startFocusTimer, pauseFocusTimer,
     resumeFocusTimer, cancelFocusTimer, dismissFocusDone,
-    appendQueue, removeFromQueue, reorderQueue, playNext,
-  }), [state, playSong, playAt, togglePlay, next, prev, seek, getMediaTimeMs, setVolume, toggleMute, cycleRepeat, toggleShuffle, changeQuality, toggleFavorite, desktopLyric, desktopLyricPending, setDesktopLyric, desktopLyricStyle, setDesktopLyricStyle, desktopLyricLocked, setDesktopLyricLocked, desktopLyricTranslation, setDesktopLyricTranslation, desktopLyricRoma, setDesktopLyricRoma, fullscreenLyricStyle, setFullscreenLyricStyle, customFonts, importCustomFont, deleteCustomFont, fullscreenLyricTranslation, setFullscreenLyricTranslation, fullscreenLyricTranslationFontSize, setFullscreenLyricTranslationFontSize, fullscreenLyricFontScale, setFullscreenLyricFontScale, fullscreenLyricRoma, setFullscreenLyricRoma, fullscreenLayout, setFullscreenLayout, fullscreenSpectrum, setFullscreenSpectrum, fullscreenOpacity, setFullscreenOpacity, windowFullscreen, toggleWindowFullscreen, fullscreenDecor, setFullscreenDecor, fullscreenDecorDensity, setFullscreenDecorDensity, fullscreenWatermark, setFullscreenWatermark, customPresets, applyFullscreenPreset, saveCurrentAsPreset, deleteFullscreenPreset, getExportAudioStream, fullscreenLyricOffset, setFullscreenLyricOffset, songMemory, setSongMemory, globalMode, setGlobalMode, autoRecommendLayout, setAutoRecommendLayout, dlSyncFsColor, setDlSyncFsColor, lyricAnim, setLyricAnim, layoutNotice, dismissLayoutNotice, appTheme, setAppTheme, appThemeBgType, appThemeBgName, appThemeBgTick, refreshAppThemeBg, appThemeBgShade, setAppThemeBgShade, fullscreenBgEnabled, setFullscreenBgEnabled, fullscreenBgType, fullscreenBgName, fullscreenBgTick, fullscreenBgFile, uploadFullscreenBg, clearFullscreenBg, setFullscreen, eqPreset, eqGains, setEqualizer, sleep, sleepRemaining, setSleepTimer, crossfadeSeconds, setCrossfadeSeconds, miniPlayer, setMiniPlayer, fullscreenWheelAction, setFullscreenWheelAction, duetMode, setDuetMode, lyricTimeOffsetMs, setLyricTimeOffsetMs, qualityNetworkAuto, setQualityNetworkAuto, layoutFavorites, toggleLayoutFavorite, layoutRecent, multiLyric, multiLyricPending, setMultiLyric, multiMonitorIndex, setMultiMonitorIndex, fullscreenPinyin, setFullscreenPinyin, reduceMotion, setReduceMotion, resumeHint, dismissResumeHint, continueResume, audioOutputLabel, focus, focusRemaining, startFocusTimer, pauseFocusTimer, resumeFocusTimer, cancelFocusTimer, dismissFocusDone, appendQueue, removeFromQueue, reorderQueue, playNext, cancelAutoSkip]);
+    appendQueue, removeFromQueue, removeQueueAt, reorderQueue, playNext,
+  }), [state, playSong, playAt, togglePlay, next, prev, seek, getMediaTimeMs, setVolume, toggleMute, cycleRepeat, toggleShuffle, changeQuality, toggleFavorite, desktopLyric, desktopLyricPending, setDesktopLyric, desktopLyricStyle, setDesktopLyricStyle, desktopLyricLocked, setDesktopLyricLocked, desktopLyricTranslation, setDesktopLyricTranslation, desktopLyricRoma, setDesktopLyricRoma, fullscreenLyricStyle, setFullscreenLyricStyle, customFonts, importCustomFont, deleteCustomFont, fullscreenLyricTranslation, setFullscreenLyricTranslation, fullscreenLyricTranslationFontSize, setFullscreenLyricTranslationFontSize, fullscreenLyricFontScale, setFullscreenLyricFontScale, fullscreenLyricRoma, setFullscreenLyricRoma, fullscreenLayout, setFullscreenLayout, fullscreenSpectrum, setFullscreenSpectrum, fullscreenOpacity, setFullscreenOpacity, windowFullscreen, toggleWindowFullscreen, fullscreenDecor, setFullscreenDecor, fullscreenDecorDensity, setFullscreenDecorDensity, fullscreenWatermark, setFullscreenWatermark, customPresets, applyFullscreenPreset, saveCurrentAsPreset, deleteFullscreenPreset, getExportAudioStream, fullscreenLyricOffset, setFullscreenLyricOffset, songMemory, setSongMemory, globalMode, setGlobalMode, autoRecommendLayout, setAutoRecommendLayout, dlSyncFsColor, setDlSyncFsColor, lyricAnim, setLyricAnim, layoutNotice, dismissLayoutNotice, appTheme, setAppTheme, appThemeBgType, appThemeBgName, appThemeBgTick, refreshAppThemeBg, appThemeBgShade, setAppThemeBgShade, fullscreenBgEnabled, setFullscreenBgEnabled, fullscreenBgType, fullscreenBgName, fullscreenBgTick, fullscreenBgFile, uploadFullscreenBg, clearFullscreenBg, setFullscreen, eqPreset, eqGains, setEqualizer, sleep, sleepRemaining, setSleepTimer, crossfadeSeconds, setCrossfadeSeconds, miniPlayer, setMiniPlayer, fullscreenWheelAction, setFullscreenWheelAction, duetMode, setDuetMode, lyricTimeOffsetMs, setLyricTimeOffsetMs, qualityNetworkAuto, setQualityNetworkAuto, layoutFavorites, toggleLayoutFavorite, layoutRecent, multiLyric, multiLyricPending, setMultiLyric, multiMonitorIndex, setMultiMonitorIndex, fullscreenPinyin, setFullscreenPinyin, reduceMotion, setReduceMotion, resumeHint, dismissResumeHint, continueResume, audioOutputLabel, focus, focusRemaining, startFocusTimer, pauseFocusTimer, resumeFocusTimer, cancelFocusTimer, dismissFocusDone, appendQueue, removeFromQueue, removeQueueAt, reorderQueue, playNext, cancelAutoSkip]);
 
   const settingsValue = useMemo<PlayerSettingsApi>(() => ({
     desktopLyric, desktopLyricPending, setDesktopLyric, desktopLyricStyle,

@@ -17,8 +17,7 @@ import type { FsCharCell } from '../../lib/fullscreenLayout';
 //   （608 光晕定版，不常驻成团），唱过影子站正落定。
 // 逐字进度按真实时间戳连续插值（中文逐字、外文按单词），
 // 上下句淡显，译文底部小字，背景透明叠版式渐变/自定义
-// 背景/透桌面。导出视频暂降级居中逐字（exportLayoutNote
-// 如实说明），不冒充原版式。
+// 背景/透桌面。导出视频走 exportNewLayouts 真绘制。
 
 interface TrioProps {
   line?: LyricLine;

@@ -12,7 +12,7 @@ execFileSync(process.execPath, ['node_modules/typescript/bin/tsc',
   '--moduleResolution', 'bundler', '--skipLibCheck', '--ignoreConfig',
 ], { stdio: 'inherit' });
 const imp = async (f) => import(pathToFileURL(path.join(out, f)).href);
-const { sortAlbums, albumPublishTime, moveQueueItem, fsCursorShouldHide, FS_CURSOR_HIDE_MS } = await imp('batch7.js');
+const { sortAlbums, albumPublishTime, moveQueueItem, removeQueueItem, fsCursorShouldHide, FS_CURSOR_HIDE_MS } = await imp('batch7.js');
 const { pickPlaylistCovers, parsePlaylistCoverSelection, togglePlaylistCoverSelection } = await imp('playlistCover.js');
 const { dlWindowSize, parseDlStyle, dlStyleToSettings, normalizeDlStyle } = await imp('desktopLyricStyle.js');
 const { normalizeSongMemory, songMemoryFromSettings, globalConfigToSettings } = await imp('songMemory.js');
@@ -35,6 +35,15 @@ check(albumPublishTime(alb('x','2020')) === Date.UTC(2020,0,1), '纯年份可解
 check(moveQueueItem(['a','b','c','d'], 1, 3, 0).queue.join() === 'd,a,b,c' && moveQueueItem(['a','b','c','d'], 1, 3, 0).index === 2, '拖拽跨当前歌 index 跟走');
 check(moveQueueItem(['a','b','c'], 0, 0, 2).index === 2, '拖当前歌 index 跟歌');
 check(moveQueueItem(['a','b','c'], 2, 0, 1).index === 2, '拖拽不影响后面当前歌');
+check(removeQueueItem(['a','b','c','d'], 2, 0).queue.join() === 'b,c,d' && removeQueueItem(['a','b','c','d'], 2, 0).index === 1 && !removeQueueItem(['a','b','c','d'], 2, 0).removedCurrent, '移除当前歌之前的 index 跟住当前歌');
+check(removeQueueItem(['a','b','c','d'], 1, 3).index === 1 && !removeQueueItem(['a','b','c','d'], 1, 3).removedCurrent, '移除当前歌之后的不动当前歌');
+const dupA = { id: 'x' }; const dupB = { id: 'x' };
+const dupRemoved = removeQueueItem([dupA, { id: 'y' }, dupB], 0, 2);
+check(dupRemoved.queue.length === 2 && dupRemoved.queue[0] === dupA && !dupRemoved.removedCurrent, '同 id 重复只删点中的那份不连坐');
+check(removeQueueItem(['a','b','c'], 1, 1).queue.join() === 'a,c' && removeQueueItem(['a','b','c'], 1, 1).index === 1 && removeQueueItem(['a','b','c'], 1, 1).removedCurrent, '移除当前歌 index 落到下一首');
+check(removeQueueItem(['a','b','c'], 2, 2).index === 0 && removeQueueItem(['a','b','c'], 2, 2).removedCurrent, '移除最后一首当前歌回第一首');
+check(removeQueueItem(['a'], 0, 0).queue.length === 0 && removeQueueItem(['a'], 0, 0).index === -1 && removeQueueItem(['a'], 0, 0).removedCurrent, '移除删空 index=-1');
+check(removeQueueItem(['a','b'], 1, 9).queue.length === 2 && removeQueueItem(['a','b'], 1, -1).index === 1, '移除越界不动队列');
 check(FS_CURSOR_HIDE_MS === 3000 && fsCursorShouldHide(0, 3000, false) && !fsCursorShouldHide(0, 2999, false) && !fsCursorShouldHide(0, 9999, true), '鼠标静止3秒藏菜单开不藏');
 check(normalizeDlStyle({}).multiLine === false, '桌面多行默认关');
 check(parseDlStyle({ desktop_lyric_multi_line: '1' }).multiLine === true, '桌面多行读设置');
@@ -53,6 +62,8 @@ const fsx = fs.readFileSync('src/components/FullscreenPlayer.tsx', 'utf8');
 const dl = fs.readFileSync('src/components/DesktopLyric.tsx', 'utf8');
 const player = fs.readFileSync('src/lib/player.tsx', 'utf8');
 check(views.includes('拼图封面选四首') && views.includes('sortAlbums(albums, albumSort)'), '拼图自选+歌手排序接线');
+check(queue.includes('pb-queue-remove') && queue.includes('p.removeQueueAt(i)') && queue.includes('从播放列表移除'), '播放列表移除按钮接线（面板不关、不误触发点歌）');
+check(player.includes('removeQueueAt') && player.includes('removeQueueItem(s.queue, s.index, removeAt)') && player.includes("playback_state: ''"), '移除逻辑在 player：按位置删、删空清恢复存档');
 check(queue.includes('reorderQueue') && queue.includes('onPointerDown') && queue.includes('data-queue-index') && !queue.includes('onDragStart'), '队列拖拽 pointer 接线（不用 HTML5 draggable，Tauri 会吞）');
 check(fsx.includes('fs-cursor-hidden') && fsx.includes('wakeCursor'), '全屏藏光标接线');
 check(dl.includes('contextPrev') && dl.includes('contextNext'), '桌面多行接线');

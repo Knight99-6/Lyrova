@@ -15,7 +15,7 @@ execFileSync(process.execPath, ['node_modules/typescript/bin/tsc',
   '--ignoreConfig',
 ], { stdio: 'inherit' });
 
-const { normalizeSongMemory, songMemoryFromSettings, SONG_MEMORY_DEFAULT, withDefaultLayoutDecor, perSongMemoryActive, globalConfigToSettings } =
+const { normalizeSongMemory, songMemoryFromSettings, SONG_MEMORY_DEFAULT, withDefaultLayoutDecor, withoutSharedImageBg, perSongMemoryActive, globalConfigToSettings } =
   await import(pathToFileURL(path.join(os.tmpdir(), 'song-memory-out', 'songMemory.js')).href);
 
 let failures = 0;
@@ -64,6 +64,18 @@ check(ndPink.dlVariant === 'v-ice' && ndPink.dlColor === '#ffffff' && ndPink.dlH
   && !ndPink.dlColorCustom && !ndPink.dlHighlightCustom, '无记忆新歌桌面清粉色、正文白高亮样式色、样式不换');
 check(withDefaultLayoutDecor(normalizeSongMemory({ lyricTimeOffsetMs: 800 })).lyricTimeOffsetMs === 0,
   '歌词偏移按歌记：无记忆新歌偏移归零不带上一首');
+// captain 2026-12-16 实报每首歌背景同一张：无记忆新歌清背景四字段。
+check(!nd.fsBgEnabled && nd.fsBgType === '' && nd.fsBgName === '' && nd.fsBgFile === '',
+  '无记忆新歌清全屏背景不继承全局/上一首');
+// 已记旧快照烘进的共用图片背景（fsBgFile 空）按歌套用时清掉，
+// 专属文件图片保留，全局拼装不走清理照常保留。
+const sharedImg = normalizeSongMemory({ fsBgEnabled: true, fsBgType: 'image', fsBgName: 'x.png', fsBgFile: '' });
+const cleanedShared = withoutSharedImageBg(sharedImg);
+check(!cleanedShared.fsBgEnabled && cleanedShared.fsBgType === '' && cleanedShared.fsBgFile === '',
+  '已记共用图片背景清掉不串歌');
+const ownImg = normalizeSongMemory({ fsBgEnabled: true, fsBgType: 'image', fsBgName: 'x.png', fsBgFile: 'fullscreen-background-ABC123' });
+check(withoutSharedImageBg(ownImg).fsBgFile === 'fullscreen-background-ABC123'
+  && withoutSharedImageBg(ownImg).fsBgEnabled, '按歌专属图片背景保留');
 check(normalizeSongMemory({ lyricTimeOffsetMs: 800 }).lyricTimeOffsetMs === 800,
   '已记歌曲偏移保留');
 check(Array.isArray(bad.decor) && bad.decor.length === 0, '非法装饰回素心空集');
@@ -109,6 +121,8 @@ check(globalConfigToSettings(cfg).fullscreen_bg_file === 'fullscreen-background-
 // 集成断言：开关入口、切歌套用、最小化按钮与权限。
 const player = readFileSync('src/lib/player.tsx', 'utf8');
 check(player.includes('prepareSongMemory') && player.includes('recordCovered'), '切歌套用+调整分流在 player');
+check(player.includes('withoutSharedImageBg(normalizeSongMemory(res.config))'), '切歌/预载已记配置清共用图片背景');
+check(player.includes('if (perSong && !r.file)'), '按歌上传无专属文件不记入歌曲');
 check(player.includes("st.song_memory !== '0'"), '歌曲记忆默认开');
 const fs = readFileSync('src/components/FullscreenPlayer.tsx', 'utf8');
 check(fs.includes('歌曲记忆') && fs.includes('p.setSongMemory'), '全屏顶栏歌曲记忆开关');

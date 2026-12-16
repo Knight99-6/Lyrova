@@ -14,7 +14,7 @@ import { platformDisplayName } from './sourcePlatform';
 import { crossfadeGains, effectiveFadeSeconds, fadeDurationSeconds, nextAutoIndex, normalizeCrossfadeSeconds, retryDelayMs, shouldPreload, shouldRetryPlayback } from './crossfade';
 import { applyNetworkQuality, currentNetworkInfo, normalizeQuality } from './quality';
 import { parseVolumeSettings, volumeSettingsPatch } from './volume';
-import { SONG_MEMORY_DEFAULT, normalizeSongMemory, songMemoryFromSettings, withDefaultLayoutDecor, perSongMemoryActive, globalConfigToSettings } from './songMemory';
+import { SONG_MEMORY_DEFAULT, normalizeSongMemory, songMemoryFromSettings, withDefaultLayoutDecor, withoutSharedImageBg, perSongMemoryActive, globalConfigToSettings } from './songMemory';
 import type { SongMemoryConfig } from './songMemory';
 import { EQ_FREQUENCIES, isFlatGains, normalizeGains, parseEqGains } from './equalizer';
 import { DL_DEFAULT_STYLE, DL_VARIANT_DEFAULT_COLORS, FS_LYRIC_DEFAULT_STYLE, dlFontFamily, dlStyleToSettings, fsLyricStyleToSettings, mergeDlStylePatch, mergeFsLyricStylePatch, parseDlStyle, parseFsLyricStyle } from './desktopLyricStyle';
@@ -851,6 +851,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const song = stateRef.current.current;
     const perSong = perSongActive() && !!song;
     const r = await api.uploadFullscreenBackground(file, perSong ? song!.id : undefined);
+    // 按歌上传必须落专属文件（图片/视频都一样），没返回文件
+    // 前缀说明存成了共用文件，宁可报错也不记进这首歌，
+    // 免得又多首共用一张背景。
+    if (perSong && !r.file) throw new Error('按歌背景没存成专属文件，已取消');
     setFullscreenBgType(r.type); setFullscreenBgName(r.name);
     setFullscreenBgFile(r.file || ''); setFullscreenBgEnabledState(true);
     setFullscreenBgTick((v) => v + 1);
@@ -938,7 +942,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       try {
         const res = await api.songMemory(song.id);
         if (seq !== songSeqRef.current) return null;
-        if (res.found) { cfg = normalizeSongMemory(res.config); found = true; }
+        if (res.found) { cfg = withoutSharedImageBg(normalizeSongMemory(res.config)); found = true; }
       } catch { /* 读不到按全局，不挡播放 */ }
     }
     if (seq !== songSeqRef.current) return null;
@@ -1944,7 +1948,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         try {
           const res = await api.songMemory(song.id);
           if (token !== preloadTokenRef.current) return;
-          if (res.found) { cfg = normalizeSongMemory(res.config); found = true; }
+          if (res.found) { cfg = withoutSharedImageBg(normalizeSongMemory(res.config)); found = true; }
         } catch { /* 读不到按全局，不挡预载 */ }
       }
       if (!found && perSongActive()) cfg = withDefaultLayoutDecor(cfg);

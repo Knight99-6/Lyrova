@@ -210,7 +210,25 @@ export function withDefaultLayoutDecor(cfg: SongMemoryConfig): SongMemoryConfig 
     // 歌词偏移按歌记（captain 2026-12-15 定）：没记过的歌
     // 从 0 开始，不带上一首/全局的偏移，调过才存进这首记忆。
     lyricTimeOffsetMs: 0,
+    // 全屏背景按歌记（captain 2026-12-16 实报每首歌背景都
+    // 是同一张）：没记过的歌不继承全局/上一首背景四字段，
+    // 只有明确给这首上传过专属文件才显示；想要所有歌同一
+    // 张走全局模式（不走这里）。
+    fsBgEnabled: false,
+    fsBgType: '',
+    fsBgName: '',
+    fsBgFile: '',
   };
+}
+
+// 已记歌曲的旧快照可能烘进了继承来的共用图片背景
+// （fsBgFile='' 指共用 fullscreen-background.png，多首共用
+// 一张、改一首全变）。按歌套用时清掉这种共用图片背景，
+// 只认这首歌专属文件（fsBgFile 非空）；下次调整存快照时
+// 清理结果一并落盘。全局模式不走这里，全局图片照常。
+export function withoutSharedImageBg(cfg: SongMemoryConfig): SongMemoryConfig {
+  if (cfg.fsBgType !== 'image' || cfg.fsBgFile) return cfg;
+  return { ...cfg, fsBgEnabled: false, fsBgType: '', fsBgName: '', fsBgFile: '' };
 }
 
 // 全局模式（captain 2026-12-15 定）：除歌曲记忆外可选全局，

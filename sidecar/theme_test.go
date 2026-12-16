@@ -96,6 +96,24 @@ func TestFullscreenBackgroundPerSongMemory(t *testing.T) {
 	if rec.Code != http.StatusOK || rec.Body.String() != "song-bg" {
 		t.Fatalf("get per-song bg: %d %q", rec.Code, rec.Body.String())
 	}
+	// 第二首歌传不同图片存独立文件，不覆盖第一首、也不落共用文件。
+	if rec := upload("/api/fullscreen/background?hash=DEF456", "b.png", "other-bg"); rec.Code != http.StatusOK {
+		t.Fatalf("second per-song upload: %d %s", rec.Code, rec.Body.String())
+	}
+	for file, want := range map[string]string{
+		"fullscreen-background-ABC123": "song-bg",
+		"fullscreen-background-DEF456": "other-bg",
+	} {
+		req = httptest.NewRequest(http.MethodGet, "/api/fullscreen/background?file="+file, nil)
+		rec = httptest.NewRecorder()
+		s.handleFullscreenBackground(rec, req)
+		if rec.Code != http.StatusOK || rec.Body.String() != want {
+			t.Fatalf("get %s: %d %q want %q", file, rec.Code, rec.Body.String(), want)
+		}
+	}
+	if _, _, ok := s.bgPath("fullscreen-background"); ok {
+		t.Fatalf("per-song image uploads should not create shared fullscreen-background file")
+	}
 	// 非法 file 拒绝
 	req = httptest.NewRequest(http.MethodGet, "/api/fullscreen/background?file=../secret", nil)
 	rec = httptest.NewRecorder()

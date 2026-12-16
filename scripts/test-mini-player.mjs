@@ -173,5 +173,37 @@ check(miniCss.includes('var(--mini-accent') && !miniCss.includes('#e88bb0') && !
 // Rust：缩进位置（中心出屏）不落盘，下次打开是整窗。
 check(mainRs.includes('mini_center_on_monitor'), 'Rust 缩进位置不记');
 
+// 桌面歌词锁定/解锁双入口（captain 2026-12-16 要，后纠正
+// 加在播放栏不是播放列表面板）：播放栏与迷你窗都能锁/解锁，
+// 都走主窗 setDesktopLyricLocked 同一状态（鼠标穿透、
+// 设置页/托盘解锁一致），迷你状态随 mini-update 同步。
+const playerBar = readFileSync('src/components/PlayerBar.tsx', 'utf8');
+const queuePanel = readFileSync('src/components/QueuePanel.tsx', 'utf8');
+check(playerBar.includes('pb-desktop-lock') && playerBar.includes('p.setDesktopLyricLocked(!p.desktopLyricLocked)'), '播放栏有桌面歌词锁定/解锁按钮');
+const fullscreen = readFileSync('src/components/FullscreenPlayer.tsx', 'utf8');
+check(fullscreen.includes('fs-desktop-lock') && fullscreen.includes('p.setDesktopLyricLocked(!p.desktopLyricLocked)'), '全屏顶栏有桌面歌词锁定/解锁按钮（captain 补充）');
+check(!queuePanel.includes('pb-queue-lock') && !queuePanel.includes('setDesktopLyricLocked'), '播放列表面板无锁定开关（captain 纠正撤掉）');
+check(mini.includes('desktopLyricLocked?: boolean') && mini.includes("control('toggle-desktop-lyric-lock')"), '迷你窗有桌面歌词锁定/解锁按钮并回发动作');
+check(player.includes('desktopLyricLocked: desktopLyricLockedRef.current'), '主窗 mini-update 推锁定态同步迷你窗');
+check(player.includes("action === 'toggle-desktop-lyric-lock'") && player.includes('setDesktopLyricLocked(!desktopLyricLockedRef.current)'), '主窗处理迷你锁定动作走同一入口');
+// 锁按钮锁定态不用高亮（captain 2026-12-16 定）：三处统一
+// 不加 active/mini-lock-active 高亮底色，只靠锁梁开合区分。
+check(!playerBar.includes("pb-desktop-lock${") && !fullscreen.includes("fs-desktop-lock${") && !mini.includes('mini-lock-active') && !miniCss.includes('.mini-lock-active'), '锁按钮三处锁定态无高亮底色');
+// 迷你桌面歌词开关（captain 2026-12-16 问迷你的开关呢）：
+// 「词」按钮回发 toggle-desktop-lyric，主窗走 setDesktopLyric
+// 同一入口（存设置/pending 防重入），开/关态随 mini-update 同步。
+check(mini.includes('desktopLyric?: boolean') && mini.includes("control('toggle-desktop-lyric')"), '迷你窗有桌面歌词开关按钮并回发动作');
+check(player.includes('desktopLyric: desktopLyricRef.current'), '主窗 mini-update 推桌面歌词开/关态同步迷你窗');
+check(player.includes("action === 'toggle-desktop-lyric'") && player.includes('setDesktopLyric(!desktopLyricRef.current)'), '主窗处理迷你开关动作走同一入口');
+
+// 强制覆盖所有窗口选项（captain 2026-12-16 问独占全屏能不能
+// 覆盖、要选项）：设置页开关默认开=现有置顶行为，Rust 定时
+// 重申 HWND_TOPMOST，关则两窗回普通层级，存设置重启恢复。
+const views = readFileSync('src/components/Views.tsx', 'utf8');
+check(views.includes('强制覆盖所有窗口') && views.includes('p.setForceTopmost(!p.forceTopmost)'), '设置页有强制覆盖开关');
+check(player.includes("invoke('set_force_topmost'") && player.includes("force_topmost: on ? '1' : '0'") && player.includes("st.force_topmost === '0'"), '前端同步 Rust 并存设置、启动恢复');
+check(mainRs.includes('HWND_TOPMOST') && mainRs.includes('SWP_NOACTIVATE') && mainRs.includes('ensure_topmost_reassert') && mainRs.includes('set_force_topmost,'), 'Rust Win32 强化置顶+定时重申+命令注册');
+check(mainRs.includes('set_always_on_top(force_topmost_enabled'), '显示两窗按开关置顶不写死 true');
+
 if (failures) { console.error(`${failures} 项失败`); process.exit(1); }
 console.log('mini-player OK');

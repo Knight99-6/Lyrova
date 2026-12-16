@@ -226,6 +226,16 @@ struct DesktopLyricState {
 
 /// 迷你播放器窗的位置（逻辑坐标）：与桌面歌词窗同理，
 /// 拖动时节流写盘，退出时再 flush 一次。
+/// 强制置顶（captain 要选项）：迷你+桌面歌词覆盖所有窗口。
+/// 默认开=现有 always-on-top；开时后台线程定时重申
+/// HWND_TOPMOST，尽量压过全屏应用（独占全屏仍可能盖过，
+/// Windows 机制，无解）；关则两窗 set_always_on_top(false)
+/// 回普通层级。前端设置表是真相源，启动经命令同步。
+struct ForceTopmostState {
+    enabled: Mutex<bool>,
+    reassert_started: Mutex<bool>,
+}
+
 struct MiniPlayerState {
     pos: Mutex<Option<(f64, f64)>>,
     // 迷你窗尺寸（逻辑坐标）：captain 拉伸改大小后记住，
@@ -1493,7 +1503,7 @@ fn desktop_lyric_log(msg: &str) {
 /// 就再 set_focus 兜底（只在不可见时抢这一次焦点），仍不可见
 /// 返回错误让前端报错，不再静默装成功。
 fn show_desktop_lyric(window: &tauri::WebviewWindow) -> Result<(), String> {
-    let _ = window.set_always_on_top(true);
+    let _ = window.set_always_on_top(force_topmost_enabled(window.app_handle()));
     window
         .show()
         .map_err(|e| format!("显示桌面歌词窗失败: {e}"))?;
@@ -1611,6 +1621,88 @@ async fn set_main_decorations(app: tauri::AppHandle, decorated: bool) -> Result<
     result
 }
 
+fn force_topmost_enabled(app: &tauri::AppHandle) -> bool {
+    app.try_state::<ForceTopmostState>()
+        .and_then(|s| s.enabled.lock().ok().map(|g| *g))
+        .unwrap_or(true)
+}
+
+/// Win32 强化置顶：SetWindowPos HWND_TOPMOST + NOACTIVATE，
+/// 不抢焦点、不动位置尺寸。独占全屏（DirectX exclusive）
+/// 仍可能盖过，属 Windows 机制，只能尽量。
+fn reassert_topmost(window: &tauri::WebviewWindow) {
+    #[cfg(windows)]
+    {
+        use windows::Win32::{
+            Foundation::HWND,
+            UI::WindowsAndMessaging::{
+                SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+            },
+        };
+        if let Ok(hwnd) = window.hwnd() {
+            unsafe {
+                let _ = SetWindowPos(
+                    HWND(hwnd.0 as *mut core::ffi::c_void),
+                    Some(HWND_TOPMOST),
+                    0, 0, 0, 0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = window;
+}
+
+/// 按当前开关应用到迷你+桌面歌词两窗（不存在的跳过，
+/// 建窗/显示时再补应用）。
+fn apply_force_topmost(app: &tauri::AppHandle) {
+    let enabled = force_topmost_enabled(app);
+    for label in [DESKTOP_LYRIC_LABEL, MINI_LABEL] {
+        if let Some(window) = app.get_webview_window(label) {
+            let _ = window.set_always_on_top(enabled);
+            if enabled && window.is_visible().unwrap_or(false) {
+                reassert_topmost(&window);
+            }
+        }
+    }
+}
+
+/// 定时重申置顶线程：只起一次，开关关时空转跳过。
+/// 全屏应用切入常把 topmost 窗压下去，800ms 重申拉回来；
+/// 不抢焦点（NOACTIVATE），对游戏输入无影响。
+fn ensure_topmost_reassert(app: &tauri::AppHandle) {
+    let Some(state) = app.try_state::<ForceTopmostState>() else { return };
+    let Ok(mut started) = state.reassert_started.lock() else { return };
+    if *started {
+        return;
+    }
+    *started = true;
+    let handle = app.clone();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_millis(800));
+        if force_topmost_enabled(&handle) {
+            apply_force_topmost(&handle);
+        }
+    });
+}
+
+/// 前端开关强制置顶。async 理由同 set_desktop_lyric。
+#[tauri::command]
+async fn set_force_topmost(app: tauri::AppHandle, enabled: bool) -> Result<(), String> {
+    if let Some(state) = app.try_state::<ForceTopmostState>() {
+        if let Ok(mut guard) = state.enabled.lock() {
+            *guard = enabled;
+        }
+    }
+    desktop_lyric_log(&format!("force_topmost: enabled={enabled}"));
+    apply_force_topmost(&app);
+    if enabled {
+        ensure_topmost_reassert(&app);
+    }
+    Ok(())
+}
+
 /// 前端开关桌面歌词锁定。async 命令，理由同 set_desktop_lyric：
 /// 窗口操作不在主线程同步执行，免得重蹈建窗死锁。
 #[tauri::command]
@@ -1681,6 +1773,12 @@ async fn set_desktop_lyric(app: tauri::AppHandle, enabled: bool) -> Result<(), S
     };
     if let Err(e) = &result {
         desktop_lyric_log(&format!("set_desktop_lyric failed: {e}"));
+    }
+    if enabled && result.is_ok() {
+        apply_force_topmost(&app);
+        if force_topmost_enabled(&app) {
+            ensure_topmost_reassert(&app);
+        }
     }
     // 显示成功后补应用锁定状态（重启恢复锁定时启动即穿透）。
     if enabled && result.is_ok() {
@@ -1837,7 +1935,7 @@ fn mini_log(msg: &str) {
 /// show() 后 is_visible 为假就 set_focus 兜一次，仍不可见
 /// 返回错误让前端报错，不静默装成功。
 fn show_mini_player(window: &tauri::WebviewWindow) -> Result<(), String> {
-    let _ = window.set_always_on_top(true);
+    let _ = window.set_always_on_top(force_topmost_enabled(window.app_handle()));
     window
         .show()
         .map_err(|e| format!("显示迷你播放器窗失败: {e}"))?;
@@ -1928,6 +2026,12 @@ async fn set_mini_player(app: tauri::AppHandle, enabled: bool) -> Result<(), Str
     };
     if let Err(e) = &result {
         mini_log(&format!("set_mini_player failed: {e}"));
+    }
+    if enabled && result.is_ok() {
+        apply_force_topmost(&app);
+        if force_topmost_enabled(&app) {
+            ensure_topmost_reassert(&app);
+        }
     }
     result
 }
@@ -2612,6 +2716,10 @@ fn main() {
             locked: Mutex::new(false),
             variant: Mutex::new("minimal".to_string()),
         })
+        .manage(ForceTopmostState {
+            enabled: Mutex::new(true),
+            reassert_started: Mutex::new(false),
+        })
         .manage(MiniPlayerState {
             pos: Mutex::new(None),
             size: Mutex::new(None),
@@ -2781,6 +2889,7 @@ fn main() {
             set_main_decorations,
             set_desktop_lyric,
             set_desktop_lyric_locked,
+            set_force_topmost,
             set_desktop_lyric_variant,
             set_mini_player,
             list_monitors,

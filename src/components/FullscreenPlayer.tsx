@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import ErrorBanner from './ErrorBanner';
+import LockIcon from './LockIcon';
 import type { CSSProperties, ReactNode } from 'react';
 import { api } from '../lib/api';
 import { extractCoverColors } from '../lib/color';
@@ -1891,6 +1892,18 @@ export default function FullscreenPlayer() {
             title={p.desktopLyricPending ? '桌面歌词：处理中…' : p.desktopLyric ? '桌面歌词：开（点击关闭）' : '桌面歌词：关（点击开启）'}
           >
             词
+          </button>
+          {/* 桌面歌词锁定/解锁（captain 2026-12-16 补充全屏也加）：
+              与播放栏/迷你/设置页/托盘同一状态同一入口，锁定后
+              歌词窗鼠标穿透；跟「词」同组常驻，不占新顶栏项。 */}
+          <button
+            className="icon-btn light sm fs-desktop-lock"
+            aria-pressed={p.desktopLyricLocked}
+            onClick={() => void p.setDesktopLyricLocked(!p.desktopLyricLocked)}
+            title={p.desktopLyricLocked ? '桌面歌词已锁定（鼠标穿透），点击解锁' : '锁定桌面歌词（鼠标穿透，不挡桌面操作）'}
+            aria-label={p.desktopLyricLocked ? '解锁桌面歌词' : '锁定桌面歌词'}
+          >
+            <LockIcon locked={p.desktopLyricLocked} size={15} />
           </button></>) },
     { id: 'queue', label: '播放列表', node: (<><span className="fs-layout-wrap">
             <button

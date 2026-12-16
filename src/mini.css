@@ -109,8 +109,8 @@ body {
 }
 
 .mini-meta {
-  /* 右上角展开/关闭按钮占位，歌名别钻到按钮底下。 */
-  padding-right: 52px;
+  /* 右上角四按钮（词/锁/展开/关闭）占位，歌名别钻到按钮底下。 */
+  padding-right: 104px;
   min-width: 0;
 }
 
@@ -252,6 +252,14 @@ body {
   width: 24px;
   height: 24px;
   color: rgba(242, 244, 248, 0.62);
+}
+.mini-lyric-btn {
+  font-size: 13px;
+  font-weight: 600;
+}
+.mini-lyric-active {
+  color: #ffffff;
+  background: color-mix(in srgb, var(--mini-accent, #7d8fd0) 45%, transparent);
 }
 
 /* 迷你播放器同 530 语言：毛玻璃光晕+圆角封面+按钮光晕。

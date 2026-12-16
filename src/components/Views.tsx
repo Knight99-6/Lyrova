@@ -2266,6 +2266,21 @@ export const SettingsView = memo(function SettingsView() {
           悬停工具条（切歌/喜欢/随机/循环/锁定）也不再出现。
           解锁在这里或托盘菜单「解锁桌面歌词」，任一处都行。
         </p>
+        <div className="setting-row">
+          <label>强制覆盖所有窗口</label>
+          <button
+            className="btn"
+            onClick={() => void p.setForceTopmost(!p.forceTopmost)}
+          >
+            {p.forceTopmost ? '已开启，点击关闭' : '已关闭，点击开启'}
+          </button>
+        </div>
+        <p className="hint">
+          开启后迷你播放器和桌面歌词强制置顶、定时重申，
+          尽量盖在所有窗口和全屏应用之上（独占全屏游戏仍可能盖过，
+          这是 Windows 机制）；关闭后恢复普通窗口层级，
+          会被其他窗口遮住。默认开启。
+        </p>
       </section>
       <section className="setting-block">
         <h2>全局快捷键</h2>

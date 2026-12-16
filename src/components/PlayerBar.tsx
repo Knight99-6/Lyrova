@@ -14,6 +14,7 @@ import ProgressBar from './ProgressBar';
 import { FocusMenu } from './Batch4';
 import { formatFocusRemaining } from '../lib/batch4';
 import ErrorBanner from './ErrorBanner';
+import LockIcon from './LockIcon';
 
 export default function PlayerBar({ onArtist, onSimilar }: {
   onArtist?: (song: Song) => void;
@@ -136,11 +137,27 @@ export default function PlayerBar({ onArtist, onSimilar }: {
     </div>
   );
 
+  // 桌面歌词锁定/解锁（captain 2026-12-16 纠正：加在播放栏，
+  // 不是播放列表面板）：紧挨「词」开关，与设置页/托盘/迷你
+  // 同一状态同一入口 setDesktopLyricLocked，锁定后歌词窗
+  // 鼠标穿透。空播放栏也常驻，桌面歌词开着时随时能锁。
+  const desktopLyricLockButton = (
+    <button
+      className="icon-btn pb-desktop-lock"
+      aria-pressed={p.desktopLyricLocked}
+      onClick={() => void p.setDesktopLyricLocked(!p.desktopLyricLocked)}
+      title={p.desktopLyricLocked ? '桌面歌词已锁定（鼠标穿透），点击解锁' : '锁定桌面歌词（鼠标穿透，不挡桌面操作）'}
+      aria-label={p.desktopLyricLocked ? '解锁桌面歌词' : '锁定桌面歌词'}
+    >
+      <LockIcon locked={p.desktopLyricLocked} />
+    </button>
+  );
+
   if (!song) {
     return (
       <footer className="playerbar empty" style={barStyle}>
         <span className="pb-empty-hint">还没有播放的歌 — 去首页或搜索一首吧</span>
-        <div className="pb-right">{focusButton}<VolumeControl volume={p.volume} setVolume={p.setVolume} toggleMute={p.toggleMute} />{qualityButton}</div>
+        <div className="pb-right">{desktopLyricLockButton}{focusButton}<VolumeControl volume={p.volume} setVolume={p.setVolume} toggleMute={p.toggleMute} />{qualityButton}</div>
       </footer>
     );
   }
@@ -260,6 +277,7 @@ export default function PlayerBar({ onArtist, onSimilar }: {
         >
           词
         </button>
+        {desktopLyricLockButton}
         <button
           className={`icon-btn ${p.miniPlayer ? 'active' : ''}`}
           onClick={() => void p.setMiniPlayer(!p.miniPlayer)}

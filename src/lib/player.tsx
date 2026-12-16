@@ -163,6 +163,8 @@ interface PlayerApi extends PlayerState {
   setDesktopLyricStyle: (patch: Partial<DesktopLyricStyle>) => void;
   desktopLyricLocked: boolean;
   setDesktopLyricLocked: (locked: boolean) => Promise<void>;
+  forceTopmost: boolean;
+  setForceTopmost: (on: boolean) => Promise<void>;
   // 桌面/全屏歌词设置分开（captain 定）：翻译/罗马音各一套。
   desktopLyricTranslation: boolean;
   setDesktopLyricTranslation: (on: boolean) => void;
@@ -338,6 +340,7 @@ const PlayerContext = createContext<PlayerApi | null>(null);
 export type PlayerSettingsApi = Pick<PlayerApi,
   'desktopLyric' | 'desktopLyricPending' | 'setDesktopLyric' | 'desktopLyricStyle'
   | 'setDesktopLyricStyle' | 'desktopLyricLocked' | 'setDesktopLyricLocked'
+  | 'forceTopmost' | 'setForceTopmost'
   | 'desktopLyricTranslation' | 'setDesktopLyricTranslation' | 'desktopLyricRoma'
   | 'setDesktopLyricRoma' | 'fullscreenLyricStyle' | 'setFullscreenLyricStyle'
   | 'fullscreenLyricTranslation' | 'setFullscreenLyricTranslation'
@@ -374,6 +377,9 @@ export function usePlayer(): PlayerApi {
 export function PlayerProvider({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(reducer, initialState);
   const [desktopLyric, setDesktopLyricState] = useState(false);
+  // 迷你窗 mini-control 回调里读最新开/关态（闭包里的
+  // desktopLyric 会过期），与 desktopLyricLockedRef 同理。
+  const desktopLyricRef = useRef(false);
   const [desktopLyricPending, setDesktopLyricPending] = useState(false);
   const desktopLyricPendingRef = useRef(false);
   // 桌面歌词自定义样式：默认与写死外观一致，存设置表重启恢复，
@@ -386,6 +392,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   // 开关或托盘「解锁桌面歌词」，防锁死。
   const [desktopLyricLocked, setDesktopLyricLockedState] = useState(false);
   const desktopLyricLockedRef = useRef(false);
+  // 强制置顶（迷你+桌面歌词覆盖所有窗口）：默认开=现有 always-on-top 行为，
+  // 开时 Rust 定时重申 HWND_TOPMOST 尽量压过全屏应用；关则普通窗口层级。
+  const [forceTopmost, setForceTopmostState] = useState(true);
+  const forceTopmostRef = useRef(true);
   // 歌词附属行开关：默认开翻译、关罗马音（翻译是主要诉求，
   // 罗马音占屏且多数歌用不上），存 sidecar 设置表重启恢复。
   const [desktopLyricTranslation, setDesktopLyricTranslationState] = useState(true);
@@ -1013,6 +1023,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
             }),
           ]);
         } catch (e) {
+          desktopLyricRef.current = false;
           setDesktopLyricState(false);
           void api.saveSettings({ desktop_lyric: '0' }).catch(() => undefined);
           dispatch({
@@ -1022,6 +1033,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           return;
         }
       }
+      desktopLyricRef.current = on;
       setDesktopLyricState(on);
       void api.saveSettings({ desktop_lyric: on ? '1' : '0' }).catch(() => undefined);
     } finally {
@@ -1102,6 +1114,22 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setDesktopLyricLockedState(locked);
     void api.saveSettings({ desktop_lyric_locked: locked ? '1' : '0' })
       .catch(() => undefined);
+  }, []);
+
+  const setForceTopmost = useCallback(async (on: boolean) => {
+    const inTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+    if (inTauri) {
+      try {
+        const { invoke } = await import('@tauri-apps/api/core');
+        await invoke('set_force_topmost', { enabled: on });
+      } catch (e) {
+        dispatch({ type: 'SET_ERROR', error: `强制置顶${on ? '开启' : '关闭'}失败：${e instanceof Error ? e.message : String(e)}` });
+        return;
+      }
+    }
+    forceTopmostRef.current = on;
+    setForceTopmostState(on);
+    void api.saveSettings({ force_topmost: on ? '1' : '0' }).catch(() => undefined);
   }, []);
 
   const setDesktopLyricTranslation = useCallback((on: boolean) => {
@@ -1682,6 +1710,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       desktopLyricStyleRef.current = dlStyle;
       setDesktopLyricStyleState(dlStyle);
       // 锁定先同步给 Rust 再开歌词窗，恢复锁定时启动即穿透。
+      if (st.force_topmost === '0') await setForceTopmost(false);
       if (st.desktop_lyric_locked === '1') await setDesktopLyricLocked(true);
       if (st.desktop_lyric === '1') void setDesktopLyric(true);
       if (st.mini_player === '1') void setMiniPlayer(true);
@@ -2882,6 +2911,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           currentTime: st.currentTime,
           duration: st.duration,
           volume: st.volume,
+          desktopLyric: desktopLyricRef.current,
+          desktopLyricLocked: desktopLyricLockedRef.current,
         });
       } catch { /* 非 Tauri 环境忽略 */ }
     };
@@ -2912,6 +2943,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
               } catch { /* 忽略 */ }
               void setMiniPlayer(false);
             })();
+          } else if (action === 'toggle-desktop-lyric') {
+            void setDesktopLyric(!desktopLyricRef.current);
+          } else if (action === 'toggle-desktop-lyric-lock') {
+            void setDesktopLyricLocked(!desktopLyricLockedRef.current);
           } else if (action.startsWith('seek:')) {
             seek(parseFloat(action.slice(5)) || 0);
           } else if (action.startsWith('volume:')) {
@@ -2929,7 +2964,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       } catch { /* 非 Tauri 环境忽略 */ }
     })();
     return () => { cancelled = true; unlisteners.forEach((off) => off()); };
-  }, [runControlAction, seek, setVolume, setMiniPlayer]);
+  }, [runControlAction, seek, setVolume, setMiniPlayer, setDesktopLyric, setDesktopLyricLocked]);
 
   // 桌面/多屏歌词推送：任一开着时每 200ms 推一次当前行（含逐字时间戳）
   // 和推送时刻的播放位置，歌词窗用本地时钟插值逐字高亮——
@@ -3355,6 +3390,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setDesktopLyricStyle,
     desktopLyricLocked,
     setDesktopLyricLocked,
+    forceTopmost, setForceTopmost,
     desktopLyricTranslation, setDesktopLyricTranslation,
     desktopLyricRoma, setDesktopLyricRoma,
     fullscreenLyricStyle, setFullscreenLyricStyle, customFonts, importCustomFont, deleteCustomFont,
@@ -3412,11 +3448,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     focus, focusRemaining, startFocusTimer, pauseFocusTimer,
     resumeFocusTimer, cancelFocusTimer, dismissFocusDone,
     appendQueue, removeFromQueue, removeQueueAt, reorderQueue, playNext,
-  }), [state, playSong, playAt, togglePlay, next, prev, seek, getMediaTimeMs, setVolume, toggleMute, cycleRepeat, toggleShuffle, changeQuality, toggleFavorite, desktopLyric, desktopLyricPending, setDesktopLyric, desktopLyricStyle, setDesktopLyricStyle, desktopLyricLocked, setDesktopLyricLocked, desktopLyricTranslation, setDesktopLyricTranslation, desktopLyricRoma, setDesktopLyricRoma, fullscreenLyricStyle, setFullscreenLyricStyle, customFonts, importCustomFont, deleteCustomFont, fullscreenLyricTranslation, setFullscreenLyricTranslation, fullscreenLyricTranslationFontSize, setFullscreenLyricTranslationFontSize, fullscreenLyricFontScale, setFullscreenLyricFontScale, fullscreenLyricRoma, setFullscreenLyricRoma, fullscreenLayout, setFullscreenLayout, fullscreenSpectrum, setFullscreenSpectrum, fullscreenOpacity, setFullscreenOpacity, windowFullscreen, toggleWindowFullscreen, fullscreenDecor, setFullscreenDecor, fullscreenDecorDensity, setFullscreenDecorDensity, fullscreenWatermark, setFullscreenWatermark, customPresets, applyFullscreenPreset, saveCurrentAsPreset, deleteFullscreenPreset, fullscreenLyricOffset, setFullscreenLyricOffset, songMemory, setSongMemory, globalMode, setGlobalMode, autoRecommendLayout, setAutoRecommendLayout, dlSyncFsColor, setDlSyncFsColor, lyricAnim, setLyricAnim, layoutNotice, dismissLayoutNotice, appTheme, setAppTheme, appThemeBgType, appThemeBgName, appThemeBgTick, refreshAppThemeBg, appThemeBgShade, setAppThemeBgShade, fullscreenBgEnabled, setFullscreenBgEnabled, fullscreenBgType, fullscreenBgName, fullscreenBgTick, fullscreenBgFile, uploadFullscreenBg, clearFullscreenBg, setFullscreen, eqPreset, eqGains, setEqualizer, sleep, sleepRemaining, setSleepTimer, crossfadeSeconds, setCrossfadeSeconds, miniPlayer, setMiniPlayer, fullscreenWheelAction, setFullscreenWheelAction, duetMode, setDuetMode, lyricTimeOffsetMs, setLyricTimeOffsetMs, qualityNetworkAuto, setQualityNetworkAuto, layoutFavorites, toggleLayoutFavorite, layoutRecent, multiLyric, multiLyricPending, setMultiLyric, multiMonitorIndex, setMultiMonitorIndex, fullscreenPinyin, setFullscreenPinyin, reduceMotion, setReduceMotion, resumeHint, dismissResumeHint, continueResume, audioOutputLabel, focus, focusRemaining, startFocusTimer, pauseFocusTimer, resumeFocusTimer, cancelFocusTimer, dismissFocusDone, appendQueue, removeFromQueue, removeQueueAt, reorderQueue, playNext, cancelAutoSkip]);
+  }), [state, playSong, playAt, togglePlay, next, prev, seek, getMediaTimeMs, setVolume, toggleMute, cycleRepeat, toggleShuffle, changeQuality, toggleFavorite, desktopLyric, desktopLyricPending, setDesktopLyric, desktopLyricStyle, setDesktopLyricStyle, desktopLyricLocked, setDesktopLyricLocked, forceTopmost, setForceTopmost, forceTopmost, setForceTopmost, desktopLyricTranslation, setDesktopLyricTranslation, desktopLyricRoma, setDesktopLyricRoma, fullscreenLyricStyle, setFullscreenLyricStyle, customFonts, importCustomFont, deleteCustomFont, fullscreenLyricTranslation, setFullscreenLyricTranslation, fullscreenLyricTranslationFontSize, setFullscreenLyricTranslationFontSize, fullscreenLyricFontScale, setFullscreenLyricFontScale, fullscreenLyricRoma, setFullscreenLyricRoma, fullscreenLayout, setFullscreenLayout, fullscreenSpectrum, setFullscreenSpectrum, fullscreenOpacity, setFullscreenOpacity, windowFullscreen, toggleWindowFullscreen, fullscreenDecor, setFullscreenDecor, fullscreenDecorDensity, setFullscreenDecorDensity, fullscreenWatermark, setFullscreenWatermark, customPresets, applyFullscreenPreset, saveCurrentAsPreset, deleteFullscreenPreset, fullscreenLyricOffset, setFullscreenLyricOffset, songMemory, setSongMemory, globalMode, setGlobalMode, autoRecommendLayout, setAutoRecommendLayout, dlSyncFsColor, setDlSyncFsColor, lyricAnim, setLyricAnim, layoutNotice, dismissLayoutNotice, appTheme, setAppTheme, appThemeBgType, appThemeBgName, appThemeBgTick, refreshAppThemeBg, appThemeBgShade, setAppThemeBgShade, fullscreenBgEnabled, setFullscreenBgEnabled, fullscreenBgType, fullscreenBgName, fullscreenBgTick, fullscreenBgFile, uploadFullscreenBg, clearFullscreenBg, setFullscreen, eqPreset, eqGains, setEqualizer, sleep, sleepRemaining, setSleepTimer, crossfadeSeconds, setCrossfadeSeconds, miniPlayer, setMiniPlayer, fullscreenWheelAction, setFullscreenWheelAction, duetMode, setDuetMode, lyricTimeOffsetMs, setLyricTimeOffsetMs, qualityNetworkAuto, setQualityNetworkAuto, layoutFavorites, toggleLayoutFavorite, layoutRecent, multiLyric, multiLyricPending, setMultiLyric, multiMonitorIndex, setMultiMonitorIndex, fullscreenPinyin, setFullscreenPinyin, reduceMotion, setReduceMotion, resumeHint, dismissResumeHint, continueResume, audioOutputLabel, focus, focusRemaining, startFocusTimer, pauseFocusTimer, resumeFocusTimer, cancelFocusTimer, dismissFocusDone, appendQueue, removeFromQueue, removeQueueAt, reorderQueue, playNext, cancelAutoSkip]);
 
   const settingsValue = useMemo<PlayerSettingsApi>(() => ({
     desktopLyric, desktopLyricPending, setDesktopLyric, desktopLyricStyle,
-    setDesktopLyricStyle, desktopLyricLocked, setDesktopLyricLocked,
+    setDesktopLyricStyle, desktopLyricLocked, setDesktopLyricLocked, forceTopmost, setForceTopmost,
     desktopLyricTranslation, setDesktopLyricTranslation, desktopLyricRoma,
     setDesktopLyricRoma, fullscreenLyricStyle, setFullscreenLyricStyle,
     customFonts, importCustomFont, deleteCustomFont,
@@ -3437,7 +3473,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     fullscreenPinyin, setFullscreenPinyin,
     reduceMotion, setReduceMotion, audioOutputLabel, qualityNetworkAuto, setQualityNetworkAuto,
   }), [desktopLyric, desktopLyricPending, setDesktopLyric, desktopLyricStyle,
-    setDesktopLyricStyle, desktopLyricLocked, setDesktopLyricLocked,
+    setDesktopLyricStyle, desktopLyricLocked, setDesktopLyricLocked, forceTopmost, setForceTopmost,
     desktopLyricTranslation, setDesktopLyricTranslation, desktopLyricRoma,
     setDesktopLyricRoma, fullscreenLyricStyle, setFullscreenLyricStyle,
     customFonts, importCustomFont, deleteCustomFont,

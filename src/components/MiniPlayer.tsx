@@ -6,6 +6,7 @@ import {
 import type { MiniEdge } from '../lib/miniEdge';
 import { pressHandlers } from '../lib/pressAction';
 import { normalizeAccentColor } from '../lib/appTheme';
+import LockIcon from './LockIcon';
 
 // 迷你播放器窗：只渲染主窗口推送的状态、只发控制动作，
 // 绝不挂 PlayerProvider / audio（播放逻辑只在主窗口一份）。
@@ -18,6 +19,10 @@ import { normalizeAccentColor } from '../lib/appTheme';
 //    原始酷狗外链会被 CSP img-src 拦下。
 //  - 本窗发 'mini-control'，payload 为动作字符串：
 //    'prev' | 'next' | 'toggle' | 'close' | 'expand'
+//    | 'toggle-desktop-lyric'（开/关桌面歌词，状态随
+//    mini-update 的 desktopLyric 同步回来）
+//    | 'toggle-desktop-lyric-lock'（桌面歌词锁定/解锁，
+//    状态随 mini-update 的 desktopLyricLocked 同步回来）
 //    | 'seek:<秒>' | 'volume:<0-1>'。
 //    'close'：本窗已自行 invoke set_mini_player(false) 隐藏，
 //    主窗口收到只需把开关状态同步为关（再调一次隐藏无害）。
@@ -38,6 +43,12 @@ export interface MiniUpdate {
   duration: number;
   // 0-1。
   volume: number;
+  // 桌面歌词开/关态：主窗口推送同步，迷你窗「词」按钮
+  // 据此高亮，与播放栏/全屏/设置页同一状态。
+  desktopLyric?: boolean;
+  // 桌面歌词锁定态（鼠标穿透）：主窗口推送同步，迷你窗
+  // 锁按钮据此显示锁/解锁，与设置页/托盘/播放栏一致。
+  desktopLyricLocked?: boolean;
 }
 
 // 工具条图标：与桌面歌词窗同款内联 SVG（currentColor、
@@ -577,6 +588,30 @@ export default function MiniPlayer() {
         </div>
       </div>
       <div className="mini-corner" data-tauri-drag-region>
+        {/* 桌面歌词开关（captain 2026-12-16 问迷你开关呢）：
+            状态随 mini-update 同步，点击发 mini-control 回
+            主窗走 setDesktopLyric，与播放栏同一状态。 */}
+        <button
+          className={`mini-btn mini-corner-btn mini-lyric-btn${data?.desktopLyric ? ' mini-lyric-active' : ''}`}
+          onClick={() => void control('toggle-desktop-lyric')}
+          aria-pressed={!!data?.desktopLyric}
+          title={data?.desktopLyric ? '桌面歌词已开，点击关闭' : '打开桌面歌词'}
+          aria-label={data?.desktopLyric ? '关闭桌面歌词' : '打开桌面歌词'}
+        >
+          词
+        </button>
+        {/* 桌面歌词锁定/解锁（captain 2026-12-16 要）：状态随
+            mini-update 同步，点击发 mini-control 回主窗走
+            setDesktopLyricLocked，与设置页/托盘同一状态。 */}
+        <button
+          className="mini-btn mini-corner-btn"
+          onClick={() => void control('toggle-desktop-lyric-lock')}
+          aria-pressed={!!data?.desktopLyricLocked}
+          title={data?.desktopLyricLocked ? '桌面歌词已锁定（鼠标穿透），点击解锁' : '锁定桌面歌词（鼠标穿透）'}
+          aria-label={data?.desktopLyricLocked ? '解锁桌面歌词' : '锁定桌面歌词'}
+        >
+          <LockIcon locked={!!data?.desktopLyricLocked} size={15} />
+        </button>
         <button
           className="mini-btn mini-corner-btn" onClick={() => void control('expand')}
           title="展开主窗口" aria-label="展开主窗口"

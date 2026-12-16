@@ -1289,7 +1289,7 @@ export default function FullscreenPlayer() {
               </div>
             </div>
           ))}
-          <div className="fs-film-credit left"><span>演唱</span><strong>{song.artist}</strong></div>
+          <div className="fs-film-credit left"><span>歌名</span><strong>{song.name}</strong><span>演唱</span><strong>{song.artist}</strong></div>
           {albumName && <div className="fs-film-credit right"><span>专辑</span><strong>{albumName}</strong></div>}
           <div className="fs-film-lines">
             {p.lyricLoading && <p className="lyric-empty">歌词加载中…</p>}
@@ -2605,6 +2605,11 @@ export default function FullscreenPlayer() {
           </span>
         </span>
       </div>
+      {(layout === 'wordsea' || layout === 'lightriver' || layout === 'scatter' || FS_NEW_LAYOUTS.includes(layout) || FS_PERSPECTIVE_LAYOUTS.includes(layout) || FS_TRIO_LAYOUTS.includes(layout)) && (
+        <div className="fs-title-chip fs-chrome" aria-label={`${song.name} ${song.artist}`}>
+          <strong>{song.name}</strong><span>{song.artist}</span>
+        </div>
+      )}
       {body}
       {/* 睡前渐暗遮罩：z-index 3 盖住装饰层（z 1）与歌词层
           （z 2），装饰随歌词一起渐暗；顶栏/底栏/菜单在

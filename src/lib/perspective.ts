@@ -29,6 +29,13 @@
 //    卡顿，组件内插值补帧；唱过飞出镜头淡出按推远前
 //    z 算，句切换 zPush 不把已飞出字推回画面跳出来，
 //    当前字放大/转正/点亮改 120ms 平滑不瞬跳。
+// 8. 2026-12-16 captain 报暮光字上升卡卡不协调：
+//    重叠分离每帧从零重算，推开轴在横/纵间翻转时
+//    字单帧跳几十像素（模拟实测最大 97px/帧）；当前
+//    字放大/转正/点亮瞬跳、字号取整步进也一顿一顿。
+//    现暮光分离位移时域平滑（90ms 时间常数，翻转
+//    变成滑行）、强调 120ms 平滑进出（同深空）、
+//    字号不取整。螺旋形状/转速/颜色/字形原样。
 // 7. 2026-12-16 captain 批修暮光三句叠/潮汐飘散，
 //    原样式不变：暮光三句同螺旋几何，zPush 280/380
 //    超分离深度门槛 240，三句基本不分离也不压暗；
@@ -260,7 +267,11 @@ export function perspectiveCharAlpha(
   // 星团透明度原版口径（captain 要原来的）；防吞字靠
   // 轨道 z 整圈相机前，不抬透明度下限改观感。
   if (mode === 2) {
-    return fade * Math.max(0.5, depthA) * (cur ? 1 : on ? 0.82 : 0.62);
+    // 当前字透明度随强调平滑升到 1、唱完落回已唱
+    // 0.82，不瞬跳（上升卡顿修复，见文件头 8）。
+    const base = on ? 0.82 : 0.62;
+    const emph = emphasis ?? (cur ? 1 : 0);
+    return fade * Math.max(0.5, depthA) * (base + (1 - base) * clamp(emph));
   }
   const base = on ? 0.92 * 0.55 : 0.55 * 0.55;
   const emph = emphasis ?? (cur ? 1 : 0);
@@ -454,6 +465,35 @@ export function resolvePerspectiveOverlaps(
   return worst;
 }
 
+// 分离位移时域平滑（暮光上升卡顿修复）：分离每帧
+// 从零重算，推开轴横/纵翻转、配对增减时位移目标
+// 瞬跳几十像素，字一卡一卡。90ms 时间常数低通后
+// 翻转变成约 0.2s 滑行；间隔过大（切歌/seek/首帧）
+// 直接吸附不拖影。纯函数可测。
+export function perspectiveSmoothDisp(
+  prev: { dx: number; dy: number } | null,
+  target: { dx: number; dy: number },
+  dtSec: number,
+): { dx: number; dy: number } {
+  if (!prev || !(dtSec > 0) || dtSec > 0.5) return { ...target };
+  const k = 1 - Math.exp(-dtSec / 0.09);
+  let stepX = (target.dx - prev.dx) * k;
+  let stepY = (target.dy - prev.dy) * k;
+  // 位移速度封顶 480px/s：大翻转首帧也不窜
+  // （60fps 约 8px/帧），约 0.25s 滑到位。
+  const step = Math.hypot(stepX, stepY);
+  const maxStep = 480 * dtSec;
+  if (step > maxStep && step > 0) {
+    stepX *= maxStep / step;
+    stepY *= maxStep / step;
+  }
+  return { dx: prev.dx + stepX, dy: prev.dy + stepY };
+}
+
+// 暮光分离位移平滑状态：按句号+字序记上一帧位移，
+// 跨帧延续；久未见的条目定期清，不留旧歌。
+const twilightDispState = new Map<string, { dx: number; dy: number; at: number }>();
+
 // 连续演唱进度：唱到第几字（含字内小数）。句前为负、
 // 句后越过末字，纵深飞掠靠它把字送过镜头。
 function lineIdx(pl: PreparedLine, tMs: number): number {
@@ -513,6 +553,7 @@ export interface PerspectiveDrawOptions {
 
 interface DrawItem extends PerspectiveBox {
   ch: string; slot: 0 | 1 | 2; cur: boolean; on: boolean;
+  dispKey: string; originX: number; originY: number;
   size: number; alpha: number; ry: number; rx: number;
   accent: string; widthEm: number; edgeMargin: number; emph: number;
 }
@@ -619,8 +660,9 @@ export function drawPerspectiveScene(ctx: CanvasRenderingContext2D, W: number, H
           const pp = proj(x, y, z, W, H);
           const cur = slot === 1 && Math.floor(idx) === gi && idx >= 0 && idx < N;
           const on = idx > gi;
-          // 深空当前字强调平滑进出，不瞬放大/转正/点亮跳一下。
-          const emph = MODE === 0 && slot === 1
+          // 深空/暮光当前字强调平滑进出，不瞬放大/转正/
+          // 点亮跳一下（暮光上升卡顿修复，见文件头 8）。
+          const emph = (MODE === 0 || MODE === 2) && slot === 1
             ? perspectiveEmphasis(p.tMs, cell.start, cell.end)
             : cur ? 1 : 0;
           const depthA = Math.max(0.12, Math.min(1, pp.s * 1.15));
@@ -648,6 +690,7 @@ export function drawPerspectiveScene(ctx: CanvasRenderingContext2D, W: number, H
           const sy = Math.max(0.35, Math.abs(Math.cos(rotX)));
           allItems.push({
             ch: cell.ch, slot, cur, on,
+            dispKey: `${si}:${gi}`, originX: pp.x, originY: pp.y,
             x: pp.x, y: pp.y, z, ry, rx,
             // 真实半宽：测宽 em × 字号 × 压扁，再留 8% 呼吸。
             halfW: widthEm * size * sx * 0.54,
@@ -677,6 +720,28 @@ export function drawPerspectiveScene(ctx: CanvasRenderingContext2D, W: number, H
         // 三句叠画；不看深度差全分离，原样式不变。
         zThreshold: MODE === 0 ? 240 : Number.POSITIVE_INFINITY,
       });
+      // 暮光分离位移时域平滑：目标位移翻转时滑行
+      // 不跳（见文件头 8）。reduceMotion 时 t 冻结，
+      // nowSec 仍走，位移照常收敛到目标不抖。
+      if (MODE === 2) {
+        const nowS = o.nowSec;
+        for (const it of allItems) {
+          const prev = twilightDispState.get(it.dispKey);
+          const smoothed = perspectiveSmoothDisp(
+            prev ?? null,
+            { dx: it.x - it.originX, dy: it.y - it.originY },
+            prev ? nowS - prev.at : 0,
+          );
+          twilightDispState.set(it.dispKey, { ...smoothed, at: nowS });
+          it.x = it.originX + smoothed.dx;
+          it.y = it.originY + smoothed.dy;
+        }
+        if (twilightDispState.size > 400) {
+          for (const [key, v] of twilightDispState) {
+            if (nowS - v.at > 2) twilightDispState.delete(key);
+          }
+        }
+      }
       // 分离后仍压住当前句的上/下句字再压暗到 35%，
       // 背景句不抢当前句的可读性。
       const curItems = allItems.filter((it) => it.slot === 1);
@@ -725,7 +790,10 @@ export function drawPerspectiveScene(ctx: CanvasRenderingContext2D, W: number, H
         ctx.save();
         ctx.translate(drawX, drawY);
         ctx.transform(sx, Math.sin(rotY) * 0.22 * shear, -Math.sin(rotY) * 0.10 * shear, sy, 0, 0);
-        ctx.font = `600 ${Math.round(size)}px ${fontFamily}`; // 整数字号命中字形缓存
+        // 暮光字号不取整：螺旋上升字号连续变，取整
+        // 1px 步进一顿一顿（见文件头 8）；其他版整
+        // 数字号命中字形缓存不变。
+        ctx.font = `600 ${MODE === 2 ? size.toFixed(1) : Math.round(size)}px ${fontFamily}`;
         const spacing = (ctx as { letterSpacing?: string }).letterSpacing;
         if (spacing !== undefined) {
           (ctx as { letterSpacing?: string }).letterSpacing = `${spacingEm * size}px`;

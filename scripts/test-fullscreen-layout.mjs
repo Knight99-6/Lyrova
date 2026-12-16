@@ -620,7 +620,8 @@ check(perspTsx.includes('Math.min(H * 0.20,'), '透视字号封顶不撑爆画�
 check(perspTsx.includes('Math.max(endMs, lastCellEndMs)')
   && perspTsx.includes('perspectiveLineFade(pl.startMs, pl.endMs, pl.lastCellEndMs, p.tMs)'),
   '透视句淡出不早于末字结束');
-check(perspTsx.includes('Math.max(0.5, depthA) * (cur ? 1 : on ? 0.82 : 0.62)'),
+check(perspTsx.includes('Math.max(0.5, depthA) * (base + (1 - base) * clamp(emph))')
+  && perspTsx.includes('const base = on ? 0.82 : 0.62'),
   '暮光字透明度抬下限句内不淡没');
 check(perspTsx.includes("mode === 2 ? 0.55 : 0.18")
   && perspTsx.includes('perspectiveSquishX(MODE, rotY)'),
@@ -634,7 +635,7 @@ execFileSync(process.execPath, ['node_modules/typescript/bin/tsc',
   '--module', 'esnext', '--target', 'es2020',
   '--moduleResolution', 'bundler', '--skipLibCheck', '--ignoreConfig',
 ], { stdio: 'inherit' });
-const { perspectiveFitScale, perspectiveEdgeMarginPx, perspectiveOrbitZ, perspectiveOrbitPoint, perspectiveOrbitU, perspectiveStarClusterLayout, resolvePerspectiveOverlaps, perspectiveEmphasis, perspectiveSlotBlend, perspectiveInterpolatedTimeMs, perspectiveCharAlpha, perspectiveSquishX } =
+const { perspectiveFitScale, perspectiveEdgeMarginPx, perspectiveOrbitZ, perspectiveOrbitPoint, perspectiveOrbitU, perspectiveStarClusterLayout, resolvePerspectiveOverlaps, perspectiveEmphasis, perspectiveSlotBlend, perspectiveInterpolatedTimeMs, perspectiveCharAlpha, perspectiveSquishX, perspectiveSmoothDisp } =
   await import(pathToFileURL(path.join(os.tmpdir(), 'perspective-out', 'perspective.js')).href);
 check(perspectiveFitScale(10) === 1 && perspectiveFitScale(22) === 1, '透视正常句不缩');
 check(Math.abs(perspectiveFitScale(30) - Math.sqrt(22 / 30)) < 1e-9
@@ -690,6 +691,9 @@ check(fsBubbleFit([60,60,60]).visible===2, '气泡超长句只留2句当前完�
 check(fsTsx.includes('fsBubbleFit') && css.includes('--fs-bubble-fit'), '气泡长句自适应接线');
 check(/\.fs-bubble-head \{[^}]*align-self: flex-start/.test(css) && /\.fs-bubble-rows \{[^}]*overflow: hidden/.test(css), '浮生若梦歌名歌手左上占位气泡不上溢遮挡');
 check(!/\.fs-bubble-head[^{]*\{[^}]*border/.test(css) && !css.includes('.fs-bubble-head::after'), '浮生若梦歌名歌手下方无装饰横条（captain 定不用）');
+check(fsTsx.includes('fs-title-chip') && fsTsx.includes("layout === 'wordsea'") && fsTsx.includes("layout === 'scatter'") && fsTsx.includes('FS_NEW_LAYOUTS.includes(layout)') && fsTsx.includes('FS_PERSPECTIVE_LAYOUTS.includes(layout)') && fsTsx.includes('FS_TRIO_LAYOUTS.includes(layout)'), '13版补歌名歌手小字牌');
+check(/\.fs-title-chip \{[^}]*top: 62px; left: 28px;[^}]*pointer-events: none/.test(css) && !/\.fs-title-chip \{[^}]*(background|border|backdrop-filter|border-radius)/.test(css), '歌名歌手小字左上顶栏下无框不挡歌词（captain定别乱加框）');
+check(fsTsx.includes('<span>歌名</span><strong>{song.name}</strong><span>演唱</span>'), '电影片尾补歌名');
 const previewTsx = readFileSync('src/components/LayoutPreview.tsx', 'utf8');
 check(previewTsx.includes('01:12') && previewTsx.includes('32° 内嵌'), '版式缩略图更新气泡时间标+侧倾镜面内嵌倒影');
 
@@ -862,4 +866,19 @@ check(trioSrc.includes("'#b39dff'") && trioSrc.includes('mixA'), '影随自选�
   check(perspTsx.includes('const ang = u * Math.PI * 3.2 + t * 0.35')
     && perspTsx.includes('const rad = W * (0.16 + u * 0.20)'),
     '暮光螺旋原样式不变');
+  // 2026-12-16 captain 报暮光字上升卡卡不协调：分离
+  // 位移时域平滑+速度封顶、强调平滑、字号不取整。
+  const snap = perspectiveSmoothDisp(null, { dx: 90, dy: 0 }, 1 / 60);
+  const glide = perspectiveSmoothDisp({ dx: 0, dy: 0 }, { dx: 90, dy: 0 }, 1 / 60);
+  const seekSnap = perspectiveSmoothDisp({ dx: 0, dy: 0 }, { dx: 90, dy: 0 }, 1);
+  check(snap.dx === 90 && glide.dx > 0 && glide.dx <= 480 / 60 + 1e-9 && seekSnap.dx === 90,
+    '暮光分离位移平滑滑行速度封顶首帧seek吸附');
+  check(perspectiveCharAlpha(2, true, false, 1, 1, 0) < perspectiveCharAlpha(2, true, false, 1, 1, 0.5)
+    && perspectiveCharAlpha(2, true, false, 1, 1, 1) === 1
+    && Math.abs(perspectiveCharAlpha(2, false, true, 1, 1, 0) - 0.82) < 1e-9,
+    '暮光当前字透明度随强调平滑不瞬跳');
+  check(perspTsx.includes('(MODE === 0 || MODE === 2) && slot === 1')
+    && perspTsx.includes('perspectiveSmoothDisp(')
+    && perspTsx.includes('MODE === 2 ? size.toFixed(1)'),
+    '暮光平滑接线强调位移字号三处');
 }

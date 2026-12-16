@@ -321,6 +321,10 @@ a { color: #8ab4ff; }
 }
 .fs-top { position: absolute; top: 0; left: 0; right: 0; display: flex; justify-content: space-between; align-items: center; padding: 14px 22px; }
 .fs-top .icon-btn { white-space: nowrap; flex-shrink: 0; }
+/* 无歌名歌手版式补小字：左上顶栏下，只留文字无框，不挡中央歌词不喧宾夺主（captain定别乱加框） */
+.fs-title-chip { position: absolute; top: 62px; left: 28px; z-index: 65; pointer-events: none; max-width: min(360px, 42vw); display: flex; align-items: baseline; gap: 8px; color: rgba(255,255,255,.92); white-space: nowrap; overflow: hidden; }
+.fs-title-chip strong { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.fs-title-chip span { font-size: 12px; opacity: .72; overflow: hidden; text-overflow: ellipsis; }
 .fs-quality { font-size: 12px; opacity: 0.75; }
 .fs-top-right { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .fs-body { flex: 1; display: grid; grid-template-columns: minmax(220px, 340px) minmax(0, 1fr) minmax(220px, 340px); gap: 32px; padding: 84px 40px 84px; min-height: 0; box-sizing: border-box; }

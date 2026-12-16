@@ -112,7 +112,7 @@ export default function PerspectiveLayout(props: {
             position: 'absolute',
             left: 0,
             right: 0,
-            bottom: '4%',
+            bottom: 'calc(4% + 118px)',
             zIndex: 3,
             textAlign: 'center',
             fontSize: 14,

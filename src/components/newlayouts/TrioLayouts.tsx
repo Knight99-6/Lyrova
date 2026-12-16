@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import type { LyricLine } from '../../lib/lyrics';
-import { fsCharCells } from '../../lib/fullscreenLayout';
+import { fsCanvasTextMeasurer, fsCharCells, fsFitScale } from '../../lib/fullscreenLayout';
 import type { FsCharCell } from '../../lib/fullscreenLayout';
 
 // 窗棂流光 610 / 七色归一 611 / 影随声至 608
@@ -17,7 +17,7 @@ import type { FsCharCell } from '../../lib/fullscreenLayout';
 //   （608 光晕定版，不常驻成团），唱过影子站正落定。
 // 逐字进度按真实时间戳连续插值（中文逐字、外文按单词），
 // 上下句淡显，译文底部小字，背景透明叠版式渐变/自定义
-// 背景/透桌面。导出视频走 exportNewLayouts 真绘制。
+// 背景/透桌面。
 
 interface TrioProps {
   line?: LyricLine;
@@ -52,6 +52,58 @@ function fontPx(cells: FsCharCell[], cap: number): number {
 const fontSizeCss = (px: number) =>
   `calc(clamp(20px, ${px / 10}vw, ${px * 1.6}px) * var(--fs-font-scale, 1))`;
 
+// 长句 fit（captain 实报影随声至英文长句贴边顶出）：旧
+// fontPx 只按字符数估算，没算用户字距/字号缩放/真实字宽。
+// 从祖先 CSS 变量读字距、字号缩放、字体，canvas 真实测宽
+// + 单元 padding 算缩放，目标左右各留约 4%（92% 宽）；
+// 短句 scale=1 走原 fontSizeCss 定版观感零变化，影子与
+// 正文共用同一 fitted 字号同缩放。
+interface FsEnv { w: number; spacingEm: number; fontScale: number; fontFamily: string }
+const FS_ENV_DEFAULT: FsEnv = {
+  w: typeof window !== 'undefined' ? window.innerWidth : 1280,
+  spacingEm: 0, fontScale: 1,
+  fontFamily: "'Noto Serif SC','Songti SC','SimSun',serif",
+};
+function useFsEnv(): { ref: React.RefObject<HTMLDivElement | null>; env: FsEnv } {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [env, setEnv] = useState<FsEnv>(FS_ENV_DEFAULT);
+  useLayoutEffect(() => {
+    const read = () => {
+      const el = ref.current;
+      if (!el) return;
+      const cs = getComputedStyle(el);
+      const next: FsEnv = {
+        w: el.clientWidth || window.innerWidth,
+        spacingEm: parseFloat(cs.getPropertyValue('--fs-letter-spacing')) || 0,
+        fontScale: parseFloat(cs.getPropertyValue('--fs-font-scale')) || 1,
+        fontFamily: cs.getPropertyValue('--fs-font-family').trim() || FS_ENV_DEFAULT.fontFamily,
+      };
+      setEnv((prev) => (
+        prev.w === next.w && prev.spacingEm === next.spacingEm
+        && prev.fontScale === next.fontScale && prev.fontFamily === next.fontFamily
+          ? prev : next
+      ));
+    };
+    read();
+    window.addEventListener('resize', read);
+    return () => window.removeEventListener('resize', read);
+  });
+  return { ref, env };
+}
+function fittedFont(
+  cells: FsCharCell[], cap: number, padEmPerCell: number, env: FsEnv,
+): { css: string; shadowPx: number } {
+  const basePx = fontPx(cells, cap);
+  const actualPx = Math.min(Math.max(20, (basePx / 10 / 100) * env.w), basePx * 1.6) * env.fontScale;
+  const text = cells.map((c) => c.ch).join('');
+  const scale = fsFitScale(text, actualPx, env.w * 0.92, fsCanvasTextMeasurer(env.fontFamily, 600), {
+    letterSpacingEm: env.spacingEm,
+    extraEm: padEmPerCell * cells.length,
+  });
+  if (scale >= 1) return { css: fontSizeCss(basePx), shadowPx: basePx };
+  return { css: `${(actualPx * scale).toFixed(1)}px`, shadowPx: basePx * scale };
+}
+
 function cellProgress(cell: FsCharCell, tMs: number): number {
   if (!(cell.end > cell.start)) return tMs >= cell.end ? 1 : 0;
   return clamp01((tMs - cell.start) / (cell.end - cell.start));
@@ -67,9 +119,10 @@ function useNow(active: boolean): number {
   return now;
 }
 
-function Shell(props: TrioProps & { children: ReactNode }) {
+function Shell(props: TrioProps & { children: ReactNode; shellRef?: React.RefObject<HTMLDivElement | null> }) {
   return (
     <div
+      ref={props.shellRef}
       onClick={props.onSeek}
       style={{
         position: 'relative', zIndex: 2, flex: 1, minHeight: 0,
@@ -84,7 +137,7 @@ function Shell(props: TrioProps & { children: ReactNode }) {
       {props.children}
       {props.sub ? (
         <div style={{
-          position: 'absolute', left: 0, right: 0, bottom: '4%', zIndex: 8,
+          position: 'absolute', left: 0, right: 0, bottom: 'calc(4% + 118px)', zIndex: 8,
           textAlign: 'center', fontSize: 14, lineHeight: 1.5,
           color: props.palette.body, opacity: 0.8,
           pointerEvents: 'none', padding: '0 24px',
@@ -94,13 +147,20 @@ function Shell(props: TrioProps & { children: ReactNode }) {
   );
 }
 
-function SideLine({ line, color }: { line?: LyricLine; color: string }) {
+function SideLine({ line, color, env }: { line?: LyricLine; color: string; env: FsEnv }) {
   if (!line?.text.trim()) return <div style={{ height: '1.6em', fontSize: 18 }} aria-hidden="true" />;
   const cells = fsCharCells(line);
+  // 上下小句固定 0.3em 字距：长句同样按真实宽度缩字留边，
+  // 不再 nowrap 顶到 96% 被裁；短句原字号不变。
+  const basePx = fontPx(cells, 26) * 0.62;
+  const actualPx = Math.min(Math.max(20, (basePx / 10 / 100) * env.w), basePx * 1.6) * env.fontScale;
+  const scale = fsFitScale(line.text, actualPx, env.w * 0.92, fsCanvasTextMeasurer(env.fontFamily, 600), {
+    letterSpacingEm: 0.3, extraEm: 0.3, // textIndent 补偿也占宽
+  });
   return (
     <div aria-hidden="true" style={{
       position: 'relative', zIndex: 4, whiteSpace: 'nowrap',
-      fontSize: fontSizeCss(fontPx(cells, 26) * 0.62),
+      fontSize: scale >= 1 ? fontSizeCss(basePx) : `${(actualPx * scale).toFixed(1)}px`,
       letterSpacing: '0.3em', textIndent: '0.3em',
       color, opacity: 0.46, fontWeight: 600, lineHeight: 1.4,
       maxWidth: '96%', overflow: 'hidden',
@@ -156,8 +216,10 @@ const NEON_FORE = `repeating-linear-gradient(112deg,
 
 export function NeonBlinds(props: TrioProps) {
   const now = useNow(true);
+  const { ref: shellRef, env } = useFsEnv();
   const cells = useMemo(() => (props.line ? fsCharCells(props.line) : []), [props.line]);
-  const px = fontPx(cells, 62);
+  const fitted = fittedFont(cells, 62, 0.24, env);
+  const px = fitted.shadowPx;
   const dust = useMemo(() => Array.from({ length: 80 }, (_, i) => {
     const h = (n: number) => { const s = Math.sin(n * 149.3 + 31.7) * 43758.5453; return s - Math.floor(s); };
     return { x: h(i * 3), y: h(i * 7), r: 0.8 + h(i * 11) * 1.7, phase: h(i * 17) * Math.PI * 2, speed: 0.004 + h(i * 23) * 0.009 };
@@ -167,12 +229,12 @@ export function NeonBlinds(props: TrioProps) {
     mixBlendMode: 'screen', ...extra,
   });
   return (
-    <Shell {...props}>
+    <Shell {...props} shellRef={shellRef}>
       <div aria-hidden="true" style={{ position: 'absolute', inset: 0, pointerEvents: 'none', mixBlendMode: 'screen', background: 'radial-gradient(46% 62% at -4% 30%, rgba(255,92,150,.13), rgba(255,92,150,0) 72%), radial-gradient(46% 62% at 104% 62%, rgba(72,214,255,.12), rgba(72,214,255,0) 72%), radial-gradient(52% 44% at 72% 108%, rgba(255,196,92,.055), rgba(255,196,92,0) 72%)' }} />
       <div aria-hidden="true" className="fs-neon-weave" style={layer({ zIndex: 1, inset: '-24% -12%', background: NEON_WEAVE })} />
       <div aria-hidden="true" className="fs-neon-bands" style={layer({ zIndex: 2, background: NEON_BANDS })} />
       <div aria-hidden="true" className="fs-neon-bands" style={layer({ zIndex: 2, opacity: 0.62, background: NEON_LINES })} />
-      <SideLine line={props.prevLine} color="rgba(232,236,255,1)" />
+      <SideLine line={props.prevLine} color="rgba(232,236,255,1)" env={env} />
       <div key={props.lineIndex} className="fs-trio-line-in" style={{
         position: 'relative', zIndex: 4, display: 'flex', whiteSpace: 'nowrap',
         margin: 'clamp(24px,5.2vh,46px) 0', maxWidth: '98%',
@@ -198,7 +260,7 @@ export function NeonBlinds(props: TrioProps) {
           return (
             <span key={i} style={{
               display: 'inline-block', fontWeight: 600, lineHeight: 1.25,
-              fontSize: fontSizeCss(px), padding: '0 .12em',
+              fontSize: fitted.css, padding: '0 .12em',
               letterSpacing: 'var(--fs-letter-spacing, 0em)',
               color: neonFace(c, tint, faceA),
               textShadow: neonShadow(c, px * 1.4, shadowLen, shadowA, glow),
@@ -207,7 +269,7 @@ export function NeonBlinds(props: TrioProps) {
           );
         })}
       </div>
-      <SideLine line={props.nextLine} color="rgba(232,236,255,1)" />
+      <SideLine line={props.nextLine} color="rgba(232,236,255,1)" env={env} />
       <div aria-hidden="true" style={{ position: 'absolute', inset: 0, zIndex: 5, pointerEvents: 'none', mixBlendMode: 'screen' }}>
         {dust.map((d, i) => {
           const x = ((d.x + now * 0.001 * d.speed) % 1.04) - 0.02;
@@ -242,13 +304,14 @@ const SPECTRUM = ['#f27070', '#f2a65a', '#ecd06a', '#6fd598', '#5cc4e8', '#7d83e
 
 export function Prism(props: TrioProps) {
   const now = useNow(true);
+  const { ref: shellRef, env } = useFsEnv();
   const cells = useMemo(() => (props.line ? fsCharCells(props.line) : []), [props.line]);
-  const px = fontPx(cells, 58);
+  const fitted = fittedFont(cells, 58, 0.14, env);
   const t = now / 1000;
   return (
-    <Shell {...props}>
+    <Shell {...props} shellRef={shellRef}>
       <div aria-hidden="true" style={{ position: 'absolute', inset: 0, pointerEvents: 'none', background: 'radial-gradient(52% 34% at 50% 48%, rgba(185,200,255,.10), rgba(9,10,20,0) 72%)' }} />
-      <SideLine line={props.prevLine} color="rgba(214,220,245,1)" />
+      <SideLine line={props.prevLine} color="rgba(214,220,245,1)" env={env} />
       <div key={props.lineIndex} className="fs-trio-line-in" style={{
         position: 'relative', zIndex: 2, display: 'flex', whiteSpace: 'nowrap',
         margin: 'clamp(22px,4.6vh,40px) 0 18px', maxWidth: '98%',
@@ -263,7 +326,7 @@ export function Prism(props: TrioProps) {
           return (
             <span key={i} style={{
               position: 'relative', display: 'inline-block', fontWeight: 600,
-              lineHeight: 1.3, fontSize: fontSizeCss(px), padding: '0 .07em',
+              lineHeight: 1.3, fontSize: fitted.css, padding: '0 .07em',
               letterSpacing: 'var(--fs-letter-spacing, 0em)',
             }}>
               {SPECTRUM.map((color, k) => {
@@ -301,7 +364,7 @@ export function Prism(props: TrioProps) {
         borderRadius: 2, opacity: 0.18, marginBottom: 'clamp(18px,4vh,34px)',
         background: 'linear-gradient(90deg,transparent,#ff5a5a,#ff9a3c,#ffd93c,#4ade80,#38bdf8,#6366f1,#a855f7,transparent)',
       }} />
-      <SideLine line={props.nextLine} color="rgba(214,220,245,1)" />
+      <SideLine line={props.nextLine} color="rgba(214,220,245,1)" env={env} />
     </Shell>
   );
 }
@@ -309,10 +372,12 @@ export function Prism(props: TrioProps) {
 /* ---------------- 影随声至 608 ---------------- */
 
 export function ShadowDuet(props: TrioProps) {
+  const { ref: shellRef, env } = useFsEnv();
   const cells = useMemo(() => (props.line ? fsCharCells(props.line) : []), [props.line]);
   const units = cellUnits(cells);
   const totalUnits = units.reduce((a, b) => a + b, 0) || 1;
-  const px = fontPx(cells, 58);
+  // 正文与影子共用 fitted 字号，长句同缩放左右留边。
+  const fitted = fittedFont(cells, 58, 0.14, env);
   // 当前相遇字：正在唱或刚唱完 450ms 内。
   let current = -1;
   let currentFrac = 0;
@@ -332,15 +397,15 @@ export function ShadowDuet(props: TrioProps) {
     lineHeight: 1.3, maxWidth: '98%',
   };
   const charBase: CSSProperties = {
-    display: 'inline-block', fontWeight: 600, fontSize: fontSizeCss(px),
+    display: 'inline-block', fontWeight: 600, fontSize: fitted.css,
     padding: '0 .07em', letterSpacing: 'var(--fs-letter-spacing, 0em)',
     transition: 'color .45s ease, text-shadow .45s ease, transform .6s cubic-bezier(.22,.8,.32,1), filter .5s ease',
   };
   return (
-    <Shell {...props}>
+    <Shell {...props} shellRef={shellRef}>
       <div aria-hidden="true" style={{ position: 'absolute', inset: 0, pointerEvents: 'none', background: 'radial-gradient(44% 22% at 50% 38%, rgba(255,226,196,.06), rgba(11,12,26,0) 70%), radial-gradient(44% 22% at 50% 64%, rgba(167,139,250,.07), rgba(11,12,26,0) 70%)' }} />
       <div style={{ marginBottom: 'clamp(20px,5vh,44px)' }}>
-        <SideLine line={props.prevLine} color="rgba(205,212,242,1)" />
+        <SideLine line={props.prevLine} color="rgba(205,212,242,1)" env={env} />
       </div>
       <div key={`m${props.lineIndex}`} className="fs-trio-line-in" style={rowStyle}>
         {cells.map((cell, i) => {
@@ -396,7 +461,7 @@ export function ShadowDuet(props: TrioProps) {
         })}
       </div>
       <div style={{ marginTop: 'clamp(20px,5vh,44px)' }}>
-        <SideLine line={props.nextLine} color="rgba(205,212,242,1)" />
+        <SideLine line={props.nextLine} color="rgba(205,212,242,1)" env={env} />
       </div>
     </Shell>
   );

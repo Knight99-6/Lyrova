@@ -8,7 +8,8 @@
 import { useEffect, useMemo, useRef } from 'react';
 import type { ReactNode } from 'react';
 import type { LyricLine } from '../../lib/lyrics';
-import { fsCharCells, fsLongestChar, fsSeededRandom } from '../../lib/fullscreenLayout';
+import { fsCharCells, fsEstimateTextWidthEm, fsLongestChar, fsSeededRandom, fsSubContainerStyle } from '../../lib/fullscreenLayout';
+import type { FsSubFit } from '../../lib/fullscreenLayout';
 
 // ---- 原画 Ease 原样 ----
 const Ease = {
@@ -55,7 +56,10 @@ function buildVerse(line: LyricLine, idx: number): Verse {
   const rnd = fsSeededRandom(`${line.text}#${idx}`);
   const rows = n <= 9 ? 1 : n <= 18 ? 2 : 3;
   const perRow = Math.max(1, Math.ceil(n / rows));
-  const sizeScale = n <= 8 ? 1 : Math.sqrt(8 / n);
+  // 字号缩放按有效宽度：英文整词宽 >1em，只按单元数长
+  // 英文句字太大挤边；中文 effEm=字数与原口径一致。
+  const effEm = Math.max(n, cells.reduce((a, c) => a + fsEstimateTextWidthEm(c.ch), 0));
+  const sizeScale = effEm <= 8 ? 1 : Math.sqrt(8 / effEm);
   const chars: CharLayout[] = cells.map((c, i) => {
     const tOn = (c.start - line.start) / 1000;
     const dur = Math.max(0, (c.end - c.start) / 1000);
@@ -244,10 +248,11 @@ export default function FallFlower(props: {
   palette: { accent: string; body: string; theme: string };
   watermarkOpacity: number;
   sub?: ReactNode;
+  subFit?: FsSubFit;
   onSeek?: () => void;
   nextColor?: string;
 }) {
-  const { line, prevLine, nextLine, lineIndex, sub, onSeek, palette } = props;
+  const { line, prevLine, nextLine, lineIndex, sub, subFit, onSeek, palette } = props;
   const verses = useMemo(() => {
     const list: Verse[] = [];
     if (prevLine) list.push(buildVerse(prevLine, lineIndex - 1));
@@ -292,10 +297,14 @@ export default function FallFlower(props: {
       const elapsed = tMs / 1000; // 歌词进度只跟 tMs（原画 elapsed）
       ctx.clearRect(0, 0, W, H);
 
-      // 底部极淡静谧水面微光（原画原样，背景本身透明）。
-      const waterLineY = H * 0.76;
+      // 底部极淡静谧水面微光（背景本身透明）。captain 实报
+      // 水面太高、异色层切画面：水面压到八成半以下，花瓣
+      // 落点/涟漪随 waterLineY 一起下移；渐变顶部透明起
+      // 不留硬边。
+      const waterLineY = H * 0.86;
       const waterGrad = ctx.createLinearGradient(0, waterLineY, 0, H);
-      waterGrad.addColorStop(0, 'rgba(245, 205, 218, 0.05)');
+      waterGrad.addColorStop(0, 'rgba(245, 205, 218, 0)');
+      waterGrad.addColorStop(0.4, 'rgba(245, 205, 218, 0.05)');
       waterGrad.addColorStop(1, 'rgba(245, 205, 218, 0)');
       ctx.fillStyle = waterGrad;
       ctx.fillRect(0, waterLineY, W, H - waterLineY);
@@ -335,7 +344,8 @@ export default function FallFlower(props: {
             return;
           }
           // 窄屏时按字宽收紧钳位防溢出；16:9 时原画 ±0.40/±0.30 生效。
-          const halfGlyph = (c.size * minDim) / 2;
+          // 英文整词按词宽算半宽，靠边词不顶出画面；中文不变。
+          const halfGlyph = c.size * minDim * Math.max(0.5, fsEstimateTextWidthEm(c.ch) * 0.6);
           const maxX = Math.min(0.4, Math.max(0, 0.5 - halfGlyph / W));
           const cx = Math.max(-maxX, Math.min(maxX, c.x));
           const cy = Math.max(-0.3, Math.min(0.3, c.y));
@@ -460,10 +470,10 @@ export default function FallFlower(props: {
       {sub != null && (
         <div
           style={{
-            position: 'absolute', left: 0, right: 0, bottom: '4%', zIndex: 3,
+            position: 'absolute', left: 0, right: 0, bottom: 'calc(4% + 118px)', zIndex: 3,
             textAlign: 'center', fontSize: 14, lineHeight: 1.4,
             color: palette.body, opacity: 0.85, pointerEvents: 'none',
-            padding: '0 24px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+            padding: '0 24px', ...fsSubContainerStyle(subFit),
           }}
         >
           {sub}

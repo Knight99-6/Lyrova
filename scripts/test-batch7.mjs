@@ -62,6 +62,15 @@ const fsx = fs.readFileSync('src/components/FullscreenPlayer.tsx', 'utf8');
 const dl = fs.readFileSync('src/components/DesktopLyric.tsx', 'utf8');
 const player = fs.readFileSync('src/lib/player.tsx', 'utf8');
 check(views.includes('拼图封面选四首') && views.includes('sortAlbums(albums, albumSort)'), '拼图自选+歌手排序接线');
+const queueCss = fs.readFileSync('src/index.css', 'utf8');
+check(queue.includes('pb-queue-meta') && queue.includes('pb-queue-actions')
+  && queueCss.includes('width: min(640px') && queueCss.includes('width: min(600px')
+  && queueCss.includes('flex: 1 1 240px') && queueCss.includes('.pb-queue-actions { display: flex'),
+  '播放列表面板加宽+歌名歌手两行+按钮组换行（播放栏/全屏共用）');
+check(queue.includes('PlayNextButton song={s} compact') && queue.includes('⊘')
+  && queue.includes('AddToPlaylistButton') && queue.includes('DownloadButton')
+  && queue.includes('toggleFavorite') && queue.includes('markDisliked(s)'),
+  '队列功能按钮全保留：下一首/不感兴趣图标化、加歌单/下载/喜欢/移除都在');
 check(queue.includes('pb-queue-remove') && queue.includes('p.removeQueueAt(i)') && queue.includes('从播放列表移除'), '播放列表移除按钮接线（面板不关、不误触发点歌）');
 check(player.includes('removeQueueAt') && player.includes('removeQueueItem(s.queue, s.index, removeAt)') && player.includes("playback_state: ''"), '移除逻辑在 player：按位置删、删空清恢复存档');
 check(queue.includes('reorderQueue') && queue.includes('onPointerDown') && queue.includes('data-queue-index') && !queue.includes('onDragStart'), '队列拖拽 pointer 接线（不用 HTML5 draggable，Tauri 会吞）');

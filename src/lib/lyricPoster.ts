@@ -4,7 +4,7 @@
 // 一句走同一份文案格式。剪贴板在 WebView2 里可能被拒
 // （权限/不支持 ClipboardItem），失败如实回错误文案，
 // 界面明说并给出保存 PNG 的退路，不假装成功。
-// 海报带当前装饰真版绘制：与全屏/导出共用 decorDraw 的
+// 海报带当前装饰真版绘制：与全屏共用 decorDraw 的
 // DecorRenderer 定格一帧（素心空集不画），密度倍率同全屏。
 import { DecorRenderer } from './decorDraw.js';
 import type { FsDecorSet } from './fullscreenLayout.js';

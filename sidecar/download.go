@@ -319,27 +319,23 @@ func (s *server) handleDownloadStatus(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// 导出文件落盘：前端录好的歌词视频（webm/mp4）或画好的
-// 歌词海报（png）原始字节 POST 过来，存下载目录（沿用
-// download_dir 设置），文件名清洗+重名加序号，临时文件
-// 写完 rename，不留半截。
-func (s *server) handleExportVideo(w http.ResponseWriter, r *http.Request) {
+// 海报文件落盘：前端画好的歌词海报（png）原始字节 POST
+// 过来，存下载目录（沿用 download_dir 设置），文件名
+// 清洗+重名加序号，临时文件写完 rename，不留半截。
+func (s *server) handleExportFile(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeErr(w, http.StatusMethodNotAllowed, "method_not_allowed", "请用 POST")
 		return
 	}
 	name := strings.TrimSpace(r.URL.Query().Get("filename"))
 	ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(name), "."))
-	if ext != "webm" && ext != "mp4" && ext != "png" {
-		writeErr(w, http.StatusBadRequest, "bad_request", "只支持 webm/mp4 视频或 png 海报")
+	if ext != "png" {
+		writeErr(w, http.StatusBadRequest, "bad_request", "只支持 png 海报")
 		return
 	}
 	base := sanitizeFilenamePart(strings.TrimSuffix(name, filepath.Ext(name)))
 	if base == "" {
-		base = "Lyrova 歌词视频"
-		if ext == "png" {
-			base = "Lyrova 歌词海报"
-		}
+		base = "Lyrova 歌词海报"
 	}
 	if r2 := []rune(base); len(r2) > 180 {
 		base = strings.TrimRight(string(r2[:180]), ". ")
@@ -361,13 +357,13 @@ func (s *server) handleExportVideo(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "io_error", err.Error())
 		return
 	}
-	// 30 秒 8Mbps 约 30MB，上限 200MB 防异常请求塞爆磁盘。
+	// 上限 200MB 防异常请求塞爆磁盘。
 	written, copyErr := io.Copy(out, io.LimitReader(r.Body, 200<<20))
 	closeErr := out.Close()
 	if copyErr != nil || closeErr != nil || written == 0 {
 		os.Remove(tmpPath)
 		os.Remove(dest)
-		writeErr(w, http.StatusBadRequest, "bad_request", "导出数据为空或写入失败")
+		writeErr(w, http.StatusBadRequest, "bad_request", "海报数据为空或写入失败")
 		return
 	}
 	if err := os.Rename(tmpPath, dest); err != nil {

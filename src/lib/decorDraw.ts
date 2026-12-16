@@ -1,6 +1,7 @@
-// 装饰真版绘制（全屏与导出视频共用同一份，captain 定型
+// 装饰真版绘制（全屏与歌词海报共用同一份，captain 定型
 // 399 气泡/409 樱吹雪/416 星河/437 雪/440 涟漪，萤火/
-// 细雨/星轨原样）。导出不再画简化版，画面与全屏一致；
+// 细雨 631 疏雨真质感、星轨 624 去尾真质感 captain 批准）。
+// 海报定格同一份真版，不画简化版；
 // 粒子封顶与密度倍率在此，帧率降级由调用方 setDegrade。
 import type { FsDecorSet } from './fullscreenLayout.js';
 
@@ -28,8 +29,13 @@ export class DecorRenderer {
   private decor: FsDecorSet;
   private degrade = 1;
   private snow: P[]; private petals: P[]; private flies: P[];
-  private stars: P[]; private rain: P[]; private bigBubbles: P[];
-  private trailStars: P[];
+  private stars: P[]; private bigBubbles: P[];
+  // 631 细雨如丝：三层景深疏雨（远78/中54/近25）+地面细涟漪。
+  private rainDrops: { layer: number; x: number; y: number; len: number; wid: number; spd: number; alpha: number; sway: number }[];
+  private rainRipples: { x: number; y: number; r: number; max: number; a: number; age: number; life: number }[] = [];
+  // 624 星轨漫游：真星沿轨慢转 + 极淡轨道线（去尾）。
+  private trailStars: { r: number; a: number; mag: number; temp: number; tw: number }[];
+  private trailDust: { x: number; y: number; s: number; o: number; temp: number }[];
   // 流星随机触发：间隔 4–11 秒，1–3 颗，统一右上往左下。
   private meteorNext = 1.5 + Math.random() * 3;
   private meteors: { start: number; x0: number; y0: number }[] = [];
@@ -41,9 +47,41 @@ export class DecorRenderer {
     this.petals = make(cap(42, 64), 3, 7.5);
     this.flies = make(cap(36, 54), 1.4, 3);
     this.stars = make(cap(200, 300), 0.4, 2.1);
-    this.rain = make(cap(110, 165), 9, 22);
+    // 631 原画参数移植：疏雨六成、三层景深、无白点、风偏、
+    // 地面细涟漪；密度倍率缩放、每层封顶 1.5 倍。
+    const RAIN_LAYERS = [
+      { n: 78, capN: 117, len: [7, 15], wid: [0.5, 0.8], spd: [260, 420], alpha: [0.05, 0.13] },
+      { n: 54, capN: 81, len: [13, 26], wid: [0.7, 1.1], spd: [430, 650], alpha: [0.10, 0.22] },
+      { n: 25, capN: 38, len: [24, 44], wid: [1.1, 1.7], spd: [680, 980], alpha: [0.18, 0.34] },
+    ];
+    const rr = (a: number, b: number) => a + Math.random() * (b - a);
+    this.rainDrops = RAIN_LAYERS.flatMap((L, li) =>
+      Array.from({ length: cap(L.n, L.capN) }, () => ({
+        layer: li, x: Math.random() * 1.15 - 0.07, y: Math.random() * 1.1 - 0.1,
+        len: rr(L.len[0], L.len[1]), wid: rr(L.wid[0], L.wid[1]),
+        spd: rr(L.spd[0], L.spd[1]), alpha: rr(L.alpha[0], L.alpha[1]),
+        sway: rr(0, Math.PI * 2),
+      })));
+    for (let i = 0; i < 16; i++) {
+      const life = rr(0.7, 1.3);
+      this.rainRipples.push({ x: Math.random(), y: rr(0.87, 0.985), r: rr(1, 3), max: rr(9, 26), a: rr(0.10, 0.24), age: Math.random() * life, life });
+    }
     this.bigBubbles = make(cap(20, 30), 4, 20);
-    this.trailStars = make(cap(150, 225), 0.6, 2.1);
+    // 624 原画参数移植：确定性种子构图、150 真星（密度倍率
+    // 缩放、封顶 225）+ 260 尘星（封顶 390）。
+    let seed = 20261216;
+    const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+    this.trailStars = Array.from({ length: cap(150, 225) }, () => ({
+      r: 0.06 + Math.pow(rnd(), 1.35) * 0.62,
+      a: rnd() * Math.PI * 2,
+      mag: Math.pow(rnd(), 2.6),
+      temp: Math.min(4, Math.floor(rnd() * 5)),
+      tw: rnd() * Math.PI * 2,
+    }));
+    this.trailDust = Array.from({ length: cap(260, 390) }, () => ({
+      x: rnd(), y: rnd(), s: 0.4 + rnd() * 0.9, o: 0.10 + rnd() * 0.30,
+      temp: Math.floor(rnd() * 5),
+    }));
   }
 
   setDegrade(v: number) { this.degrade = v; }
@@ -56,11 +94,13 @@ export class DecorRenderer {
 
 if (this.decor.includes('ripple')) {
   // 440 水月镜花：去泡泡纯涟漪中间档，断续圈粗细变化。
-  const g = ctx.createLinearGradient(0, h * 0.72, 0, h);
-  g.addColorStop(0, 'rgba(90,170,255,0)'); g.addColorStop(1, 'rgba(90,170,255,0.14)');
-  ctx.fillStyle = g; ctx.fillRect(0, h * 0.72, w, h * 0.28);
+  // captain 实报水面层太高切画面：压到八成半以下，涟漪
+  // 中心随之下移，渐变减淡不留异色硬边。
+  const g = ctx.createLinearGradient(0, h * 0.85, 0, h);
+  g.addColorStop(0, 'rgba(90,170,255,0)'); g.addColorStop(1, 'rgba(90,170,255,0.10)');
+  ctx.fillStyle = g; ctx.fillRect(0, h * 0.85, w, h * 0.15);
   for (let k = 0; k < 3; k++) {
-    const cx = w * (0.2 + k * 0.3); const cy = h * (0.86 + (k % 2) * 0.05);
+    const cx = w * (0.2 + k * 0.3); const cy = h * (0.905 + (k % 2) * 0.04);
     for (let rI = 0; rI < 3; rI++) {
       const frac = ((time * 0.11 + k * 0.37 + rI / 3) % 1);
       const rx = 24 + frac * 170; const ry = rx * 0.22;
@@ -189,22 +229,57 @@ if (this.decor.includes('galaxy')) {
   }
 }
 if (this.decor.includes('rain')) {
+  // 631 细雨如丝疏雨真质感（captain 批准，原画参数移植）：
+  // 三层景深、每滴长短粗细落速独立、头亮尾淡渐变无白点、
+  // 阵风风偏缓变、明暗呼吸不闪、地面细涟漪。
+  const LAYERS = [
+    { len: [7, 15], spd: [260, 420], alpha: [0.05, 0.13], blur: true },
+    { len: [13, 26], spd: [430, 650], alpha: [0.10, 0.22], blur: false },
+    { len: [24, 44], spd: [680, 980], alpha: [0.18, 0.34], blur: false },
+  ];
+  const rr = (a: number, b: number) => a + Math.random() * (b - a);
+  const dt = Math.min(0.05, dtMs / 1000);
+  const g = ctx.createLinearGradient(0, h * 0.84, 0, h);
+  g.addColorStop(0, 'rgba(140,175,220,0)'); g.addColorStop(1, 'rgba(140,175,220,0.07)');
+  ctx.fillStyle = g; ctx.fillRect(0, h * 0.84, w, h * 0.16);
+  const wind = 0.10 + 0.045 * Math.sin(time * 0.37) + 0.02 * Math.sin(time * 1.13);
   ctx.lineCap = 'round';
-  for (const r of this.active(this.rain)) {
-    r.y += r.v * dtMs / 16.7 / 340; r.x -= r.v * dtMs / 16.7 / 2600;
-    if (r.y > 1.03) { r.y = -0.03; r.x = Math.random() * 1.05; }
-    const x = r.x * w; const y = r.y * h;
-    ctx.strokeStyle = `rgba(175,205,240,${(r.a * 0.75).toFixed(3)})`;
-    ctx.lineWidth = r.s > 17 ? 1.6 : 1.1;
-    ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - r.s * 0.14, y + r.s); ctx.stroke();
+  for (const d of this.active(this.rainDrops)) {
+    const L = LAYERS[d.layer];
+    d.y += d.spd * dt / h;
+    d.x += wind * d.spd * dt / w * 0.55 + Math.sin(time * 2 + d.sway) * 0.00012;
+    if (d.y > 1.02) {
+      if (d.layer > 0 && Math.random() < 0.4 && this.rainRipples.length < 60) {
+        this.rainRipples.push({ x: ((d.x % 1) + 1) % 1, y: rr(0.87, 0.985), r: rr(1, 3), max: rr(9, 26), a: rr(0.10, 0.24), age: 0, life: rr(0.7, 1.3) });
+      }
+      d.y = rr(-0.12, -0.02); d.x = Math.random() * 1.15 - 0.07;
+      d.len = rr(L.len[0], L.len[1]); d.spd = rr(L.spd[0], L.spd[1]); d.alpha = rr(L.alpha[0], L.alpha[1]);
+    }
+    if (d.x > 1.08) d.x -= 1.15;
+    const x = d.x * w; const y = d.y * h;
+    const breathe = 0.72 + 0.28 * Math.sin(time * 0.45 + d.sway * 2.7);
+    const dx = -wind * d.len; const dy = d.len;
+    const lg = ctx.createLinearGradient(x - dx, y - dy, x, y);
+    lg.addColorStop(0, 'rgba(190,214,240,0)');
+    lg.addColorStop(0.75, `rgba(190,214,240,${(d.alpha * 0.55 * breathe).toFixed(3)})`);
+    lg.addColorStop(1, `rgba(205,225,248,${(d.alpha * 0.85 * breathe).toFixed(3)})`);
+    ctx.strokeStyle = lg; ctx.lineWidth = d.wid;
+    if (L.blur) { ctx.shadowColor = 'rgba(170,200,235,0.35)'; ctx.shadowBlur = 2; } else ctx.shadowBlur = 0;
+    ctx.beginPath(); ctx.moveTo(x - dx, y - dy); ctx.lineTo(x, y); ctx.stroke();
   }
-  for (let k = 0; k < 7; k++) {
-    const frac = ((time * 0.35 + k * 0.17) % 1);
-    const cx = w * (0.08 + k * 0.14); const cy = h * (0.94 + (k % 2) * 0.025);
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, 8 + frac * 42, (8 + frac * 42) * 0.22, 0, 0, Math.PI * 2);
-    ctx.strokeStyle = `rgba(170,205,240,${(0.35 * (1 - frac)).toFixed(3)})`;
-    ctx.lineWidth = 1.1; ctx.stroke();
+  ctx.shadowBlur = 0;
+  for (let j = this.rainRipples.length - 1; j >= 0; j--) {
+    const rp = this.rainRipples[j]; rp.age += dt;
+    const p = rp.age / rp.life;
+    if (p >= 1) { this.rainRipples.splice(j, 1); continue; }
+    const r = rp.r + (rp.max - rp.r) * (1 - Math.pow(1 - p, 2));
+    ctx.strokeStyle = `rgba(185,212,242,${(rp.a * (1 - p)).toFixed(3)})`;
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.ellipse(rp.x * w, rp.y * h, r, r * 0.30, 0, 0, Math.PI * 2); ctx.stroke();
+    if (p < 0.6) {
+      ctx.strokeStyle = `rgba(185,212,242,${(rp.a * 0.5 * (1 - p)).toFixed(3)})`;
+      ctx.beginPath(); ctx.ellipse(rp.x * w, rp.y * h, r * 0.55, r * 0.17, 0, 0, Math.PI * 2); ctx.stroke();
+    }
   }
 }
 if (this.decor.includes('bubble')) {
@@ -236,22 +311,55 @@ if (this.decor.includes('bubble')) {
   }
 }
 if (this.decor.includes('startrail')) {
-  const cx = w * 0.52; const cy = h * 0.42;
-  const spin = time * 0.013;
-  for (const s of this.active(this.trailStars)) {
-    const ang = s.ph + spin;
-    const rad = (0.08 + s.hue * 0.62) * Math.max(w, h);
-    const x = cx + Math.cos(ang) * rad;
-    const y = cy + Math.sin(ang) * rad * 0.72;
-    if (x < -20 || x > w + 20 || y < -20 || y > h + 20) continue;
-    const tw = 0.4 + 0.6 * Math.abs(Math.sin(time * s.v + s.ph * 3));
-    ctx.strokeStyle = `rgba(205,218,245,${(0.38 * tw).toFixed(3)})`;
-    ctx.lineWidth = 0.9;
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, rad, rad * 0.72, 0, ang - 0.045, ang);
-    ctx.stroke();
-    ctx.fillStyle = `rgba(238,243,255,${(s.a * tw).toFixed(3)})`;
-    ctx.beginPath(); ctx.arc(x, y, s.s * 0.75, 0, Math.PI * 2); ctx.fill();
+  // 624 星轨漫游去尾真质感（captain 批准，原画参数移植）：
+  // 6 条极淡椭圆轨道线近亮远淡、150 真星小核+极短柔光
+  // 沿轨慢转（整圈约 5 分钟）、260 尘星打底，无月亮不闪。
+  const TEMPS = [
+    ['255,244,224', '255,214,160'], ['255,255,255', '205,222,255'],
+    ['219,233,255', '150,185,255'], ['255,227,192', '255,190,120'],
+    ['198,220,255', '130,170,255'],
+  ];
+  const TILT = 0.44; const ROT = 0.021;
+  const cx = w * 0.5; const cy = h * 0.46; const R = Math.max(w, h) * 0.78;
+  const pos = (r: number, a: number) => ({
+    x: cx + Math.cos(a) * r * R,
+    y: cy + Math.sin(a) * r * R * TILT,
+    depth: Math.sin(a),
+  });
+  for (const d of this.active(this.trailDust)) {
+    ctx.fillStyle = `rgba(${TEMPS[d.temp][0]},${d.o.toFixed(3)})`;
+    ctx.beginPath(); ctx.arc(d.x * w, d.y * h, d.s, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.lineCap = 'round';
+  for (const ring of [0.14, 0.22, 0.31, 0.40, 0.50, 0.60]) {
+    for (let j = 0; j < 72; j++) {
+      const a0 = j / 72 * Math.PI * 2; const a1 = (j + 1) / 72 * Math.PI * 2;
+      const p0 = pos(ring, a0); const p1 = pos(ring, a1);
+      const near = 0.5 + 0.5 * ((p0.depth + p1.depth) / 2);
+      ctx.strokeStyle = `rgba(165,190,235,${(0.018 + 0.035 * near).toFixed(3)})`;
+      ctx.lineWidth = 0.7;
+      ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke();
+    }
+  }
+  const order = this.active(this.trailStars).slice()
+    .sort((p, q) => Math.sin(p.a + time * ROT) - Math.sin(q.a + time * ROT));
+  for (const s of order) {
+    const p = pos(s.r, s.a + time * ROT);
+    if (p.x < -30 || p.x > w + 30 || p.y < -30 || p.y > h + 30) continue;
+    const breathe = 1 + 0.05 * Math.sin(time * 0.5 + s.tw);
+    const near = 0.72 + 0.28 * p.depth;
+    const coreR = (0.55 + s.mag * 1.25) * breathe * (0.85 + 0.15 * p.depth);
+    const haloR = coreR * (3.6 + s.mag * 2.4);
+    const a = (0.35 + s.mag * 0.65) * near;
+    const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, haloR);
+    g.addColorStop(0, `rgba(${TEMPS[s.temp][1]},${(0.50 * a).toFixed(3)})`);
+    g.addColorStop(0.25, `rgba(${TEMPS[s.temp][1]},${(0.20 * a).toFixed(3)})`);
+    g.addColorStop(0.55, `rgba(${TEMPS[s.temp][1]},${(0.06 * a).toFixed(3)})`);
+    g.addColorStop(1, `rgba(${TEMPS[s.temp][1]},0)`);
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(p.x, p.y, haloR, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = `rgba(${TEMPS[s.temp][0]},${Math.min(1, a + 0.25).toFixed(3)})`;
+    ctx.beginPath(); ctx.arc(p.x, p.y, coreR, 0, Math.PI * 2); ctx.fill();
   }
 }
       }

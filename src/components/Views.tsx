@@ -2132,7 +2132,7 @@ export const SettingsView = memo(function SettingsView() {
           />
           <span>{p.desktopLyricStyle.colorDeepenLevel}%</span>
         </div>
-        <p className="hint">歌词太淡时拉深：0=关，越大未唱、次行和前后句越浓，有色颜色越饱和，鼠标远离自动半透明也淡得越浅；样式形状和动画不变。桌面歌词工具条「深」按钮也能拉同一条深度。默认 0。</p>
+        <p className="hint">歌词太淡时拉深：0=关，越大未唱、次行和前后句越浓，有色颜色越饱和压暗，鼠标远离自动半透明也淡得越浅；60 以上加强得更快，100 最深。样式形状和动画不变。桌面歌词工具条「深」按钮也能拉同一条深度。默认 0。</p>
         <div className="setting-row">
           <label>样式</label>
           <Dropdown value={p.desktopLyricStyle.variant} ariaLabel="桌面歌词样式"

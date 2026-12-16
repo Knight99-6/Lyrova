@@ -33,7 +33,7 @@ use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 use std::sync::OnceLock;
 
 use windows::core::PCWSTR;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     CreateBitmap, CreateDIBSection, DeleteObject, GetMonitorInfoW, MonitorFromWindow, BITMAPINFO,
     BITMAPINFOHEADER, DIB_RGB_COLORS, HBITMAP, HDC, MONITORINFO, MONITOR_DEFAULTTONEAREST,
@@ -47,9 +47,10 @@ use windows::Win32::UI::Shell::{
     THUMBBUTTON,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallWindowProcW, ChangeWindowMessageFilterEx, CreateIconIndirect, DestroyIcon,
-    RegisterWindowMessageW, SetWindowLongPtrW, GWLP_WNDPROC, HICON, ICONINFO, MINMAXINFO,
-    MSGFLT_ALLOW, WM_COMMAND, WM_GETMINMAXINFO, WNDPROC,
+    CallWindowProcW, ChangeWindowMessageFilterEx, CreateIconIndirect, DestroyIcon, GetWindowRect,
+    IsZoomed, RegisterWindowMessageW, SetWindowLongPtrW, GWLP_WNDPROC, HICON, ICONINFO,
+    MINMAXINFO, MSGFLT_ALLOW, NCCALCSIZE_PARAMS, WM_COMMAND, WM_GETMINMAXINFO, WM_NCCALCSIZE,
+    WNDPROC,
 };
 
 const ID_PREV: u32 = 1;
@@ -269,6 +270,42 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
     let old = OLD_PROC.load(Ordering::Relaxed);
     let prev: WNDPROC = std::mem::transmute(old);
     let result = CallWindowProcW(prev, hwnd, msg, wparam, lparam);
+    if msg == WM_NCCALCSIZE && wparam.0 != 0 && lparam.0 != 0 {
+        // 最大化铺满（captain 报铺不满整屏）：先让 Tao 算完，
+        // 再按浏览器标准几何把客户区改成工作区整幅——任务栏
+        // 自动隐藏时工作区等于整屏正好铺满、底边仍可唤出
+        // 任务栏；任务栏显示时不盖任务栏。只在最大化时动，
+        // 拖拽/贴边分屏/还原尺寸/最小化都不经过这里；真全屏
+        // 歌词由 maximized_client_rect 判 None 不干预。
+        unsafe {
+            if IsZoomed(hwnd).as_bool() {
+                let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+                let mut info = MONITORINFO {
+                    cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                    ..Default::default()
+                };
+                let mut win = RECT::default();
+                if GetMonitorInfoW(monitor, &mut info).as_bool()
+                    && GetWindowRect(hwnd, &mut win).is_ok()
+                {
+                    let tup = |r: RECT| (r.left, r.top, r.right, r.bottom);
+                    if let Some((l, t, r, b)) = crate::maximized_client_rect(
+                        tup(info.rcWork),
+                        tup(info.rcMonitor),
+                        tup(win),
+                    ) {
+                        let params = &mut *(lparam.0 as *mut NCCALCSIZE_PARAMS);
+                        params.rgrc[0] = RECT {
+                            left: l,
+                            top: t,
+                            right: r,
+                            bottom: b,
+                        };
+                    }
+                }
+            }
+        }
+    }
     if msg == WM_GETMINMAXINFO && lparam.0 != 0 {
         // 无框主窗最大化铺满工作区（captain 报任务栏隐藏时
         // 铺不满）：先让原窗口过程填最小尺寸等字段，再把最大

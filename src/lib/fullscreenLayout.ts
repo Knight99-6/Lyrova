@@ -74,7 +74,7 @@ export const FS_LAYOUT_DEFAULT_COLORS: Record<FsLayout, FsColorPair> = {
   vertical: { body: '#ffffff', highlight: '#00a8ff' }, // 竖排冰蓝
   karaoke: { body: '#ffffff', highlight: '#f5b95f' }, // 卡拉OK电影金（143）
   minimal: { body: '#ffffff', highlight: '#4dabf7' }, // 极简浅蓝白（饱和版）
-  wordsea: { body: '#ffffff', highlight: '#ffc94d' }, // 字海白字金填（172）
+  wordsea: { body: '#ffffff', highlight: '#efe9ff' }, // 字海薰衣草白中间档柔光（639B captain 定，原金填太跳）
   lightriver: { body: '#ffffff', highlight: '#39c6ff' }, // 光河白字冰蓝填（173）
   bubble: { body: '#ffffff', highlight: '#fff0d6' }, // 浮生若梦聊天气泡群唱（568，白亮高亮 captain 定）
   tilt: { body: '#ffffff', highlight: '#7cc4ff' }, // 侧倾时光白字冰蓝填（262）
@@ -147,7 +147,7 @@ export function fsBubbleTimeLabel(startMs: number): string {
 export function fsScatterPos(index: number): { x: number; y: number } {
   let h = (Math.max(0, Math.floor(index)) + 1) * 2654435761 >>> 0;
   const rnd = () => { h ^= h << 13; h ^= h >>> 17; h ^= h << 5; h >>>= 0; return h / 4294967296; };
-  return { x: 4 + rnd() * 52, y: 6 + rnd() * 62 };
+  return { x: 4 + rnd() * 52, y: 14 + rnd() * 54 };
 }
 
 export function fsThemeAccent(
@@ -227,6 +227,126 @@ export function fsVerticalFontVh(charCount: number, slotEm: number, budgetVh = 7
   const n = Math.max(1, Math.floor(charCount) || 1);
   const slot = slotEm > 0 ? slotEm : 1.57;
   return budgetVh / (n * slot);
+}
+
+// 长句 fit（captain 2026-12-16 实报影随声至英文长句左右
+// 贴边、词尾顶出画面）：按文本真实宽度算缩放，目标左右
+// 各留至少约 4% 边距（调用方给 availablePx = 92% 宽或
+// 容器内容宽取小），短句 scale=1 定版观感零变化。旧估算
+// 只按字符数折算、没算用户字距（--fs-letter-spacing 可达
+// 0.60em）与字号缩放，长英文句必然溢出；这里字距、单元
+// padding（extraEm）都计入总宽。英文按单词不拆字母的
+// 单位口径不变（timedLyricUnits），fit 只缩字号不拆词。
+export function fsEstimateTextWidthEm(text: string): number {
+  let em = 0;
+  for (const ch of text ?? '') {
+    const cp = ch.codePointAt(0) ?? 0;
+    if (/\s/.test(ch)) em += 0.34;
+    else if (
+      (cp >= 0x1100 && cp <= 0x11ff) || (cp >= 0x2e80 && cp <= 0x9fff)
+      || (cp >= 0xa000 && cp <= 0xa4ff) || (cp >= 0xac00 && cp <= 0xd7af)
+      || (cp >= 0xf900 && cp <= 0xfaff) || (cp >= 0xfe30 && cp <= 0xfe6f)
+      || (cp >= 0xff00 && cp <= 0xff60) || cp >= 0x20000
+    ) em += 1;
+    else if (/\p{M}/u.test(ch)) em += 0;
+    else if ('iljI.,:;!\'’|()[]'.includes(ch)) em += 0.3;
+    else if ('ftr-'.includes(ch)) em += 0.42;
+    else if ('mwMW'.includes(ch)) em += 0.95;
+    else if (ch >= 'A' && ch <= 'Z') em += 0.74;
+    else if (ch >= '0' && ch <= '9') em += 0.6;
+    else if (/\p{L}/u.test(ch)) em += 0.56;
+    else em += 0.4;
+  }
+  return em;
+}
+
+export type FsTextMeasurer = (text: string, fontPx: number) => number;
+
+export function fsFitScale(
+  text: string,
+  fontPx: number,
+  availablePx: number,
+  measure?: FsTextMeasurer,
+  opts?: { letterSpacingEm?: number; extraEm?: number; minScale?: number },
+): number {
+  if (!text?.trim() || !(fontPx > 0) || !(availablePx > 0)) return 1;
+  const glyphPx = measure ? measure(text, fontPx) : fsEstimateTextWidthEm(text) * fontPx;
+  if (!(glyphPx > 0)) return 1;
+  const spacingPx = ((opts?.letterSpacingEm ?? 0) * [...text].length + (opts?.extraEm ?? 0)) * fontPx;
+  const totalPx = glyphPx + spacingPx;
+  if (totalPx <= availablePx) return 1;
+  const minScale = Math.min(1, Math.max(0, opts?.minScale ?? 0));
+  return Math.max(minScale, availablePx / totalPx);
+}
+
+// 落花/星轨/雨落底部译文（罗马音+译文）长句适配
+// （captain 定修法）：短译文原字号单行不变；装不下
+// 先缩字号单行，缩到可读下限（max(11px, 基准 68%)）
+// 还装不下就自动两行（字号按两行宽回算、不超基准），
+// 极端长到两行 11px 都装不下时保 11px 继续折行，
+// 绝不省略号截断。availablePx 调用方已留边，估宽
+// 再乘 1.04 安全系数防贴边。
+export interface FsSubFit { fontPx: number; wrap: boolean; maxWidthPx: number }
+export function fsSubFit(texts: string[], basePx: number, availablePx: number): FsSubFit {
+  const base = basePx > 0 ? basePx : 16;
+  const avail = availablePx > 0 ? availablePx : 0;
+  const maxEm = Math.max(0, ...(texts ?? []).map((t) => fsEstimateTextWidthEm(t ?? ''))) * 1.04;
+  if (!(maxEm > 0) || !(avail > 0) || maxEm * base <= avail) {
+    return { fontPx: base, wrap: false, maxWidthPx: avail };
+  }
+  const oneLinePx = avail / maxEm;
+  const readablePx = Math.max(11, base * 0.68);
+  if (oneLinePx >= readablePx) return { fontPx: oneLinePx, wrap: false, maxWidthPx: avail };
+  return { fontPx: Math.max(11, Math.min(base, (2 * avail) / maxEm)), wrap: true, maxWidthPx: avail };
+}
+
+// fsSubFit 落到译文容器的样式：字号经 --fs-translation-size
+// 覆盖内层 .lyric-sub（短译文 fontPx=基准，与原 var 相同
+// 不变）；单行 nowrap 靠缩字装下，两行 normal+anywhere
+// 折行且 maxWidth 限宽居中留边。无 fit 时不覆盖、容器
+// 默认折行也不截断。
+export function fsSubContainerStyle(
+  fit?: FsSubFit,
+): Record<string, string | number | undefined> {
+  if (!fit) return { whiteSpace: 'normal', overflowWrap: 'anywhere' };
+  return {
+    '--fs-translation-size': `${fit.fontPx.toFixed(1)}px`,
+    whiteSpace: fit.wrap ? 'normal' : 'nowrap',
+    overflowWrap: fit.wrap ? 'anywhere' : 'normal',
+    maxWidth: fit.wrap && fit.maxWidthPx > 0 ? fit.maxWidthPx : undefined,
+    marginLeft: 'auto',
+    marginRight: 'auto',
+  };
+}
+
+// DOM 侧真实测宽：canvas measureText 按当前字体/字重测，
+// 同字体同文本缓存 em 宽（100px 基准）。无 canvas（测试/
+// 非 DOM）退字符宽度估算。字距不在这里加，由 fsFitScale
+// 的 letterSpacingEm 统一计入，避免双算。
+const fsMeasureCache = new Map<string, number>();
+let fsMeasureCtx: CanvasRenderingContext2D | null | undefined;
+export function fsCanvasTextMeasurer(fontFamily: string, fontWeight = 600): FsTextMeasurer {
+  return (text, fontPx) => {
+    if (fsMeasureCtx === undefined) {
+      try {
+        fsMeasureCtx = typeof document !== 'undefined'
+          ? document.createElement('canvas').getContext('2d') : null;
+      } catch { fsMeasureCtx = null; }
+    }
+    if (!fsMeasureCtx) return fsEstimateTextWidthEm(text) * fontPx;
+    const key = `${fontWeight}|${fontFamily}|${text}`;
+    let em = fsMeasureCache.get(key);
+    if (em === undefined) {
+      try {
+        fsMeasureCtx.font = `${fontWeight} 100px ${fontFamily}`;
+        const w = fsMeasureCtx.measureText(text).width;
+        em = Number.isFinite(w) && w > 0 ? w / 100 : fsEstimateTextWidthEm(text);
+      } catch { em = fsEstimateTextWidthEm(text); }
+      if (fsMeasureCache.size > 4000) fsMeasureCache.clear();
+      fsMeasureCache.set(key, em);
+    }
+    return em * fontPx;
+  };
 }
 
 // 整行已唱比例 0–1：逐字时间戳按字数加权（已唱词计全字数、
@@ -472,12 +592,11 @@ export function fsSeededRandom(text: string): () => number {
 export interface FsCharPos { x: number; y: number; scale: number; rot: number }
 export const FS_NEW_LAYOUTS: FsLayout[] = ['starletter', 'rainpoem', 'fallflower'];
 // 透视空间四版（554–557 定型，无圈无光晕、唱到放大转正）：
-// 与新版式同走 FullscreenNewLayout 分发；导出视频走
-// lib/perspective 同一份真绘制，不再降级。
+// 与新版式同走 FullscreenNewLayout 分发，绘制本体在
+// lib/perspective。
 export const FS_PERSPECTIVE_LAYOUTS: FsLayout[] = ['deepspace', 'starcluster', 'twilightrise', 'tidedust'];
 // 窗棂流光/七色归一/影随声至（610/611/608 定版）：与新版式
-// 同走 FullscreenNewLayout 分发；导出视频走
-// exportNewLayouts 真绘制，不再降级。
+// 同走 FullscreenNewLayout 分发。
 export const FS_TRIO_LAYOUTS: FsLayout[] = ['neonblinds', 'prism', 'shadowduet'];
 
 // 四版式逐字坐标：长句靠组件缩字号，坐标本身全屏铺开；

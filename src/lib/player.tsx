@@ -199,7 +199,6 @@ interface PlayerApi extends PlayerState {
   applyFullscreenPreset: (preset: FsPreset) => string; // 返回提示（背景缺失等），空串=无
   saveCurrentAsPreset: (name: string) => void;
   deleteFullscreenPreset: (id: string) => void;
-  getExportAudioStream: () => MediaStream | null; // 导出视频抓当前音频轨
   fullscreenLyricOffset: { x: number; y: number }; // 歌词位置偏移 px（居中基准）
   setFullscreenLyricOffset: (x: number, y: number) => void;
   songMemory: boolean; // 歌曲记忆开关，默认开
@@ -526,7 +525,6 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [eqGains, setEqGains] = useState<number[]>(() => normalizeGains(null));
   const eqGainsRef = useRef<number[]>(normalizeGains(null));
   const eqGraphRef = useRef<{ ctx: AudioContext; filters: BiquadFilterNode[] } | null>(null);
-  const eqExportDestRef = useRef<MediaStreamAudioDestinationNode | null>(null);
   const eqFailedRef = useRef(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const stateRef = useRef(state);
@@ -1301,31 +1299,6 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       return next;
     });
   }, []);
-
-  // 导出视频抓音频轨：EQ 图已建时从滤波链尾分一路到
-  // MediaStreamDestination（双 deck 淡变都进得来）；没建图
-  // 直接 audio.captureStream。抓不到回 null，导出只录画面
-  // 并在界面明说，不假装有声。
-  const getExportAudioStream = useCallback((): MediaStream | null => {
-    const graph = eqGraphRef.current;
-    if (graph) {
-      try {
-        if (!eqExportDestRef.current) {
-          eqExportDestRef.current = graph.ctx.createMediaStreamDestination();
-          graph.filters[graph.filters.length - 1].connect(eqExportDestRef.current);
-        }
-        void graph.ctx.resume().catch(() => undefined);
-        return eqExportDestRef.current.stream;
-      } catch { return null; }
-    }
-    const deck = currentDeck() as (HTMLAudioElement & {
-      captureStream?: () => MediaStream;
-      mozCaptureStream?: () => MediaStream;
-    }) | null;
-    try {
-      return deck?.captureStream?.() ?? deck?.mozCaptureStream?.() ?? null;
-    } catch { return null; }
-  }, [currentDeck]);
 
   const setFullscreenLyricOffset = useCallback((x: number, y: number) => {
     // 按当前窗口半宽/半高钳制：能移到边缘、不越界，存值也不
@@ -3405,7 +3378,6 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setFullscreenWatermark,
     fullscreenPresets: [...FS_BUILTIN_PRESETS, ...customPresets],
     applyFullscreenPreset, saveCurrentAsPreset, deleteFullscreenPreset,
-    getExportAudioStream,
     fullscreenLyricOffset,
     setFullscreenLyricOffset,
     songMemory,
@@ -3440,7 +3412,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     focus, focusRemaining, startFocusTimer, pauseFocusTimer,
     resumeFocusTimer, cancelFocusTimer, dismissFocusDone,
     appendQueue, removeFromQueue, removeQueueAt, reorderQueue, playNext,
-  }), [state, playSong, playAt, togglePlay, next, prev, seek, getMediaTimeMs, setVolume, toggleMute, cycleRepeat, toggleShuffle, changeQuality, toggleFavorite, desktopLyric, desktopLyricPending, setDesktopLyric, desktopLyricStyle, setDesktopLyricStyle, desktopLyricLocked, setDesktopLyricLocked, desktopLyricTranslation, setDesktopLyricTranslation, desktopLyricRoma, setDesktopLyricRoma, fullscreenLyricStyle, setFullscreenLyricStyle, customFonts, importCustomFont, deleteCustomFont, fullscreenLyricTranslation, setFullscreenLyricTranslation, fullscreenLyricTranslationFontSize, setFullscreenLyricTranslationFontSize, fullscreenLyricFontScale, setFullscreenLyricFontScale, fullscreenLyricRoma, setFullscreenLyricRoma, fullscreenLayout, setFullscreenLayout, fullscreenSpectrum, setFullscreenSpectrum, fullscreenOpacity, setFullscreenOpacity, windowFullscreen, toggleWindowFullscreen, fullscreenDecor, setFullscreenDecor, fullscreenDecorDensity, setFullscreenDecorDensity, fullscreenWatermark, setFullscreenWatermark, customPresets, applyFullscreenPreset, saveCurrentAsPreset, deleteFullscreenPreset, getExportAudioStream, fullscreenLyricOffset, setFullscreenLyricOffset, songMemory, setSongMemory, globalMode, setGlobalMode, autoRecommendLayout, setAutoRecommendLayout, dlSyncFsColor, setDlSyncFsColor, lyricAnim, setLyricAnim, layoutNotice, dismissLayoutNotice, appTheme, setAppTheme, appThemeBgType, appThemeBgName, appThemeBgTick, refreshAppThemeBg, appThemeBgShade, setAppThemeBgShade, fullscreenBgEnabled, setFullscreenBgEnabled, fullscreenBgType, fullscreenBgName, fullscreenBgTick, fullscreenBgFile, uploadFullscreenBg, clearFullscreenBg, setFullscreen, eqPreset, eqGains, setEqualizer, sleep, sleepRemaining, setSleepTimer, crossfadeSeconds, setCrossfadeSeconds, miniPlayer, setMiniPlayer, fullscreenWheelAction, setFullscreenWheelAction, duetMode, setDuetMode, lyricTimeOffsetMs, setLyricTimeOffsetMs, qualityNetworkAuto, setQualityNetworkAuto, layoutFavorites, toggleLayoutFavorite, layoutRecent, multiLyric, multiLyricPending, setMultiLyric, multiMonitorIndex, setMultiMonitorIndex, fullscreenPinyin, setFullscreenPinyin, reduceMotion, setReduceMotion, resumeHint, dismissResumeHint, continueResume, audioOutputLabel, focus, focusRemaining, startFocusTimer, pauseFocusTimer, resumeFocusTimer, cancelFocusTimer, dismissFocusDone, appendQueue, removeFromQueue, removeQueueAt, reorderQueue, playNext, cancelAutoSkip]);
+  }), [state, playSong, playAt, togglePlay, next, prev, seek, getMediaTimeMs, setVolume, toggleMute, cycleRepeat, toggleShuffle, changeQuality, toggleFavorite, desktopLyric, desktopLyricPending, setDesktopLyric, desktopLyricStyle, setDesktopLyricStyle, desktopLyricLocked, setDesktopLyricLocked, desktopLyricTranslation, setDesktopLyricTranslation, desktopLyricRoma, setDesktopLyricRoma, fullscreenLyricStyle, setFullscreenLyricStyle, customFonts, importCustomFont, deleteCustomFont, fullscreenLyricTranslation, setFullscreenLyricTranslation, fullscreenLyricTranslationFontSize, setFullscreenLyricTranslationFontSize, fullscreenLyricFontScale, setFullscreenLyricFontScale, fullscreenLyricRoma, setFullscreenLyricRoma, fullscreenLayout, setFullscreenLayout, fullscreenSpectrum, setFullscreenSpectrum, fullscreenOpacity, setFullscreenOpacity, windowFullscreen, toggleWindowFullscreen, fullscreenDecor, setFullscreenDecor, fullscreenDecorDensity, setFullscreenDecorDensity, fullscreenWatermark, setFullscreenWatermark, customPresets, applyFullscreenPreset, saveCurrentAsPreset, deleteFullscreenPreset, fullscreenLyricOffset, setFullscreenLyricOffset, songMemory, setSongMemory, globalMode, setGlobalMode, autoRecommendLayout, setAutoRecommendLayout, dlSyncFsColor, setDlSyncFsColor, lyricAnim, setLyricAnim, layoutNotice, dismissLayoutNotice, appTheme, setAppTheme, appThemeBgType, appThemeBgName, appThemeBgTick, refreshAppThemeBg, appThemeBgShade, setAppThemeBgShade, fullscreenBgEnabled, setFullscreenBgEnabled, fullscreenBgType, fullscreenBgName, fullscreenBgTick, fullscreenBgFile, uploadFullscreenBg, clearFullscreenBg, setFullscreen, eqPreset, eqGains, setEqualizer, sleep, sleepRemaining, setSleepTimer, crossfadeSeconds, setCrossfadeSeconds, miniPlayer, setMiniPlayer, fullscreenWheelAction, setFullscreenWheelAction, duetMode, setDuetMode, lyricTimeOffsetMs, setLyricTimeOffsetMs, qualityNetworkAuto, setQualityNetworkAuto, layoutFavorites, toggleLayoutFavorite, layoutRecent, multiLyric, multiLyricPending, setMultiLyric, multiMonitorIndex, setMultiMonitorIndex, fullscreenPinyin, setFullscreenPinyin, reduceMotion, setReduceMotion, resumeHint, dismissResumeHint, continueResume, audioOutputLabel, focus, focusRemaining, startFocusTimer, pauseFocusTimer, resumeFocusTimer, cancelFocusTimer, dismissFocusDone, appendQueue, removeFromQueue, removeQueueAt, reorderQueue, playNext, cancelAutoSkip]);
 
   const settingsValue = useMemo<PlayerSettingsApi>(() => ({
     desktopLyric, desktopLyricPending, setDesktopLyric, desktopLyricStyle,

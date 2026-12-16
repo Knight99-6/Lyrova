@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import type { DesktopLyricUpdate } from '../lib/types';
-import { DL_COLOR_SWATCHES, DL_DEFAULT_STYLE, DL_HIGHLIGHT_SWATCHES, DL_VARIANTS, dlAutoFadeDelayMs, dlAutoFadeOpacity, dlChromeVisible, dlFlowChars, dlLaserCharColor, dlLaserUnifiedColor, dlFontFamily, dlFontMaxWeight, dlHighlightClip, dlHighlightClipVertical, dlIsVerticalVariant, dlLaserCharMotion, dlLineSungWidth, dlCustomColors, dlDeepenHex, dlDisplayColors, DL_VARIANT_DEFAULT_COLORS, dlNeonCharMotion, dlNeonChars, dlNearScreenEdge, dlVariantColors, dlVerticalCharColor, dlVerticalLayout, dlVerticalTheme, dlWindowSize, normalizeDlStyle, resolveDlBadge, resolveDlLocked } from '../lib/desktopLyricStyle';
+import { DL_COLOR_SWATCHES, DL_DEFAULT_STYLE, DL_HIGHLIGHT_SWATCHES, DL_VARIANTS, dlAutoFadeDelayMs, dlAutoFadeOpacity, dlChromeVisible, dlFlowChars, dlLaserCharColor, dlLaserUnifiedColor, dlFontFamily, dlFontMaxWeight, dlHighlightClip, dlHighlightClipVertical, dlIsVerticalVariant, dlLaserCharMotion, dlLineSungWidth, dlCustomColors, dlDeepenHex, dlDeepenStrength, dlDisplayColors, DL_VARIANT_DEFAULT_COLORS, dlNeonCharMotion, dlNeonChars, dlNearScreenEdge, dlVariantColors, dlVerticalCharColor, dlVerticalTheme, dlWindowSize, dlFitHorizontalLine, dlSplitWordsTwoLines, dlVerticalFitFontSize, dlFitVerticalLine, dlSubFontSize, normalizeDlStyle, resolveDlBadge, resolveDlLocked } from '../lib/desktopLyricStyle';
 import type { DlBadgeKind, DlVerticalTheme } from '../lib/desktopLyricStyle';
 import { verticalSubTokens } from '../lib/lyrics';
 import { lyricAnimChars, lyricAnimCharColor, lyricAnimCharState, lyricAnimCurrentIndex, normalizeLyricAnim } from '../lib/lyricAnim';
@@ -417,9 +417,15 @@ export default function DesktopLyric() {
   // 只改顶层的 clip-path/mask，不 setState 重渲染整窗。
   // 不用渐变裁字：离屏渲染字边更薄更毛（captain 说毛刺多）。
   const baseWordElsRef = useRef<(HTMLSpanElement | null)[]>([]);
-  const hiLayerRef = useRef<HTMLDivElement | null>(null);
+  // 竖排极长句主列分两列时每列一个高亮层，裁切逐列折算。
+  const hiColRefs = useRef<(HTMLDivElement | null)[]>([]);
   // 双行倒影高亮层：与主行高亮层同一裁切同步（预览 561）。
-  const reflectHiRef = useRef<HTMLDivElement | null>(null);
+  // 横排长句两行：每行一个高亮层/倒影高亮层，裁切按行折算；
+  // rowCountsRef 记每行词数，widthsRef 按行顺序平铺。
+  const hiRowRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const reflectHiRowRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const rowCountsRef = useRef<number[]>([]);
+  const effectiveWordsRef = useRef<{ start: number; end: number; text: string }[]>([]);
   const wordsRef = useRef<{ start: number; end: number }[]>([]);
   const widthsRef = useRef<number[]>([]);
   const fontSizeRef = useRef(DL_DEFAULT_STYLE.fontSize);
@@ -524,7 +530,7 @@ export default function DesktopLyric() {
       if (badge) {
         // 角标跟高亮色（改过才跟，默认定版角标色走 CSS）。
         badge.style.color = flowStateRef.current.highlightCustom
-          ? dlDeepenHex(highlightColorRef.current, flowStateRef.current.colorDeepenLevel / 100) : '';
+          ? dlDeepenHex(highlightColorRef.current, dlDeepenStrength(flowStateRef.current.colorDeepenLevel)) : '';
         badge.style.opacity = m.glow > 0.02 ? String(Math.min(1, 0.25 + m.glow)) : '0';
         const kind = badgeKindRef.current;
         const rot = kind === 'snow' ? (wall / 55) % 360
@@ -542,7 +548,7 @@ export default function DesktopLyric() {
     const tMs = base.playing ? base.tMs + (performance.now() - base.at) : base.tMs;
     const chars = animCharsRef.current;
     const cur = lyricAnimCurrentIndex(chars, tMs);
-    const deepenT = flowStateRef.current.colorDeepenLevel / 100;
+    const deepenT = dlDeepenStrength(flowStateRef.current.colorDeepenLevel);
     const body = dlDeepenHex(flowStateRef.current.baseColor, deepenT);
     const hi = dlDeepenHex(highlightColorRef.current, deepenT);
     chars.forEach((c, i) => {
@@ -550,7 +556,8 @@ export default function DesktopLyric() {
       if (!el) return;
       const st = lyricAnimCharState(animRef.current, tMs, c.start, c.end, i, cur);
       el.style.transform = `translateY(${st.translateYEm.toFixed(3)}em) scale(${st.scale.toFixed(3)})`;
-      el.style.opacity = String(Math.max(st.opacity, 0.85 * deepenT));
+      // 动画不透明下限跟深度强度走（旧满档 0.85、新 100 档封顶 0.97），不压动画本身的 1。
+      el.style.opacity = String(Math.max(st.opacity, Math.min(0.97, 0.85 * deepenT)));
       el.style.filter = st.blurEm > 0.004 ? `blur(${st.blurEm.toFixed(3)}em)` : '';
       if (animRef.current === 'fill') {
         const pct = Math.round(st.fill * 100);
@@ -579,7 +586,7 @@ export default function DesktopLyric() {
       if (!badge) return;
       const m = dlNeonCharMotion(tMs, c.start, c.end);
       badge.style.color = flowStateRef.current.highlightCustom
-        ? dlDeepenHex(highlightColorRef.current, flowStateRef.current.colorDeepenLevel / 100) : '';
+        ? dlDeepenHex(highlightColorRef.current, dlDeepenStrength(flowStateRef.current.colorDeepenLevel)) : '';
       badge.style.opacity = m.glow > 0.02 ? String(Math.min(1, 0.25 + m.glow)) : '0';
       const rot = kind === 'snow' ? (wall / 55) % 360
         : kind === 'petal' ? Math.sin(wall / 600 + i) * 16 : 0;
@@ -592,28 +599,47 @@ export default function DesktopLyric() {
     if (themeRef.current) { applyVerticalTheme(); return; }
     if (!dlIsVerticalVariant(variantRef.current) && animRef.current !== 'light') { applyAnim(); applyBadge(); return; }
     applyBadge();
-    const el = hiLayerRef.current;
-    if (!el) return;
     const base = baseRef.current;
     const now = base.playing ? base.tMs + (performance.now() - base.at) : base.tMs;
     const sung = dlLineSungWidth(now, wordsRef.current, widthsRef.current);
     if (Math.abs(sung - lastSungRef.current) < 0.1) return;
     lastSungRef.current = sung;
-    const total = widthsRef.current.reduce((a, b) => a + b, 0);
     // 羽化带约 1.5 个字宽，扫过边缘柔和不硬切。竖排同理
-    // 换纵向裁切（widthsRef 存的是词高）。
+    // 换纵向裁切（widthsRef 存的是词高）。横排两行时逐行
+    // 折算：第一行唱满才进第二行，倒影高亮层同裁切同步。
     const clip = dlIsVerticalVariant(variantRef.current) ? dlHighlightClipVertical : dlHighlightClip;
-    const { clipPath, maskImage } = clip(sung, total, fontSizeRef.current * 1.5);
-    el.style.clipPath = clipPath;
-    el.style.maskImage = maskImage;
-    el.style.setProperty('-webkit-mask-image', maskImage);
-    // 双行倒影高亮层同裁切，倒影里高亮扫过与主行同步。
-    const reflHi = reflectHiRef.current;
-    if (reflHi) {
-      reflHi.style.clipPath = clipPath;
-      reflHi.style.maskImage = maskImage;
-      reflHi.style.setProperty('-webkit-mask-image', maskImage);
+    const applyClip = (el: HTMLDivElement | null, rowSung: number, rowTotal: number) => {
+      if (!el) return;
+      const { clipPath, maskImage } = clip(rowSung, rowTotal, fontSizeRef.current * 1.5);
+      el.style.clipPath = clipPath;
+      el.style.maskImage = maskImage;
+      el.style.setProperty('-webkit-mask-image', maskImage);
+    };
+    if (dlIsVerticalVariant(variantRef.current)) {
+      // 单列与旧口径一致；两列时第一列唱满才进第二列。
+      const counts = rowCountsRef.current.length ? rowCountsRef.current : [wordsRef.current.length];
+      let consumed = 0;
+      let idx = 0;
+      counts.forEach((count, ci) => {
+        const colTotal = widthsRef.current.slice(idx, idx + count).reduce((a, b) => a + b, 0);
+        const colSung = Math.min(colTotal, Math.max(0, sung - consumed));
+        applyClip(hiColRefs.current[ci] ?? null, colSung, colTotal);
+        consumed += colTotal;
+        idx += count;
+      });
+      return;
     }
+    const counts = rowCountsRef.current.length ? rowCountsRef.current : [wordsRef.current.length];
+    let consumed = 0;
+    let idx = 0;
+    counts.forEach((count, ri) => {
+      const rowTotal = widthsRef.current.slice(idx, idx + count).reduce((a, b) => a + b, 0);
+      const rowSung = Math.min(rowTotal, Math.max(0, sung - consumed));
+      applyClip(hiRowRefs.current[ri] ?? null, rowSung, rowTotal);
+      applyClip(reflectHiRowRefs.current[ri] ?? null, rowSung, rowTotal);
+      consumed += rowTotal;
+      idx += count;
+    });
   };
 
   // 自定义导入字体在本窗单独注册（FontFace 不跨窗共享）；
@@ -706,12 +732,51 @@ export default function DesktopLyric() {
   const vTheme = dlVerticalTheme(style.variant);
   const badgeKind = resolveDlBadge(style.variant, style.badge);
   // 竖排字号按比例缩放（横排 34→竖排 25，照动图 21 版）；
-  // 长句按字数缩字号装进窗高，不裁字（dlVerticalLayout）。
-  const mainChars = line ? [...line.words.map((w) => w.text).join('')].length : 0;
-  const subChars = subTokens.length;
+  // 长句按实际窗高缩字号装下，不裁字（dlVerticalFitFontSize）。
+  const mainTextEarly = line ? line.words.map((w) => w.text).join('') : '';
+  const mainChars = line ? [...mainTextEarly].length : [...(update?.title || 'Lyrova')].length;
+  const subChars = Math.max(subTokens.length,
+    ...displaySubs.map((x) => verticalSubTokens(x, subLines.length > 0).length),
+    ...[contextPrev, contextNext].filter(Boolean).map((x) => verticalSubTokens(x, false).length), 0);
+  // 横排长句 fit（captain 定）：先缩字号、缩到下限还装不下
+  // 自动两行；基础字距按版式（极简 .28/双行 .18/星芒 .1）。
+  const mainBaseSpacing = style.variant === 'minimal' ? 0.28
+    : style.variant === 'double' ? 0.18 : style.variant === 'neon' ? 0.1 : 0.02;
+  const mainFit = dlFitHorizontalLine(mainTextEarly, style.fontSize, style.letterSpacing, mainBaseSpacing);
+  const mainRows = line && mainFit.lines > 1
+    ? dlSplitWordsTwoLines(line.words)
+    : line ? [line.words] : [];
+  // 竖排极长句：缩到可读下限还装不下主列分两列（右列先
+  // 唱），字号保可读、窗宽随两列长宽；普通句单列不变。
+  const vFit = isVertical && line
+    ? dlFitVerticalLine(style.fontSize, mainChars, subChars, style.letterSpacing)
+    : null;
+  const vColumns = vFit?.columns ?? 1;
+  const vRows = line && vColumns > 1
+    ? dlSplitWordsTwoLines(line.words)
+    : line ? [line.words] : [];
+  rowCountsRef.current = (isVertical ? vRows : mainRows).map((r) => r.length);
+  effectiveWordsRef.current = (isVertical ? vRows : mainRows).flat();
   const effFontSize = isVertical
-    ? dlVerticalLayout(style.fontSize, mainChars, subChars, style.letterSpacing).fontSize
-    : style.fontSize;
+    ? (vFit?.fontSize ?? dlVerticalFitFontSize(style.fontSize, mainChars, subChars, style.letterSpacing))
+    : mainFit.fontSize;
+  // 次行/译文/上下文小字同样 fit：缩字、装不下两行。
+  const subBaseFont = style.variant === 'double'
+    ? Math.round(style.fontSize * 0.6) : dlSubFontSize(style.fontSize);
+  const subBaseSpacing = style.variant === 'minimal' ? 0.18 : style.variant === 'double' ? 0.14 : 0;
+  const subFitOf = (t: string) => dlFitHorizontalLine(t, subBaseFont, style.letterSpacing, subBaseSpacing);
+  const idleText = update?.title ? `${update.title}${update.artist ? ` - ${update.artist}` : ''}` : '♪ Lyrova';
+  const idleFit = dlFitHorizontalLine(idleText, Math.round(style.fontSize * 22 / 34), style.letterSpacing, mainBaseSpacing);
+  // 窗高随两行长高：主行第二行 + 倒影第二行 + 每个两行
+  // 次行各加一行高，不裁字（dlWindowSize extraHeight）。
+  const wrapExtraHeight = isVertical ? 0
+    : (line && mainFit.lines > 1
+        ? Math.ceil(effFontSize * 1.35)
+          + ((style.variant === 'neon' || style.variant === 'double') ? Math.ceil(effFontSize * 0.66) : 0)
+        : 0)
+      + [...displaySubs, contextPrev, contextNext].filter(Boolean)
+        .reduce((acc, t) => acc + (subFitOf(t).lines > 1 ? Math.ceil(subFitOf(t).fontSize * 1.3) : 0), 0)
+      + (!line && idleFit.lines > 1 ? Math.ceil(idleFit.fontSize * 1.35) : 0);
 
   // 词宽实测：行内容/字号/字体变化时测底层每词宽度并立即
   // 应用一次裁切（切行/暂停/拖进度不靠 rAF 也位置正确）。
@@ -733,7 +798,7 @@ export default function DesktopLyric() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lineKey]);
   useLayoutEffect(() => {
-    wordsRef.current = line?.words ?? [];
+    wordsRef.current = effectiveWordsRef.current;
     flowCharsRef.current = dlFlowChars(line?.words ?? []);
     neonCharsRef.current = dlNeonChars(line?.words ?? []);
     highlightColorRef.current = style.highlightColor;
@@ -749,7 +814,7 @@ export default function DesktopLyric() {
     animCharsRef.current = lyricAnimChars(line?.words ?? []);
     const measure = () => {
       // 横排测词宽、竖排测词高，折算已唱长度同一公式。
-        widthsRef.current = (line?.words ?? []).map((_, i) => {
+        widthsRef.current = effectiveWordsRef.current.map((_, i) => {
           const rect = baseWordElsRef.current[i]?.getBoundingClientRect();
           return (isVertical ? rect?.height : rect?.width) ?? 0;
         });
@@ -762,11 +827,11 @@ export default function DesktopLyric() {
     return () => { cancelled = true; };
     // line 对象每推送都换引用，靠 lineKey 判行变化。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lineKey, style.font, style.fontSize, style.letterSpacing, style.variant, style.color, style.highlightColor, style.colorCustom, style.highlightCustom, style.badge, style.colorDeepenLevel, update?.anim]);
+  }, [lineKey, style.font, style.fontSize, style.letterSpacing, style.variant, style.color, style.highlightColor, style.colorCustom, style.highlightCustom, style.badge, style.colorDeepenLevel, update?.anim, effFontSize, mainFit.lines, vColumns]);
 
   // 每次推送（暂停/拖进度/同行位置跳变）后同步位置应用一次。
   useEffect(() => {
-    wordsRef.current = update?.line?.words ?? [];
+    wordsRef.current = effectiveWordsRef.current;
     fontSizeRef.current = effFontSize;
     variantRef.current = style.variant;
     themeRef.current = dlVerticalTheme(style.variant);
@@ -934,7 +999,7 @@ export default function DesktopLyric() {
           await import('@tauri-apps/api/window');
         if (cancelled) return;
         const win = getCurrentWindow();
-        const size = dlWindowSize(variant, fontSize, 16, 0, letterSpacing, Math.max(1, subCount), multiLineEnabled); // 固定窗高，换行不跳
+        const size = dlWindowSize(variant, fontSize, 16, 0, letterSpacing, Math.max(1, subCount), multiLineEnabled, wrapExtraHeight, vColumns); // 长句两行窗高长高/竖排两列窗宽长宽不裁字
         await win.setSize(new LogicalSize(size.width, size.height));
         // 钳制在当前显示器内：靠右/靠底时往回拉，别出屏。
         const monitor = await currentMonitor().catch(() => null);
@@ -955,7 +1020,7 @@ export default function DesktopLyric() {
       } catch { /* 忽略 */ }
     })();
     return () => { cancelled = true; };
-  }, [variant, fontSize, letterSpacing, subCount, multiLineEnabled]); // 不随歌词行字数 resize，工具条稳定
+  }, [variant, fontSize, letterSpacing, subCount, multiLineEnabled, wrapExtraHeight, vColumns]); // 只随两行/两列状态 resize，工具条稳定
 
   // 版式配色一律用设置双色，改色立即生效（dlVariantColors）。
   const colors = dlVariantColors({ ...style, colorDeepenLevel });
@@ -978,8 +1043,9 @@ export default function DesktopLyric() {
       colorDeepenLevel,
     }),
     '--dl-bg-opacity': String(style.opacity / 100),
-    // 颜色加深深度系数，CSS 浓度按它插值（0=原观感）。
-    '--dl-deepen': String(colorDeepenLevel / 100),
+    // 颜色加深深度强度（0–1.6，60 档以下=深度/100 旧观感、
+    // 100 档=旧满档 1.6 倍），CSS 浓度按它插值并封顶。
+    '--dl-deepen': String(dlDeepenStrength(colorDeepenLevel)),
     // 自动半透明整窗淡（工具条悬停时 hover 恒恢复 1，
     // 不会淡到点不着）；过渡平滑不闪。
     opacity: dlAutoFadeOpacity({
@@ -988,6 +1054,83 @@ export default function DesktopLyric() {
     }),
     transition: 'opacity .45s ease',
   } as CSSProperties;
+
+  const renderSub = (t: string, key: string, cls = '') => {
+    const f = subFitOf(t);
+    return (
+      <div key={key} className={`dl-sub ${cls}${f.lines > 1 ? ' dl-sub-wrap' : ''}`}
+        style={{ fontSize: `${f.fontSize}px` }} data-tauri-drag-region>{t}</div>
+    );
+  };
+
+  // 竖排主列一列的画法（主题逐字/普通双层裁切+角标原样）：
+  // 单列与旧 DOM 一致，极长句两列时逐列调用、ref 按全局
+  // 词/字偏移登记，高亮逐列折算（applyProgress）。
+  const renderVColumn = (
+    colWords: { start: number; end: number; text: string }[],
+    wordOffset: number,
+    flowOffset: number,
+    neonOffset: number,
+    colIdx: number,
+  ) => (vTheme ? (
+    <div key={`${lineKey}:${colIdx}`} className="dl-vline dl-vline-themed dl-vline-enter" data-tauri-drag-region>
+      {dlFlowChars(colWords).map((c, i) => {
+        const corner = 1; // 月亮固定右上角（随机已删）
+        return (
+          <span key={i} className="dl-vchar-wrap" data-tauri-drag-region>
+            <span className="dl-vchar" data-tauri-drag-region
+              ref={(el) => { vCharElsRef.current[flowOffset + i] = el; }}>{c.text}</span>
+            {badgeKind && (
+            <span className={`dl-vbadge dl-corner-${corner} dl-badge-${badgeKind}`} aria-hidden="true"
+              ref={(el) => { vBadgeElsRef.current[flowOffset + i] = el; }}>
+              <DlBadgeIcon kind={badgeKind} />
+            </span>
+            )}
+          </span>
+        );
+      })}
+    </div>
+  ) : (
+    <div key={`${lineKey}:${colIdx}`} className={`dl-vline dl-vline-enter${badgeKind ? ' dl-vline-badge' : ''}`} data-tauri-drag-region>
+      <div className="dl-vlayer dl-layer-base" data-tauri-drag-region>
+        {colWords.map((w, i) => (
+          <span
+            key={i}
+            className="dl-vword"
+            data-tauri-drag-region
+            ref={(el) => { baseWordElsRef.current[wordOffset + i] = el; }}
+          >
+            {w.text}
+          </span>
+        ))}
+      </div>
+      <div
+        className="dl-vlayer dl-layer-hi"
+        aria-hidden="true"
+        ref={(el) => { hiColRefs.current[colIdx] = el; }}
+        style={{ clipPath: 'inset(0 0 100% 0)' }}
+      >
+        {colWords.map((w, i) => (
+          <span key={i} className="dl-vword">{w.text}</span>
+        ))}
+      </div>
+      {badgeKind && (
+        <div className="dl-vlayer dl-badge-layer" aria-hidden="true">
+          {dlNeonChars(colWords).map((c, i) => (
+            <span key={i} className="dl-vbadge-char">
+              {c.text === ' ' ? '\u00a0' : c.text}
+              {c.text.trim() !== '' && (
+                <span className={`dl-vbadge dl-corner-1 dl-badge-${badgeKind}`}
+                  ref={(el) => { badgeElsRef.current[neonOffset + i] = el; }}>
+                  <DlBadgeIcon kind={badgeKind} />
+                </span>
+              )}
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  ));
 
   return (
     <div
@@ -1011,34 +1154,43 @@ export default function DesktopLyric() {
               字号预留、容器 mask 渐隐），不再绝对定位挂在每字
               下靠逐字 mask——那条路换行/重绘时有概率整行丢失。 */}
           <div key={lineKey} className="dl-laser-stage dl-line-enter" data-tauri-drag-region>
-          {contextPrev && <div className="dl-sub dl-context" data-tauri-drag-region>{contextPrev}</div>}
-          <div className="dl-laser-line" data-tauri-drag-region>
-            {line ? dlNeonChars(line.words).map((c, i) => (
+          {contextPrev && renderSub(contextPrev, 'ctx-prev', 'dl-context')}
+          {line ? mainRows.map((rowWords, ri) => {
+            const charOffset = dlNeonChars(mainRows.slice(0, ri).flat()).length;
+            return (
+          <div key={ri} className="dl-laser-line" data-tauri-drag-region>
+            {dlNeonChars(rowWords).map((c, i) => (
               <span key={i} className="dl-laser-char" data-tauri-drag-region
-                ref={(el) => { laserCharElsRef.current[i] = el; }}>
+                ref={(el) => { laserCharElsRef.current[charOffset + i] = el; }}>
                 <span className="dl-laser-main" data-tauri-drag-region
-                  ref={(el) => { laserMainElsRef.current[i] = el; }}>{c.text === ' ' ? '\u00a0' : c.text}</span>
+                  ref={(el) => { laserMainElsRef.current[charOffset + i] = el; }}>{c.text === ' ' ? '\u00a0' : c.text}</span>
                 {badgeKind && (
                 <span className="dl-laser-spark" aria-hidden="true"
-                  ref={(el) => { laserSparkElsRef.current[i] = el; }}><DlBadgeIcon kind={badgeKind} /></span>
+                  ref={(el) => { laserSparkElsRef.current[charOffset + i] = el; }}><DlBadgeIcon kind={badgeKind} /></span>
                 )}
               </span>
-            )) : (
-              <span className="dl-flow-idle" data-tauri-drag-region>
-                {update?.title ? `${update.title}${update.artist ? ` - ${update.artist}` : ''}` : '♪ Lyrova'}
-              </span>
-            )}
+            ))}
           </div>
-          {line && (
-            <div className="dl-laser-reflect-row" aria-hidden="true">
-              {dlNeonChars(line.words).map((c, i) => (
+            );
+          }) : (
+          <div className={`dl-laser-line${idleFit.lines > 1 ? ' dl-wrap-lines' : ''}`}
+            style={{ fontSize: `${idleFit.fontSize}px` }} data-tauri-drag-region>
+              <span className="dl-flow-idle" data-tauri-drag-region>{idleText}</span>
+          </div>
+          )}
+          {line && mainRows.map((rowWords, ri) => {
+            const charOffset = dlNeonChars(mainRows.slice(0, ri).flat()).length;
+            return (
+            <div key={`refl-${ri}`} className="dl-laser-reflect-row" aria-hidden="true">
+              {dlNeonChars(rowWords).map((c, i) => (
                 <span key={i} className="dl-laser-reflect"
-                  ref={(el) => { laserReflectElsRef.current[i] = el; }}>{c.text === ' ' ? '\u00a0' : c.text}</span>
+                  ref={(el) => { laserReflectElsRef.current[charOffset + i] = el; }}>{c.text === ' ' ? '\u00a0' : c.text}</span>
               ))}
             </div>
-          )}
-          {displaySubs.map((s, i) => <div key={i} className="dl-sub" data-tauri-drag-region>{s}</div>)}
-          {contextNext && <div className="dl-sub dl-context" data-tauri-drag-region>{contextNext}</div>}
+            );
+          })}
+          {displaySubs.map((t, i) => renderSub(t, `sub-${i}`))}
+          {contextNext && renderSub(contextNext, 'ctx-next', 'dl-context')}
           </div>
         </div>
       ) : isVertical ? (
@@ -1065,65 +1217,18 @@ export default function DesktopLyric() {
           {sub && <div className="dl-vdivider" data-tauri-drag-region />}
           {vTheme && <DlParticles theme={vTheme} playing={!!update?.playing} highlightColor={style.highlightColor} highlightCustom={style.highlightCustom} />}
           <div className="dl-vcol dl-vcol-main" data-tauri-drag-region>
-            {line && vTheme ? (
-              <div key={lineKey} className="dl-vline dl-vline-themed dl-vline-enter" data-tauri-drag-region>
-                {dlFlowChars(line.words).map((c, i) => {
-                  const corner = 1; // 月亮固定右上角（随机已删）
-                  return (
-                    <span key={i} className="dl-vchar-wrap" data-tauri-drag-region>
-                      <span className="dl-vchar" data-tauri-drag-region
-                        ref={(el) => { vCharElsRef.current[i] = el; }}>{c.text}</span>
-                      {badgeKind && (
-                      <span className={`dl-vbadge dl-corner-${corner} dl-badge-${badgeKind}`} aria-hidden="true"
-                        ref={(el) => { vBadgeElsRef.current[i] = el; }}>
-                        <DlBadgeIcon kind={badgeKind} />
-                      </span>
-                      )}
-                    </span>
-                  );
-                })}
+            {line ? (vColumns > 1 ? (
+              // 极长句两列：右列先唱（row-reverse），画法/角标同单列。
+              <div className="dl-vmain-cols" data-tauri-drag-region>
+                {vRows.map((colWords, ci) => renderVColumn(
+                  colWords,
+                  vRows.slice(0, ci).reduce((a, r) => a + r.length, 0),
+                  dlFlowChars(vRows.slice(0, ci).flat()).length,
+                  dlNeonChars(vRows.slice(0, ci).flat()).length,
+                  ci,
+                ))}
               </div>
-            ) : line ? (
-              <div key={lineKey} className={`dl-vline dl-vline-enter${badgeKind ? ' dl-vline-badge' : ''}`} data-tauri-drag-region>
-                <div className="dl-vlayer dl-layer-base" data-tauri-drag-region>
-                  {line.words.map((w, i) => (
-                    <span
-                      key={i}
-                      className="dl-vword"
-                      data-tauri-drag-region
-                      ref={(el) => { baseWordElsRef.current[i] = el; }}
-                    >
-                      {w.text}
-                    </span>
-                  ))}
-                </div>
-                <div
-                  className="dl-vlayer dl-layer-hi"
-                  aria-hidden="true"
-                  ref={hiLayerRef}
-                  style={{ clipPath: 'inset(0 0 100% 0)' }}
-                >
-                  {line.words.map((w, i) => (
-                    <span key={i} className="dl-vword">{w.text}</span>
-                  ))}
-                </div>
-                {badgeKind && (
-                  <div className="dl-vlayer dl-badge-layer" aria-hidden="true">
-                    {dlNeonChars(line.words).map((c, i) => (
-                      <span key={i} className="dl-vbadge-char">
-                        {c.text === ' ' ? '\u00a0' : c.text}
-                        {c.text.trim() !== '' && (
-                          <span className={`dl-vbadge dl-corner-1 dl-badge-${badgeKind}`}
-                            ref={(el) => { badgeElsRef.current[i] = el; }}>
-                            <DlBadgeIcon kind={badgeKind} />
-                          </span>
-                        )}
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-            ) : (
+            ) : renderVColumn(vRows[0] ?? [], 0, 0, 0, 0)) : (
               <div className="dl-vidle" data-tauri-drag-region>
                 {[...(update?.title || 'Lyrova')].map((ch, i) => (
                   <span key={i} data-tauri-drag-region>{ch}</span>
@@ -1134,7 +1239,7 @@ export default function DesktopLyric() {
         </div>
       ) : line ? (
         <div key={lineKey} className="dl-lines dl-line-enter" data-tauri-drag-region>
-          {contextPrev && <div className="dl-sub dl-context" data-tauri-drag-region>{contextPrev}</div>}
+          {contextPrev && renderSub(contextPrev, 'ctx-prev', 'dl-context')}
           {style.variant === 'double' && (
             // 雨落背景层（雨落独立样式已删并入双行，预览 561）
             <DlRainGalaxy variant="rain" playing={!!update?.playing}
@@ -1143,27 +1248,35 @@ export default function DesktopLyric() {
           <div className="dl-text" data-tauri-drag-region>
             {/* 双层纯色文字：底层正文色、顶层高亮色裁切到
                 已唱宽度。初始全裁，layout effect 绘制前应用。 */}
-            <div className="dl-line" data-tauri-drag-region>
-              {normalizeLyricAnim(update?.anim) !== 'light' ? (
+            {normalizeLyricAnim(update?.anim) !== 'light' ? mainRows.map((rowWords, ri) => {
+              const charOffset = lyricAnimChars(mainRows.slice(0, ri).flat()).length;
+              return (
+              <div key={ri} className={`dl-line${mainRows.length > 1 ? ' dl-line-row' : ''}`} data-tauri-drag-region>
                 <div className="dl-layer dl-anim-line" data-tauri-drag-region>
-                  {lyricAnimChars(line.words).map((c, i) => (
+                  {lyricAnimChars(rowWords).map((c, i) => (
                     <span key={i} className="dl-anim-char" data-tauri-drag-region
-                      ref={(el) => { animCharElsRef.current[i] = el; }}>
+                      ref={(el) => { animCharElsRef.current[charOffset + i] = el; }}>
                       {c.text === ' ' ? '\u00a0' : c.text}
                       {badgeKind && c.text.trim() !== '' && (
                         <span className={`dl-vbadge dl-corner-1 dl-badge-${badgeKind}`} aria-hidden="true"
-                          ref={(el) => { badgeElsRef.current[i] = el; }}>
+                          ref={(el) => { badgeElsRef.current[charOffset + i] = el; }}>
                           <DlBadgeIcon kind={badgeKind} />
                         </span>
                       )}
                     </span>
                   ))}
                 </div>
-              ) : (<>
+              </div>
+              );
+            }) : mainRows.map((rowWords, ri) => {
+              const wordOffset = mainRows.slice(0, ri).reduce((a, r) => a + r.length, 0);
+              const badgeOffset = dlNeonChars(mainRows.slice(0, ri).flat()).length;
+              return (
+              <div key={ri} className={`dl-line${mainRows.length > 1 ? ' dl-line-row' : ''}`} data-tauri-drag-region>
               <div className="dl-layer dl-layer-base" data-tauri-drag-region>
-                {line.words.map((w, i) => (
+                {rowWords.map((w, i) => (
                   <span key={i} data-tauri-drag-region
-                    ref={(el) => { baseWordElsRef.current[i] = el; }}>
+                    ref={(el) => { baseWordElsRef.current[wordOffset + i] = el; }}>
                     {w.text}
                   </span>
                 ))}
@@ -1171,21 +1284,21 @@ export default function DesktopLyric() {
               <div
                 className="dl-layer dl-layer-hi"
                 aria-hidden="true"
-                ref={hiLayerRef}
+                ref={(el) => { hiRowRefs.current[ri] = el; }}
                 style={{ clipPath: 'inset(0 100% 0 0)' }}
               >
-                {line.words.map((w, i) => (
+                {rowWords.map((w, i) => (
                   <span key={i}>{w.text}</span>
                 ))}
               </div>
               {badgeKind && (
                 <div className="dl-layer dl-badge-layer" aria-hidden="true">
-                  {dlNeonChars(line.words).map((c, i) => (
+                  {dlNeonChars(rowWords).map((c, i) => (
                     <span key={i} className="dl-badge-char">
                       {c.text === ' ' ? '\u00a0' : c.text}
                       {c.text.trim() !== '' && (
                         <span className={`dl-vbadge dl-corner-1 dl-badge-${badgeKind}`}
-                          ref={(el) => { badgeElsRef.current[i] = el; }}>
+                          ref={(el) => { badgeElsRef.current[badgeOffset + i] = el; }}>
                           <DlBadgeIcon kind={badgeKind} />
                         </span>
                       )}
@@ -1193,40 +1306,46 @@ export default function DesktopLyric() {
                   ))}
                 </div>
               )}
-              </>)}
-            </div>
+              </div>
+              );
+            })}
             {style.variant === 'double' && normalizeLyricAnim(update?.anim) === 'light' && (
               // 星芒式倒影（预览 561）：逐字镜像+波纹横移+渐隐，
               // 正文/高亮双层与主行同色同裁切；次行在其下。
-              <div className="dl-double-reflect" aria-hidden="true">
+              mainRows.map((rowWords, ri) => {
+                const charOffset = dlNeonChars(mainRows.slice(0, ri).flat()).length;
+                return (
+              <div key={ri} className="dl-double-reflect" aria-hidden="true">
                 <div className="dl-double-reflect-layer dl-layer-base">
-                  {dlNeonChars(line.words).map((c, i) => (
+                  {dlNeonChars(rowWords).map((c, i) => (
                     <span key={i} className="dl-double-reflect-char"
-                      style={{ animationDelay: `${(-i * 0.416).toFixed(3)}s` }}>
+                      style={{ animationDelay: `${(-(charOffset + i) * 0.416).toFixed(3)}s` }}>
                       {c.text === ' ' ? '\u00a0' : c.text}
                     </span>
                   ))}
                 </div>
-                <div className="dl-double-reflect-layer dl-layer-hi" ref={reflectHiRef}
+                <div className="dl-double-reflect-layer dl-layer-hi"
+                  ref={(el) => { reflectHiRowRefs.current[ri] = el; }}
                   style={{ clipPath: 'inset(0 100% 0 0)' }}>
-                  {dlNeonChars(line.words).map((c, i) => (
+                  {dlNeonChars(rowWords).map((c, i) => (
                     <span key={i} className="dl-double-reflect-char"
-                      style={{ animationDelay: `${(-i * 0.416).toFixed(3)}s` }}>
+                      style={{ animationDelay: `${(-(charOffset + i) * 0.416).toFixed(3)}s` }}>
                       {c.text === ' ' ? '\u00a0' : c.text}
                     </span>
                   ))}
                 </div>
               </div>
+                );
+              })
             )}
           </div>
-          {displaySubs.map((s, i) => <div key={i} className="dl-sub" data-tauri-drag-region>{s}</div>)}
-          {contextNext && <div className="dl-sub dl-context" data-tauri-drag-region>{contextNext}</div>}
+          {displaySubs.map((t, i) => renderSub(t, `sub-${i}`))}
+          {contextNext && renderSub(contextNext, 'ctx-next', 'dl-context')}
         </div>
       ) : (
-        <div className="dl-text dl-idle" data-tauri-drag-region>
-          {update?.title
-            ? `${update.title}${update.artist ? ` - ${update.artist}` : ''}`
-            : '♪ Lyrova'}
+        <div className={`dl-text dl-idle${idleFit.lines > 1 ? ' dl-wrap-lines' : ''}`}
+          style={{ fontSize: `${idleFit.fontSize}px` }} data-tauri-drag-region>
+          {idleText}
         </div>
       )}
       {/* 换行转场旧行淡出浮层：与新行淡入交叉 320ms，

@@ -90,7 +90,7 @@ for (const id of ['poster', 'copyLine', 'climax']) {
   check(fsx.includes(`id: '${id}'`), `全屏顶栏注册 ${id}`);
   check(fsx.includes(`'${id}'`), `FS_TOPBAR_IDS 含 ${id}`);
 }
-check(fsx.includes("FS_TOPBAR_DEFAULT_PINNED = ['volume', 'desktopLyric', 'queue', 'layout', 'preset', 'export', 'colors', 'quality']"),
+check(fsx.includes("FS_TOPBAR_DEFAULT_PINNED = ['volume', 'desktopLyric', 'queue', 'layout', 'preset', 'colors', 'quality']"),
   '默认顶栏不变，新功能默认进更多菜单');
 check(fsx.includes('歌词海报') && fsx.includes('保存 PNG') && fsx.includes('复制图片'), '海报菜单三动作');
 check(fsx.includes('drawLyricPoster') && fsx.includes('savePosterPng') && fsx.includes('copyPngToClipboard'),

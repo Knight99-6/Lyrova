@@ -374,6 +374,14 @@ body {
   color: var(--dl-color, #ffffff);
   text-shadow: none;
 }
+/* 竖排极长句主列分两列：右列先唱（row-reverse），列间隙
+   给左列角标右伸留位；单列不走这里，旧画法不动。 */
+.dl-vmain-cols {
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: flex-start;
+  gap: 18px;
+}
 .dl-vline {
   position: relative;
   overflow: hidden;
@@ -735,36 +743,37 @@ body {
 .dl-vcol-sub.dl-context { opacity: .42; }
 
 /* 颜色加深深度（工具条「深」滑杆/设置页同一深度，
-   --dl-deepen 0–1，0=原观感、1=原二值加深满档）：
-   只抬浓度不改形状/角标/动画，各项浓度按深度插值。
-   有色颜色的饱和加深在 dlDeepenHex（CSS 变量已是
-   按深度加深色），自动半透明整窗淡得浅些在
-   dlAutoFadeOpacity。 */
+   --dl-deepen 是深度强度 0–1.6：0=原观感、60 档以下
+   与加强前逐档一致、1=旧满档、1.6=新 100 档）：
+   只抬浓度不改形状/角标/动画，各项浓度按强度插值
+   并封顶（浓度≤100%、不透明≤1）。有色颜色的饱和
+   加深在 dlDeepenHex（CSS 变量已是按深度加深色），
+   自动半透明整窗淡得浅些在 dlAutoFadeOpacity。 */
 .dl-wrap .dl-layer-base {
-  color: color-mix(in srgb, var(--dl-color, #ffffff) calc(78% + 22% * var(--dl-deepen, 0)), transparent);
+  color: color-mix(in srgb, var(--dl-color, #ffffff) min(100%, calc(78% + 22% * var(--dl-deepen, 0))), transparent);
 }
 .dl-wrap.dl-variant-neon .dl-layer-base {
-  color: color-mix(in srgb, var(--dl-color, #ffffff) calc(62% + 38% * var(--dl-deepen, 0)), transparent);
+  color: color-mix(in srgb, var(--dl-color, #ffffff) min(100%, calc(62% + 38% * var(--dl-deepen, 0))), transparent);
 }
 .dl-wrap.dl-variant-minimal .dl-layer-base {
-  color: color-mix(in srgb, var(--dl-color, #ffffff) calc(82% + 18% * var(--dl-deepen, 0)), transparent);
+  color: color-mix(in srgb, var(--dl-color, #ffffff) min(100%, calc(82% + 18% * var(--dl-deepen, 0))), transparent);
 }
 .dl-wrap.dl-variant-double .dl-layer-base {
-  color: color-mix(in srgb, var(--dl-color, #ffffff) calc(85% + 15% * var(--dl-deepen, 0)), transparent);
+  color: color-mix(in srgb, var(--dl-color, #ffffff) min(100%, calc(85% + 15% * var(--dl-deepen, 0))), transparent);
 }
-.dl-wrap .dl-sub { opacity: calc(0.65 + 0.3 * var(--dl-deepen, 0)); }
-.dl-wrap.dl-variant-double .dl-sub { opacity: calc(0.55 + 0.35 * var(--dl-deepen, 0)); }
-.dl-wrap .dl-vcol-sub { opacity: calc(0.5 + 0.4 * var(--dl-deepen, 0)); }
+.dl-wrap .dl-sub { opacity: min(1, calc(0.65 + 0.3 * var(--dl-deepen, 0))); }
+.dl-wrap.dl-variant-double .dl-sub { opacity: min(1, calc(0.55 + 0.35 * var(--dl-deepen, 0))); }
+.dl-wrap .dl-vcol-sub { opacity: min(1, calc(0.5 + 0.4 * var(--dl-deepen, 0))); }
 .dl-wrap .dl-context,
-.dl-wrap .dl-vcol-sub.dl-context { opacity: calc(0.42 + 0.33 * var(--dl-deepen, 0)); }
+.dl-wrap .dl-vcol-sub.dl-context { opacity: min(1, calc(0.42 + 0.33 * var(--dl-deepen, 0))); }
 .dl-wrap .dl-idle,
 .dl-wrap .dl-flow-idle,
-.dl-wrap .dl-vidle { opacity: calc(0.9 + 0.1 * var(--dl-deepen, 0)); }
+.dl-wrap .dl-vidle { opacity: min(1, calc(0.9 + 0.1 * var(--dl-deepen, 0))); }
 .dl-wrap .dl-laser-main {
-  color: color-mix(in srgb, var(--dl-color, #ffffff) calc(40% + 38% * var(--dl-deepen, 0)), transparent);
+  color: color-mix(in srgb, var(--dl-color, #ffffff) min(100%, calc(40% + 38% * var(--dl-deepen, 0))), transparent);
 }
-.dl-wrap .dl-laser-reflect { opacity: calc(0.55 + 0.25 * var(--dl-deepen, 0)); }
-.dl-wrap .dl-double-reflect { opacity: calc(0.55 + 0.25 * var(--dl-deepen, 0)); }
+.dl-wrap .dl-laser-reflect { opacity: min(1, calc(0.55 + 0.25 * var(--dl-deepen, 0))); }
+.dl-wrap .dl-double-reflect { opacity: min(1, calc(0.55 + 0.25 * var(--dl-deepen, 0))); }
 .dl-deepen-label { font-size: 12px; font-weight: 700; }
 
 /* 音量滑杆浮层：工具条上方居中，与色块排同族毛玻璃胶囊。 */
@@ -799,4 +808,30 @@ body {
   bottom: auto;
   top: 50%;
   transform: translateY(-50%);
+}
+
+
+/* 长句两行（captain 2026-12-16 定：先缩字、装不下两行）。
+   主行两行由组件拆成两 .dl-line-row 逐行裁切高亮；星芒/
+   动画逐字着色直接 CSS 换行；次行/译文两行不省略号截断。 */
+.dl-line-row {
+  display: block;
+  text-align: center;
+  line-height: 1.35;
+}
+.dl-line-row .dl-layer-base { display: inline-block; }
+.dl-line-row .dl-layer-hi { text-align: center; }
+.dl-wrap-lines {
+  white-space: normal;
+  word-break: break-word;
+}
+.dl-laser-reflect-row.dl-wrap-lines {
+  height: auto;
+  min-height: calc(var(--dl-font-size, 34px) * 0.66);
+}
+.dl-sub-wrap {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  word-break: break-word;
 }

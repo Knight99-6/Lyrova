@@ -178,7 +178,7 @@ export function AddToPlaylistButton({ song }: { song: Song }) {
 // 「下一首」下一首播放：插到当前歌后面并锁定，当前歌播完
 // 就播它（随机/单曲循环也先播它一次）。点完按钮短暂报
 // 结果，不静默；选的就是当前歌如实说正在播。
-export function PlayNextButton({ song }: { song: Song }) {
+export function PlayNextButton({ song, compact }: { song: Song; compact?: boolean }) {
   const p = usePlayer();
   const [msg, setMsg] = useState('');
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -187,8 +187,9 @@ export function PlayNextButton({ song }: { song: Song }) {
   }, []);
   return (
     <button
-      className="btn ghost sm"
-      title={`下一首播放「${song.name}」：当前歌播完就播它`}
+      className={compact ? 'icon-btn sm' : 'btn ghost sm'}
+      title={msg || `下一首播放「${song.name}」：当前歌播完就播它`}
+      aria-label={`下一首播放「${song.name}」`}
       onClick={(e) => {
         e.stopPropagation();
         const ok = p.playNext(song);
@@ -197,7 +198,7 @@ export function PlayNextButton({ song }: { song: Song }) {
         timerRef.current = setTimeout(() => setMsg(''), 1800);
       }}
     >
-      {msg || '下一首'}
+      {compact ? (msg ? '✓' : '⏭') : (msg || '下一首')}
     </button>
   );
 }

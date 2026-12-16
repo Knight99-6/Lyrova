@@ -16,7 +16,7 @@ execFileSync(process.execPath, ['node_modules/typescript/bin/tsc',
   '--ignoreConfig',
 ], { stdio: 'inherit' });
 
-const { FS_LAYOUTS, FS_DEFAULT_LAYOUT, FS_LAYOUT_DEFAULT_COLORS, fsDisplayColors, fsThemeAccent, normalizeFsLayout, normalizeFsSpectrum, normalizeFsOpacity, normalizeFsFontScale, FS_FONT_SCALE_MIN, FS_FONT_SCALE_MAX, normalizeFsAutoHide, FS_DECORS, FS_DEFAULT_DECOR, normalizeFsDecor, normalizeFsDecors, serializeFsDecors, toggleFsDecor, normalizeFsLyricOffset, clampFsLyricOffset, FS_LYRIC_OFFSET_X_MAX, FS_LYRIC_OFFSET_Y_MAX, fsVerticalFontVh, fsLineSungFrac, fsLineSungWidthPx, fsFillClipPx, fsCharFillFrac, fsFillClip, fsKeywordChar, fsBubbleSide, fsBubbleTimeLabel, fsBubbleFit, fsStressedChar, fsScatterPos, fsCharCells, fsLongestChar, normalizeFsWatermark, normalizeFsDecorDensity, fsDecorDensityScale, fsNewLayoutPositions, fsNewLayoutFontPx, FS_NEW_LAYOUTS, FS_PERSPECTIVE_LAYOUTS, FS_TRIO_LAYOUTS } =
+const { FS_LAYOUTS, FS_DEFAULT_LAYOUT, FS_LAYOUT_DEFAULT_COLORS, fsDisplayColors, fsThemeAccent, normalizeFsLayout, normalizeFsSpectrum, normalizeFsOpacity, normalizeFsFontScale, FS_FONT_SCALE_MIN, FS_FONT_SCALE_MAX, normalizeFsAutoHide, FS_DECORS, FS_DEFAULT_DECOR, normalizeFsDecor, normalizeFsDecors, serializeFsDecors, toggleFsDecor, normalizeFsLyricOffset, clampFsLyricOffset, FS_LYRIC_OFFSET_X_MAX, FS_LYRIC_OFFSET_Y_MAX, fsVerticalFontVh, fsLineSungFrac, fsLineSungWidthPx, fsFillClipPx, fsCharFillFrac, fsFillClip, fsKeywordChar, fsBubbleSide, fsBubbleTimeLabel, fsBubbleFit, fsStressedChar, fsScatterPos, fsCharCells, fsLongestChar, normalizeFsWatermark, normalizeFsDecorDensity, fsDecorDensityScale, fsNewLayoutPositions, fsNewLayoutFontPx, fsEstimateTextWidthEm, fsFitScale, fsSubFit, fsSubContainerStyle, FS_NEW_LAYOUTS, FS_PERSPECTIVE_LAYOUTS, FS_TRIO_LAYOUTS } =
   await import(pathToFileURL(path.join(os.tmpdir(), 'fullscreen-layout-out', 'fullscreenLayout.js')).href);
 
 let failures = 0;
@@ -113,6 +113,16 @@ const topZ = zOf(/\.fullscreen \.fs-top[^{]*\{[^}]*z-index:\s*(\d+)/);
 const lyricsZ = zOf(/\.fullscreen \.fs-lyrics\s*\{[^}]*z-index:\s*(\d+)/);
 check(topZ > lyricsZ, `顶栏 z-index(${topZ}) 高于歌词层(${lyricsZ})，版式菜单不被歌词盖住`);
 
+// 全幅场景回归（captain 实报窗棂流光上下横条没铺满）：顶栏/底栏/
+// 律动必须悬浮覆盖不占布局高，版式场景 root 占满整窗，隐藏或
+// 显示控件都不露横条；内容安全边距防控件压字。
+check(/\.fs-top \{[^}]*position: absolute; top: 0; left: 0; right: 0;/.test(css), '顶栏悬浮覆盖不占高');
+check(/\.fs-bottombar \{[^}]*position: absolute; left: 0; right: 0; bottom: 0;/.test(css), '底栏悬浮覆盖不占高');
+check(/\.fs-spectrum \{[^}]*position: absolute; left: 0; right: 0; bottom: 0;/.test(css), '律动悬浮覆盖不占高');
+check(css.includes('.fullscreen:has(.fs-bottombar) .fs-spectrum { bottom: 72px; }'), '有底栏时律动抬到底栏上方');
+check(/\.fs-body \{[^}]*padding: 84px 40px 84px;/.test(css), 'fs-body 内容避开悬浮顶栏与律动');
+check(css.includes('.fullscreen:has(.fs-bottombar) .fs-body { padding-bottom: 150px; }'), '有底栏时 fs-body 底部加避让');
+
 // 律动条开关：默认开，只有明确 '0'/false 才关。
 check(normalizeFsSpectrum(undefined) === true, '律动缺失默认开');
 check(normalizeFsSpectrum('1') === true, "律动 '1' 开");
@@ -179,7 +189,7 @@ const expectedDefaults = {
   petals: ['#ffffff', '#ff2e7e'], vinyl: ['#ffffff', '#2e7eff'],
   vertical: ['#ffffff', '#00a8ff'], karaoke: ['#ffffff', '#f5b95f'],
   minimal: ['#ffffff', '#4dabf7'],
-  wordsea: ['#ffffff', '#ffc94d'], lightriver: ['#ffffff', '#39c6ff'],
+  wordsea: ['#ffffff', '#efe9ff'], lightriver: ['#ffffff', '#39c6ff'],
   bubble: ['#ffffff', '#fff0d6'], tilt: ['#ffffff', '#7cc4ff'], tiltmirror: ['#ffffff', '#7cc4ff'], scatter: ['#ffffff', '#7cc4ff'],
   starletter: ['#ffffff', '#ffd98a'], rainpoem: ['#ffffff', '#8fd0ff'], fallflower: ['#ffffff', '#ff9ec4'],
   deepspace: ['#ffffff', '#8fb4ff'], starcluster: ['#ffffff', '#b39dff'], twilightrise: ['#ffffff', '#ffb08a'], tidedust: ['#ffffff', '#7fd8c8'],
@@ -205,8 +215,22 @@ check(fsTsx.includes('colorCustom: false') && fsTsx.includes('highlightCustom: f
   '全屏版式默认清自定义标记回版式定版');
 check(fsTsx.includes('fsDisplayColors(layout'), '全屏圆点走版式定版色显示');
 check(fsTsx.includes('版式默认'), '全屏色板有版式默认色块回定版');
-// 竖排/卡拉OK去阴影：CSS 与内联都不许再有 text-shadow 光晕。
-check(!/\.fs-vchar\.current\s*\{[^}]*text-shadow:\s*0/.test(css), '竖排当前字无 text-shadow 阴影');
+// 640 字质感（captain 批准预览）：当前字冰蓝柔光无黑阴影，
+// 取代旧无光晕定版；卡拉OK仍无光晕。
+check(/\.fs-vchar\.current\s*\{[^}]*scale\(1\.09\)[^}]*text-shadow:\s*0 0 14px rgba\(190,215,255,\.45\), 0 0 34px rgba\(150,190,255,\.18\)/.test(css), '640 当前字放大1.09冰蓝柔光');
+check(!/\.fs-vchar\.current\s*\{[^}]*rgba\(0,0,0/.test(css), '640 当前字无黑阴影');
+check(/\.fs-vcol\.lead\s*\{[^}]*font-weight:\s*600/.test(css), '640 原文字重600');
+check(css.includes('.fs-vertical.fs-v640-font .fs-vcol.lead') && css.includes('"KaiTi", "STKaiti", "Kaiti SC"'), '640 原文楷体（默认字体时）');
+check(css.includes('.fs-vertical.fs-v640-font .fs-vcol.translation') && css.includes('"Songti SC", "STSong", "SimSun"'), '640 译文下一句宋体（默认字体时）');
+check(fsTsx.includes("p.fullscreenLyricStyle.font === 'dengxian'"), '640 自选字体不覆盖楷宋');
+check(/\.fs-vcol\.translation\s*\{[^}]*font-weight:\s*400[^}]*gap:\s*\.52em/.test(css), '640 译文宋体字距.52em');
+check(/\.fs-vcol\.next\s*\{[^}]*font-weight:\s*400[^}]*opacity:\s*\.40[^}]*gap:\s*calc\(\.55em/.test(css), '640 下一句字距.55em四成浓度');
+check(/\.fs-vchar\.todo\s*\{[^}]*opacity:\s*\.34/.test(css), '640 未唱三成浓度');
+check(/\.fs-vchar\.sung\s*\{[^}]*opacity:\s*\.94/.test(css), '640 已唱近白.94浓度');
+check(/\.fs-vchar\s*\{[^}]*color \.55s ease, opacity \.55s ease, text-shadow \.55s ease/.test(css), '640 明暗.55s平滑过渡');
+check(/\.fs-vtrans-char\s*\{[^}]*opacity:\s*\.42/.test(css) && /\.fs-vtrans-char\.on\s*\{[^}]*opacity:\s*\.92/.test(css), '640 译文未唱四成唱到提亮');
+check(fsTsx.includes("fs-vtrans-char${tMs >= start ? ' on' : ''}"), '640 译文层次与原文同步');
+check(fsTsx.includes("fsCustomColors(p.fullscreenLyricStyle).highlight ? palette.accent : '#ffffff'"), '640 已唱当前默认纯白、自定义高亮保留');
 check(!css.includes('drop-shadow(0 0 6px currentColor)'), '竖排角标无 drop-shadow 光晕');
 check(!fsTsx.includes('textShadow:'), '卡拉OK内联无 textShadow 光晕');
 check(!css.includes('.fs-kchar'), '旧卡拉OK逐字跳动样式已删');
@@ -232,8 +256,8 @@ check(fsTsx.includes('letterSpacing: p.fullscreenLyricStyle.letterSpacing - 2')
   && fsTsx.includes('letterSpacing: p.fullscreenLyricStyle.letterSpacing + 2'), '全屏字距步进走全屏独立设置');
 check(fsTsx.includes("'--fs-letter-spacing'"), '全屏注入字距变量');
 check((css.match(/var\(--fs-letter-spacing/g) || []).length >= 8, '七版式字距变量多处生效（横排/竖排/卡拉OK/极简）');
-check(/\.fs-vcol\s*\{[^}]*gap:\s*calc\(\.42em \+ var\(--fs-letter-spacing/.test(css), '竖排纵向间距随字距');
-check(fsTsx.includes('1.57 + spacingEm'), '竖排长句字号预算含字距不裁切');
+check(/\.fs-vcol\s*\{[^}]*gap:\s*calc\(\.40em \+ var\(--fs-letter-spacing/.test(css), '640 原文字距.40em随字距设置');
+check(fsTsx.includes('1.55 + spacingEm'), '竖排长句字号预算含640字距不裁切');
 check(fsTsx.includes('PlayPauseButton') && pbTsx.includes('PlayPauseButton'), '全屏与播放条共用精致播放暂停按钮');
 check(ppTsx.includes('icon-play') && ppTsx.includes('icon-pause'), '播放暂停双图标平滑切换');
 check(/\.play-btn\s*\{[^}]*linear-gradient/.test(css) && css.includes('var(--fs-accent'), '播放钮渐变+主题色光晕');
@@ -361,7 +385,7 @@ check(!css.includes('rgba(0,0,0,.48)') && css.includes('-webkit-text-stroke: 0;'
 check(caps.includes('core:window:allow-set-decorations'), '能力权限 allow-set-decorations');
 check(fsTsx.includes('wakeRestore') && fsTsx.includes('restoreVisible'), '显示组件按钮静止淡出鼠标唤醒');
 check(css.includes('.fs-chrome-restore.faded { opacity: 0; pointer-events: none; }'), '恢复按钮淡出不吃点击');
-const decorTsx = readFileSync('src/lib/decorDraw.ts', 'utf8'); // 真版绘制抽共用 lib，全屏与导出同一份
+const decorTsx = readFileSync('src/lib/decorDraw.ts', 'utf8'); // 真版绘制抽共用 lib，全屏与海报同一份
 const decorComp = readFileSync('src/components/FullscreenDecor.tsx', 'utf8');
 check(decorComp.includes('!decor.length') && decorComp.includes('return null'), '素心空集无装饰直接看桌面');
 check(normalizeFsDecor('aurora') === 'plain', '极光幕旧设置迁移纯素');
@@ -370,9 +394,11 @@ for (const id of ['ripple', 'snow', 'firefly', 'sakura', 'galaxy', 'rain', 'bubb
   check(decorTsx.includes(`this.decor.includes('${id}')`), `装饰 ${id} canvas 多选叠加实现`);
 }
 check(decorComp.includes('document.hidden'), '装饰隐藏停省性能');
-// 星轨不要乱动（captain 定）：全体同一角速度匀速同向，不用各自随机速度。
-check(decorTsx.includes('const spin = time * 0.013') && decorTsx.includes('const ang = s.ph + spin')
-  && !decorTsx.includes('time * 0.02 * s.v'), '星轨缓慢匀速同向转动不乱窜');
+// 星轨 624 去尾真质感（captain 批准）：6 条极淡轨道线、
+// 150 真星小核+极短柔光全体同一角速度慢转，无拖尾。
+check(decorTsx.includes('const ROT = 0.021') && decorTsx.includes('[0.14, 0.22, 0.31, 0.40, 0.50, 0.60]')
+  && decorTsx.includes('cap(150, 225)') && decorTsx.includes('cap(260, 390)')
+  && !decorTsx.includes('ang - 0.045'), '星轨624轨道线真星慢转去尾');
 // 星轨不要月亮（captain 定）：满月绘制删净，星轨慢转保留。
 check(!decorTsx.includes('242,242,232') && !decorTsx.includes('240,240,225'), '星轨月亮已删');
 // 235 萤火之森去底三层：底部三层波浪雾带删净，萤火光晕保留。
@@ -380,6 +406,16 @@ check(!decorTsx.includes('90,200,220') && !decorTsx.includes('120,230,190') && !
 check(decorTsx.includes("glow(ctx, x, y, f.s * 9, '255,224,140'"), '235萤火光晕保留');
 check(!css.includes('rgba(8,10,20'), '歌词周围无暗色衬底纯透明');
 check(decorTsx.includes('cap(200, 300)') && decorTsx.includes('cap(110, 170)') && decorTsx.includes('cap(20, 30)'), '装饰真版粒子封顶+密度缩放');
+// 水面层压到八成半以下（captain 实报落花水面太高异色切画面）：
+// 落花化蝶落点/涟漪与水月镜花装饰渐变/涟漪中心同下移。
+const fallFlowerTsx = readFileSync('src/components/newlayouts/FallFlower.tsx', 'utf8');
+check(fallFlowerTsx.includes('const waterLineY = H * 0.86')
+  && fallFlowerTsx.includes('Ease.lerp(baseY, waterLineY')
+  && fallFlowerTsx.includes('drawWaterRipple(ctx, minDim, dropX, waterLineY'),
+  '落花水面0.86H落点涟漪跟水面');
+check(decorTsx.includes('createLinearGradient(0, h * 0.85, 0, h)')
+  && decorTsx.includes('const cy = h * (0.905 + (k % 2) * 0.04)'),
+  '水月镜花水面0.85H涟漪中心下移');
 
 // 主题色跟随改色（captain 实报一直粉）：默认樱粉、只改正文
 // 跟正文、改高亮跟高亮、恢复默认回樱粉；律动不写死粉。
@@ -453,7 +489,7 @@ check(FS_LAYOUTS.find((l) => l.id === 'tiltmirror')?.label === '镜面时光', '
 check(FS_LAYOUTS.find((l) => l.id === 'scatter')?.label === '漫天星词', '284版式诗意名漫天星词');
 check(fsTsx.includes("layout === 'scatter'") && css.includes('.fs-scatter-line') && css.includes('fs-scatter-in') && css.includes('.fs-scatter-key'), '284漫天星词随机位置+淡入上浮+关键词放大实现');
 check(JSON.stringify(fsScatterPos(3)) === JSON.stringify(fsScatterPos(3)), '284随机位置同句种子稳定不跳');
-check([0,1,2,3,4,5].every((i) => { const q = fsScatterPos(i); return q.x >= 4 && q.x <= 56 && q.y >= 6 && q.y <= 68; }), '284随机位置在中间区域范围');
+check([0,1,2,3,4,5].every((i) => { const q = fsScatterPos(i); return q.x >= 4 && q.x <= 56 && q.y >= 14 && q.y <= 68; }), '284随机位置在中间区域范围且避开悬浮顶栏');
 check(new Set([0,1,2,3,4,5,6,7].map((i) => fsScatterPos(i).x.toFixed(2))).size > 6, '284不同句位置真随机分散');
 check(fsTsx.includes("layout === 'tiltmirror'") && css.includes('.fs-tiltmirror-plane') && css.includes('perspective(1500px) rotateY(32deg) scale(.6667)') && css.includes('.fs-square-cover'), '268镜面时光镜像透视+方形封面实现');
 check(!/\.fs-tiltmirror-plane \{[^}]*rotate\(3deg\)/.test(css) && css.includes('.fs-tiltmirror .fs-tilt-text'), '镜面时光歌词水平拉直无整块倾斜+长句换行不溢出');
@@ -464,8 +500,8 @@ check(css.includes('clamp(28.5px, 3.75vw, 46.5px)') && css.includes('width: min(
 const perspTsx = readFileSync('src/lib/perspective.ts', 'utf8');
 const perspComp = readFileSync('src/components/newlayouts/PerspectiveLayout.tsx', 'utf8');
 check(perspTsx.includes('export function softLimit') && perspTsx.includes('Math.tanh(over)'), '透视软限位保序不堆边');
-check(perspTsx.includes('softLimit(it.y, H / 2, H / 2 - halfH - 6)'), '透视纵向扣字半高限位不出上下边');
-check(perspTsx.includes('MODE === 0 ? it.x') && perspTsx.includes('softLimit(it.x, W / 2, W / 2 - halfW - 6)'), '透视横向限位且深空飞出不拦');
+check(perspTsx.includes('softLimit(it.y, H / 2, H / 2 - halfH - it.edgeMargin)'), '透视纵向扣字半高+留边限位不出上下边');
+check(perspTsx.includes('MODE === 0 ? it.x') && perspTsx.includes('softLimit(it.x, W / 2, W / 2 - halfW - it.edgeMargin)'), '透视横向限位且深空飞出不拦');
 check(perspTsx.includes('(0.5 - u) * H * 0.80') && !perspTsx.includes('H * 1.05'), '暮光旋升纵向跨度1.05→0.80');
 check(perspTsx.includes('Math.min(H * 0.20,'), '透视字号封顶不撑爆画面');
 // 暮光旋升当前句没唱完字淡出（captain 2026-12-15 实测，
@@ -478,13 +514,93 @@ check(perspTsx.includes('Math.max(0.5, depthA) * (cur ? 1 : on ? 0.82 : 0.62)'),
 check(perspTsx.includes("mode === 2 ? 0.55 : 0.18")
   && perspTsx.includes('perspectiveSquishX(MODE, rotY)'),
   '暮光横向压扁保底0.55不压成细线');
-check(perspComp.includes('drawPerspectiveScene') && perspTsx.includes('export function drawPerspectiveScene'), '透视绘制抽共用lib全屏导出同源');
+check(perspComp.includes('drawPerspectiveScene') && perspTsx.includes('export function drawPerspectiveScene'), '透视绘制抽共用lib全屏使用');
+// 透视极端长句（captain 定修法）：36em 内原平方根缓缩+6px
+// 留边一字不动，超过线性狠缩+留边涨到基准边 4.5%。
+execFileSync(process.execPath, ['node_modules/typescript/bin/tsc',
+  'src/lib/perspective.ts',
+  '--outDir', path.join(os.tmpdir(), 'perspective-out'),
+  '--module', 'esnext', '--target', 'es2020',
+  '--moduleResolution', 'bundler', '--skipLibCheck', '--ignoreConfig',
+], { stdio: 'inherit' });
+const { perspectiveFitScale, perspectiveEdgeMarginPx } =
+  await import(pathToFileURL(path.join(os.tmpdir(), 'perspective-out', 'perspective.js')).href);
+check(perspectiveFitScale(10) === 1 && perspectiveFitScale(22) === 1, '透视正常句不缩');
+check(Math.abs(perspectiveFitScale(30) - Math.sqrt(22 / 30)) < 1e-9
+  && Math.abs(perspectiveFitScale(36) - Math.sqrt(22 / 36)) < 1e-9, '透视36em内原平方根缓缩不变');
+check(perspectiveFitScale(60) < Math.sqrt(22 / 60) - 0.1
+  && perspectiveFitScale(100) < Math.sqrt(22 / 100) - 0.15, '透视极端长句缩得比旧平方根狠');
+check(perspectiveFitScale(10000) === 0.18, '透视超极端封底0.18不丢字');
+let prevFit = 1;
+for (const em of [22, 30, 36, 44, 60, 80, 120, 200]) {
+  const f = perspectiveFitScale(em);
+  check(f <= prevFit && f > 0, `透视fit单调不增 em=${em}`);
+  prevFit = f;
+}
+check(perspectiveEdgeMarginPx(20, 1080) === 6 && perspectiveEdgeMarginPx(36, 1080) === 6, '透视正常句留边6px不变');
+check(perspectiveEdgeMarginPx(68, 1080) > 20 && Math.abs(perspectiveEdgeMarginPx(100, 1080) - 1080 * 0.045) < 1e-9
+  && perspectiveEdgeMarginPx(300, 1080) === perspectiveEdgeMarginPx(100, 1080), '透视极长句留边涨到4.5%封顶');
+check(perspTsx.includes('perspectiveEdgeMarginPx(effectiveEm, ref)') && perspTsx.includes('extraMargin'), '透视留边接线含保留区额外边');
 check(fsBubbleFit([10,12,9,11,10]).visible===5 && fsBubbleFit([10,12,9,11,10]).fontScale===1, '气泡短句5句原样');
 check(fsBubbleFit([26,28,24,30,26]).visible===3 && fsBubbleFit([26,28,24,30,26]).fontScale<1, '气泡全长句收句数缩字号不挤裁');
 check(fsBubbleFit([60,60,60]).visible===2, '气泡超长句只留2句当前完整');
 check(fsTsx.includes('fsBubbleFit') && css.includes('--fs-bubble-fit'), '气泡长句自适应接线');
 const previewTsx = readFileSync('src/components/LayoutPreview.tsx', 'utf8');
 check(previewTsx.includes('01:12') && previewTsx.includes('32° 内嵌'), '版式缩略图更新气泡时间标+侧倾镜面内嵌倒影');
+
+// 长句 fit（captain 实报影随声至英文长句贴边顶出）：按真实
+// 宽度+字距+单元 padding 缩字号，左右各留约 4%，短句不变。
+const shotText = "That'swhenweshouldletitgo"; // 截图句按单词单元拼接
+const shotScale = fsFitScale(shotText, 69, 1280 * 0.92, undefined, { letterSpacingEm: 0.24, extraEm: 0.14 * 7 });
+check(shotScale < 1 && shotScale > 0.7, `截图英文长句缩字号 scale=${shotScale.toFixed(3)}`);
+const shotWidthEm = fsEstimateTextWidthEm(shotText) + 0.24 * [...shotText].length + 0.14 * 7;
+check(Math.abs(shotWidthEm * 69 * shotScale - 1280 * 0.92) < 1, '缩后总宽=92%屏宽左右各留4%');
+check(fsFitScale('爱你', 58, 1280 * 0.92) === 1, '中文短句 scale=1 定版不变');
+check(fsFitScale('love you', 68, 1280 * 0.92) === 1, '英文短句 scale=1 定版不变');
+const zhLong = '这是一句很长很长的歌词用来测试长句排布不会溢出';
+const zhScale = fsFitScale(zhLong, 68, 1280 * 0.92);
+check(zhScale < 1 && Math.abs([...zhLong].length * 68 * zhScale - 1280 * 0.92) < 1, '中文长句缩字号留边');
+check(fsFitScale('whatever', 50, 1000, () => 2000) === 0.5, '自定义测宽函数生效');
+check(fsFitScale('whatever', 50, 100, () => 2000, { minScale: 0.45 }) === 0.45, 'minScale 封底不缩成蚂蚁字');
+check(fsFitScale(shotText, 69, 1280 * 0.92, undefined, { letterSpacingEm: 0.6 })
+  < fsFitScale(shotText, 69, 1280 * 0.92), '用户字距计入总宽（旧估算漏算根因）');
+check(fsEstimateTextWidthEm('爱') === 1 && fsEstimateTextWidthEm('W') > fsEstimateTextWidthEm('i')
+  && fsEstimateTextWidthEm(' ') < fsEstimateTextWidthEm('a'), '字宽估算 CJK全宽/宽窄字母/空格');
+check(fsFitScale('', 58, 1000) === 1 && fsFitScale('爱', 0, 1000) === 1, '空句/非法字号不缩');
+// 落花/星轨/雨落译文长句（captain 定修法）：短不变、中长
+// 缩字单行、长自动两行、极端保11px折行不截断。
+const subAvail = Math.min(1280 * 0.86, 1280 - 96);
+const subShort = fsSubFit(['愿你被这个世界温柔以待'], 16, subAvail);
+check(subShort.fontPx === 16 && subShort.wrap === false, '短译文原字号单行不变');
+const subMid = fsSubFit(['译'.repeat(75)], 16, subAvail);
+check(subMid.wrap === false && subMid.fontPx < 16 && subMid.fontPx >= 11, `中长译文缩字单行 font=${subMid.fontPx.toFixed(1)}`);
+const subLong = fsSubFit(['长'.repeat(120)], 16, subAvail);
+check(subLong.wrap === true && subLong.fontPx <= 16 && subLong.fontPx >= 11
+  && 120 * 1.04 * subLong.fontPx <= 2 * subAvail + 1, `长译文自动两行看全 font=${subLong.fontPx.toFixed(1)}`);
+const subExtreme = fsSubFit(['长'.repeat(400)], 16, subAvail);
+check(subExtreme.wrap === true && subExtreme.fontPx === 11, '极端长译文保11px折行不省略');
+check(fsSubFit([], 16, subAvail).fontPx === 16 && fsSubFit([''], 0, 0).wrap === false, '空译文/非法参数不崩');
+const subTwo = fsSubFit(['短罗马音', '长'.repeat(120)], 16, subAvail);
+check(subTwo.wrap === true, '罗马音+译文按较长者适配');
+check(fsSubContainerStyle(subLong)['--fs-translation-size'] === `${subLong.fontPx.toFixed(1)}px`
+  && fsSubContainerStyle(subLong).whiteSpace === 'normal'
+  && fsSubContainerStyle(subShort).whiteSpace === 'nowrap', '译文容器样式字号变量+折行开关');
+for (const f of ['FallFlower', 'StarLetter', 'RainPoem']) {
+  const tsx = readFileSync(`src/components/newlayouts/${f}.tsx`, 'utf8');
+  check(tsx.includes('fsSubContainerStyle(subFit)') && !tsx.includes('textOverflow'), `${f}译文去省略号接适配`);
+}
+check(readFileSync('src/components/FullscreenPlayer.tsx', 'utf8').includes('fsSubFit('), '全屏译文适配接线');
+check(trioTsx.includes('fittedFont') && trioTsx.includes('fsFitScale')
+  && trioTsx.includes('--fs-letter-spacing'), '三版长句 fit 接线读字距变量');
+check(fsTsx.includes('fsFitStyle') && fsTsx.includes('fsCanvasTextMeasurer'), '大字单行版式长句 fit 接线');
+check(css.includes('overflow-wrap: anywhere') && css.includes('white-space: normal; overflow-wrap: anywhere; max-width: 100%'),
+  '超长词断行兜底+侧倾倒影换行不横溢');
+// 海报封面：走 fetch 取图，不用 crossOrigin 直载命中
+// 非 CORS 缓存被拦只剩占位图。
+check(fsTsx.includes('loadPosterCover(coverUrl)'),
+  '海报封面走 loadPosterCover fetch 取图');
+check(fsTsx.includes('封面没带上') && fsTsx.includes("coverSrc || (song.cover ? await api.coverUrl(song.cover) : '')"),
+  '海报封面失败明说+coverSrc 被清时重拼代理地址');
 
 if (failures) { console.error(`${failures} 项失败`); process.exit(1); }
 console.log('fullscreen-layout 测试全过');

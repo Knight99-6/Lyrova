@@ -283,9 +283,8 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("/api/local-playlists/import", s.handleLocalPlaylistImport)
 	mux.HandleFunc("/api/download", s.handleDownload)
 	mux.HandleFunc("/api/download/status", s.handleDownloadStatus)
-	mux.HandleFunc("/api/export-video", s.handleExportVideo)
-	// 歌词海报 PNG 与导出视频同一落盘通道（下载目录）。
-	mux.HandleFunc("/api/export-file", s.handleExportVideo)
+	// 歌词海报 PNG 落盘通道（下载目录）。
+	mux.HandleFunc("/api/export-file", s.handleExportFile)
 	mux.HandleFunc("/api/recommend/daily", s.handleDailyRecommend)
 	mux.HandleFunc("/api/recommend/similar", s.handleSimilarSongs)
 	mux.HandleFunc("/api/fm", s.handlePersonalFM)

@@ -56,7 +56,7 @@ check(read('src/lib/player.tsx').includes('lyric_anim_style'), '动画设置存�
 check(read('src/components/FullscreenPlayer.tsx').includes('lyricAnimCharState'), '全屏逐字动画');
 const dl = read('src/components/DesktopLyric.tsx');
 check(dl.includes('DlRainGalaxy variant="galaxy"') && dl.includes('DlRainGalaxy variant="rain"'), '星芒星河双行雨落背景层');
-check(dl.includes('dl-double-reflect') && dl.includes('reflectHiRef'), '双行倒影双层同裁切');
+check(dl.includes('dl-double-reflect') && dl.includes('reflectHiRowRefs'), '双行倒影双层同裁切');
 check(!dl.includes('星座连线') && !dl.includes('lineTo(st'), '星河无连线');
 check(dl.includes('BadgeSnow') && dl.includes('drawFlake'), '旧雪花角标画法保留未改');
 check(read('sidecar/server.go').includes('"lyric_anim_style"'), 'sidecar 设置白名单');

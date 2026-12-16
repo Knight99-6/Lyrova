@@ -5,7 +5,7 @@ import { DecorRenderer } from '../lib/decorDraw';
 
 // 透明装饰 canvas：素心不渲染，其余 canvas 景深柔光叠在
 // 背景层上，透明时叠桌面、歌词保持可读。绘制本体在
-// lib/decorDraw，与导出视频共用同一份真版。
+// lib/decorDraw，与歌词海报共用同一份真版。
 // 性能：粒子封顶、30fps 节流、dpr 封顶 1.5、暂停/隐藏停、
 // 帧率持续低自动减粒子（降级后恢复需持续流畅，不横跳）。
 export default function FullscreenDecor({ decor, density = 'normal', playing }: {

@@ -1,10 +1,8 @@
-// 透视四版共用绘制（全屏组件与导出视频同源，captain
-// 2026-12-15 定导出真绘制）：真三维投影、字朝向压扁剪切、
+// 透视四版全屏绘制：真三维投影、字朝向压扁剪切、
 // 唱到放大1.35转正点亮无圈无光晕、130星尘、安全边距
-// 软限位、暮光不提前淡出。改画法只改这里，两处自动一致。
+// 软限位、暮光不提前淡出。改画法只改这里。
 //
-// 2026-12-16 导出审计修复（captain 报各样式都有问题、
-// 英文 Wonder 重叠）：
+// 2026-12-16 审计修复（captain 报英文 Wonder 重叠）：
 // 1. 英文单词用 measureText 真实宽度算半宽。旧公式
 //    halfW=size*0.62*sqrt(字母数) 把 6 字母词真实半宽
 //    （约 0.55em/字母）低估约 1.5 倍，软限位拦不住、
@@ -21,7 +19,7 @@
 //    深空掠影只纵向推（横向飞出是设计动作不拦）。
 //    分离后仍压住当前句的上/下句字再压暗，不抢读。
 // 4. 字号基准改 refDim=min(W,H)：旧 H*0.085 在竖屏
-//    720×1280 导出里字号是横屏的 1.78 倍，词宽占屏
+//    720×1280 竖屏里字号是横屏的 1.78 倍，词宽占屏
 //    过大。横屏/常规全屏 refDim=H，观感不变。
 import type { LyricLine } from './lyrics.js';
 import { fsCharCells } from './fullscreenLayout.js';
@@ -150,6 +148,17 @@ export function softLimit(v: number, center: number, extent: number): number {
   return center + Math.sign(d) * extent * (k + (1 - k) * Math.tanh(over));
 }
 
+/**
+ * 保留区软限位：以保留区中心为中心、半宽为 extent 走
+ * softLimit 渐近压缩，越界字保序贴近边界不越界。旧硬
+ * 钳把所有越界字堆在同一条边界线上成串；不传 safe*
+ * 时不走这里，观感零变化。
+ */
+export function perspectiveSafeLimit(v: number, lo: number, hi: number): number {
+  if (hi <= lo) return (lo + hi) / 2;
+  return softLimit(v, (lo + hi) / 2, (hi - lo) / 2);
+}
+
 // 无 measureText 时的宽度估算（em）：CJK/假名/谚文 1、
 // 拉丁字母 0.55、数字 0.56、空格 0.3、其余标点 0.35。
 export function perspectiveEstimateWidthEm(text: string): number {
@@ -209,8 +218,25 @@ export function perspectiveCellWidthEm(
 // 长句字号缓缩：按有效宽度（em 总和）而非单元数。
 // 中文 22 字 = 22em 与旧口径一致；英文 8 个词约 26em
 // 开始缓缩，旧口径按 8 单元不缩、词宽叠满屏。
+// 极端长句（>36em，如整段英文/超长中文一句）平方根
+// 缓缩不够狠：60em 仍 0.61、字挤满画面贴边。36em
+// 以内原公式一字不动（正常句观感不变），超过改线性
+// 狠缩（36/em），60em→0.47、100em→0.28；封底 0.18
+// 不让字缩到绘制下限 7px 以下被丢字。
 export function perspectiveFitScale(effectiveEm: number): number {
-  return effectiveEm > 22 ? Math.sqrt(22 / effectiveEm) : 1;
+  if (!(effectiveEm > 22)) return 1;
+  if (effectiveEm <= 36) return Math.sqrt(22 / effectiveEm);
+  return Math.max(0.18, Math.sqrt(22 / 36) * (36 / effectiveEm));
+}
+
+// 极端长句留边（px）：36em 以内保持旧值 6 不变，
+// 超过随句长线性涨、100em 起封顶基准边 4.5%，
+// 字盒整体离画面边缘留出呼吸位不贴边。
+export function perspectiveEdgeMarginPx(effectiveEm: number, refDim: number): number {
+  const cap = Math.max(6, refDim * 0.045);
+  if (!(effectiveEm > 36)) return 6;
+  const t = Math.min(1, (effectiveEm - 36) / 64);
+  return 6 + t * (cap - 6);
 }
 
 // 屏幕空间重叠分离（纯函数可测）：字盒 AABB 重叠且深度
@@ -312,8 +338,7 @@ export interface PerspectiveDrawOptions {
   lineIndex: number; tMs: number; nowSec: number;
   accent: string; body: string; nextColor?: string;
   fontFamily?: string;
-  // 以下为可选增强，缺省与定版一致；全屏组件暂未传，
-  // 导出集成时传用户设置（见 exportPerspectiveFix 说明）。
+  // 以下为可选增强，缺省与定版一致。
   fontScale?: number; // 歌词字号缩放倍率（100% = 1）
   letterSpacingEm?: number; // 字距（em）
   safeTopPx?: number; // 顶部保留区（字不进）
@@ -326,7 +351,7 @@ export interface PerspectiveDrawOptions {
 interface DrawItem extends PerspectiveBox {
   ch: string; slot: 0 | 1 | 2; cur: boolean; on: boolean;
   size: number; alpha: number; ry: number; rx: number;
-  accent: string; widthEm: number;
+  accent: string; widthEm: number; edgeMargin: number;
 }
 
 export function drawPerspectiveScene(ctx: CanvasRenderingContext2D, W: number, H: number, o: PerspectiveDrawOptions) {
@@ -373,7 +398,9 @@ export function drawPerspectiveScene(ctx: CanvasRenderingContext2D, W: number, H
         // 长句字号缓缩按有效宽度：中文同旧口径，英文词
         // 按真实 em 宽计，英文长句不再挤成一团。
         const widthEms = pl.cells.map((c) => perspectiveCellWidthEm(ctx, c.ch, fontFamily, spacingEm));
-        const fit = perspectiveFitScale(widthEms.reduce((s, v) => s + v, 0));
+        const effectiveEm = widthEms.reduce((s, v) => s + v, 0);
+        const fit = perspectiveFitScale(effectiveEm);
+        const edgeMargin = perspectiveEdgeMarginPx(effectiveEm, ref);
         const accent = slotIdx === 2 && p.nextColor ? p.nextColor : p.palette.accent;
         const zPush = perspectiveSlotZPush(slot);
         const yShift = slot === 0 ? -ref * 0.05 : slot === 2 ? ref * 0.05 : 0;
@@ -448,7 +475,7 @@ export function drawPerspectiveScene(ctx: CanvasRenderingContext2D, W: number, H
             halfW: widthEm * size * sx * 0.54,
             halfH: size * sy * 0.58,
             weight: cur ? 0 : slot === 1 ? 1 : 2.2,
-            size, alpha: a, accent, widthEm,
+            size, alpha: a, accent, widthEm, edgeMargin,
           });
         });
       });
@@ -486,13 +513,15 @@ export function drawPerspectiveScene(ctx: CanvasRenderingContext2D, W: number, H
         // 设计动作，不拦 x，只保 y。保留区（译文/落款）
         // 再硬钳一层，字不进底部文字区。
         let drawX = MODE === 0 ? it.x
-          : softLimit(it.x, W / 2, W / 2 - halfW - 6);
-        let drawY = softLimit(it.y, H / 2, H / 2 - halfH - 6);
+          : softLimit(it.x, W / 2, W / 2 - halfW - it.edgeMargin);
+        let drawY = softLimit(it.y, H / 2, H / 2 - halfH - it.edgeMargin);
+        // 保留区再叠极端长句的额外留边（正常句 extra=0 不变）。
+        const extraMargin = it.edgeMargin - 6;
         if (MODE !== 0 && (safeLeft > 0 || safeRight > 0)) {
-          drawX = Math.min(W - safeRight - halfW, Math.max(safeLeft + halfW, drawX));
+          drawX = perspectiveSafeLimit(it.x, safeLeft + halfW + extraMargin, W - safeRight - halfW - extraMargin);
         }
         if (safeTop > 0 || safeBottom > 0) {
-          drawY = Math.min(H - safeBottom - halfH, Math.max(safeTop + halfH, drawY));
+          drawY = perspectiveSafeLimit(it.y, safeTop + halfH + extraMargin, H - safeBottom - halfH - extraMargin);
         }
         // 朝向压扁+剪切（原画 drawChar）；当前字转正。
         const rotY = it.cur ? 0 : it.ry;

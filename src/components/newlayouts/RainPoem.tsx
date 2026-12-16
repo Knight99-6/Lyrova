@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import type { LyricLine } from '../../lib/lyrics';
-import { fsCharCells, fsLongestChar, fsSeededRandom } from '../../lib/fullscreenLayout';
+import { fsCharCells, fsEstimateTextWidthEm, fsLongestChar, fsSeededRandom, fsSubContainerStyle } from '../../lib/fullscreenLayout';
+import type { FsSubFit } from '../../lib/fullscreenLayout';
 
 // 雨落成诗（356 定型原画逐项移植）。
 // 原画机制：每句所有字同台，rel = 当前时刻 - 句首（秒）；
@@ -37,6 +38,7 @@ interface PreparedChar {
   ry: number; // 落点 y 占 H 比例（原画 node.ry）
   rDelay: number; // 坠入随机延迟秒（原画 node.rDelay）
   rDrop: number; // 坠入高度占 H 比例（原画 node.rDrop）
+  widthEm: number; // 单元真实宽估算（英文整词 >1em）
 }
 
 interface PreparedLine {
@@ -46,6 +48,7 @@ interface PreparedLine {
   longest: string;
   chars: PreparedChar[];
   charCount: number;
+  effEm: number; // 整句有效宽度 em（中文=字数，英文按词宽）
 }
 
 // 原画 lane/size 是逐字手写的。2026-12-15 captain 定太挤，
@@ -75,6 +78,7 @@ function prepareLine(line: LyricLine | undefined, absIndex: number): PreparedLin
       ry: 0.14 + rnd() * 0.62,
       rDelay: (rnd() - 0.5) * 0.36,
       rDrop: 0.32 + rnd() * 0.16,
+      widthEm: fsEstimateTextWidthEm(c.ch),
     };
   });
   let durSec = (line.end - line.start) / 1000;
@@ -89,6 +93,7 @@ function prepareLine(line: LyricLine | undefined, absIndex: number): PreparedLin
     longest: fsLongestChar(line),
     chars,
     charCount: n,
+    effEm: Math.max(n, chars.reduce((a, c) => a + c.widthEm, 0)),
   };
 }
 
@@ -109,10 +114,11 @@ export default function RainPoem(props: {
   palette: { accent: string; body: string; theme: string };
   watermarkOpacity: number;
   sub?: ReactNode;
+  subFit?: FsSubFit;
   onSeek?: () => void;
   nextColor?: string;
 }) {
-  const { line, prevLine, nextLine, lineIndex, sub, onSeek } = props;
+  const { line, prevLine, nextLine, lineIndex, sub, subFit, onSeek } = props;
 
   // 上一句/当前句/下一句同台（原画全部 VERSES 同台渲染，
   // 靠 rel 决定谁可见）；absIndex 保证同一句换槽位时
@@ -201,8 +207,10 @@ export default function RainPoem(props: {
         const rel = (p.tMs - pl.startMs) / 1000;
         // 长句缩字号：最大字（0.068*minDim）不超过 lane
         // 间距的 0.85 倍，字距留白防挤；短句系数为 1。
+        // fit 按有效宽度：英文整词宽 >1em，只按单元数会
+        // 低估长英文句；中文 effEm=字数与原口径一致。
         const fit = pl.charCount > 1
-          ? Math.min(1, (0.85 * 0.88 * W) / ((pl.charCount - 1) * 0.068 * minDim))
+          ? Math.min(1, (0.85 * 0.88 * W) / ((pl.effEm - 1) * 0.068 * minDim))
           : 1;
 
         // 1. 玻璃雾气巨字水印（原画：minDim*0.68、#dce8ff、
@@ -240,9 +248,13 @@ export default function RainPoem(props: {
           const dropIn = (1 - Ease.outCubic(enter)) * (-H * c.rDrop);
           const slideOut = Ease.inQuad(Ease.clamp((rel - exitStart) / 1.3)) * (H * 0.45);
           const restY = H * c.ry;
-          const x = W * c.rx + Math.sin(rel * 1.2 + cIdx) * 3;
-          const y = restY + dropIn + slideOut;
           const fontPx = c.size * minDim * fit;
+          // 英文整词落点靠边时按词半宽钳回画面内不贴边；
+          // 中文字半宽小于原钳位余量，落点不变。
+          const halfW = Math.max(fontPx * 0.62, c.widthEm * fontPx * 0.6);
+          const xRaw = W * c.rx + Math.sin(rel * 1.2 + cIdx) * 3;
+          const x = W > 2 * halfW ? Math.min(W - halfW, Math.max(halfW, xRaw)) : W / 2;
+          const y = restY + dropIn + slideOut;
 
           // 字后水痕（原画逐项）。
           const tailLen = Math.min(140, Math.abs(dropIn) * 0.35 + slideOut * 0.55 + 24);
@@ -372,7 +384,7 @@ export default function RainPoem(props: {
             position: 'absolute',
             left: 0,
             right: 0,
-            bottom: '4%',
+            bottom: 'calc(4% + 118px)',
             zIndex: 3,
             textAlign: 'center',
             fontSize: 14,
@@ -381,6 +393,7 @@ export default function RainPoem(props: {
             opacity: 0.8,
             pointerEvents: 'none',
             padding: '0 24px',
+            ...fsSubContainerStyle(subFit),
           }}
         >
           {sub}

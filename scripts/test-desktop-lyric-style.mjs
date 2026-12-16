@@ -22,8 +22,8 @@ const {
   DL_VARIANTS, normalizeDlVariant, dlVariantColors,
   dlVerticalFontSize, dlVerticalWindowSize, dlWindowSize, dlHighlightClipVertical,
   dlFlowChars, dlHexHue, dlSpectrumHeight, dlLaserCharColor, dlLaserUnifiedColor, DL_LASER_UNIFIED_COLOR,
-  dlVerticalLayout, dlNeonChars, dlNeonCharMotion, dlAutoFadeOpacity, dlAutoFadeDelayMs, dlNearScreenEdge, DL_AUTO_FADE_OPACITY, DL_AUTO_FADE_EDGE_OPACITY,
-  dlIsVerticalVariant, dlVerticalTheme, DL_BADGES, normalizeDlBadge, resolveDlBadge, dlLaserCharMotion, dlVerticalCharColor, parseFsLyricStyle, fsLyricStyleToSettings, dlCustomColors, dlDeepenHex, dlDeepenAmount, dlDisplayColors, DL_VARIANT_DEFAULT_COLORS, mergeDlStylePatch, DL_AUTO_FADE_DEEPEN_OPACITY, DL_AUTO_FADE_DEEPEN_EDGE_OPACITY,
+  dlVerticalLayout, dlFitHorizontalLine, dlSplitWordsTwoLines, dlVerticalFitFontSize, dlFitVerticalLine, dlNeonChars, dlNeonCharMotion, dlAutoFadeOpacity, dlAutoFadeDelayMs, dlNearScreenEdge, DL_AUTO_FADE_OPACITY, DL_AUTO_FADE_EDGE_OPACITY,
+  dlIsVerticalVariant, dlVerticalTheme, DL_BADGES, normalizeDlBadge, resolveDlBadge, dlLaserCharMotion, dlVerticalCharColor, parseFsLyricStyle, fsLyricStyleToSettings, dlCustomColors, dlDeepenHex, dlDeepenAmount, dlDeepenStrength, dlHexHsl, DL_DEEPEN_LEGACY_FULL_LEVEL, dlDisplayColors, DL_VARIANT_DEFAULT_COLORS, mergeDlStylePatch, DL_AUTO_FADE_DEEPEN_OPACITY, DL_AUTO_FADE_DEEPEN_EDGE_OPACITY, DL_AUTO_FADE_DEEPEN_MAX_OPACITY, DL_AUTO_FADE_DEEPEN_EDGE_MAX_OPACITY,
 } = await import(pathToFileURL(path.join(os.tmpdir(), 'desktop-lyric-style-out', 'desktopLyricStyle.js')).href);
 
 let failures = 0;
@@ -213,6 +213,46 @@ check(vLong.height > vShort.height && vLong.fontSize === 23, '竖排长句拉高
 check(vLong.fontSize * 1.35 * 24 + 56 <= vLong.height + 1, '竖排长句整列装得下不裁字');
 const vHuge = dlVerticalLayout(48, 40, 0);
 check(vHuge.fontSize >= 14 && vHuge.height <= 820, '竖排超长句字号下限窗高上限');
+
+// 横排长句 fit：短句原字号一行；中长句缩字一行；
+// 缩到下限还装不下自动两行且字号回升；极端长句两行装下。
+check(dlFitHorizontalLine('短句', 34).fontSize === 34 && dlFitHorizontalLine('短句', 34).lines === 1, '横排短句原字号一行');
+const fitMid = dlFitHorizontalLine('这是一句稍微长一点的中文歌词啊啊啊啊啊啊', 34, 0, 0.28);
+check(fitMid.lines === 1 && fitMid.fontSize < 34 && fitMid.fontSize >= 21, '横排中长句缩字一行不低于下限');
+const fitLong = dlFitHorizontalLine('这是一句非常非常长的中文歌词长到缩到下限也装不进窗口里面去啊啊啊啊', 34, 0, 0.28);
+check(fitLong.lines === 2 && fitLong.fontSize > 21, '横排长句缩到下限装不下自动两行字号回升');
+const fitEn = dlFitHorizontalLine("That's when we should let it go and walk away from everything we used to know", 34);
+check(fitEn.lines === 2 || fitEn.fontSize < 34, '英文长句缩字或两行不贴边裁切');
+const fitHuge = dlFitHorizontalLine('长'.repeat(120), 34);
+check(fitHuge.lines === 2 && fitHuge.fontSize * 120 * 1.02 <= 828 * 2, '极端长句两行也装得下不裁');
+// 两行拆分：词边界对半；整行一词按字拆时间均分。
+const [rowA, rowB] = dlSplitWordsTwoLines([
+  { start: 0, end: 1000, text: '前半句歌词' }, { start: 1000, end: 2000, text: '后半句歌词' },
+]);
+check(rowA.length === 1 && rowB.length === 1, '两行按词边界拆');
+const [oneA, oneB] = dlSplitWordsTwoLines([{ start: 0, end: 4000, text: '整行只有一个长词啊啊' }]);
+check(oneA[0].text + oneB[0].text === '整行只有一个长词啊啊' && oneB[0].start === 2000, '整行一词按字拆时间均分');
+// 竖排字号按实际窗高：长句缩字装进固定窗高不裁底；
+// 缩到可读下限（基准25→16）还装不下分两列保可读。
+const vWinH = dlVerticalLayout(34, 16, 0).height;
+const vFit20 = dlFitVerticalLine(34, 20, 0);
+check(vFit20.columns === 1 && vFit20.fontSize * 1.35 * 20 <= vWinH - 36 + 1, '竖排20字缩字单列装进窗高');
+const vFit29 = dlFitVerticalLine(34, 29, 0);
+check(vFit29.columns === 2 && vFit29.fontSize >= 16
+  && vFit29.fontSize * 1.35 * Math.ceil(29 / 2) <= vWinH - 36 + 1, '竖排29字分两列字号保可读不裁底');
+check(dlVerticalFitFontSize(34, 8, 0) === 25 && dlFitVerticalLine(34, 8, 0).columns === 1, '竖排短句原字号单列不变');
+const vFit60 = dlFitVerticalLine(34, 60, 0);
+check(vFit60.columns === 2 && vFit60.fontSize >= 10
+  && vFit60.fontSize * 1.35 * 30 <= vWinH - 36 + 1, '竖排60字两列继续缩字装下不裁');
+check(dlFitVerticalLine(34, 8, 200).columns === 1, '次行单独超长不分列旧口径');
+check(dlWindowSize('vertical', 34, 16, 0, 0, 1, false, 0, 2).width
+  === dlWindowSize('vertical', 34).width + 25 + 20, '竖排两列窗宽加一主列');
+check(dlWindowSize('vertical', 34, 16, 0, 0, 1, false, 0, 1).width === 228, '竖排单列窗宽228不变');
+const dlTsx = readFileSync('src/components/DesktopLyric.tsx', 'utf8');
+check(dlTsx.includes('dl-vmain-cols') && dlTsx.includes('hiColRefs') && dlTsx.includes('vColumns'), '竖排两列渲染+逐列高亮接线');
+// 窗高随两行长高。
+check(dlWindowSize('minimal', 34, 16, 0, 0, 1, false, 46).height === dlWindowSize('minimal', 34).height + 46, '横排两行窗高长高');
+
 check(dlHighlightClipVertical(0, 300, 38).clipPath === 'inset(0 0 100% 0)', '竖排未唱全裁');
 check(dlHighlightClipVertical(300, 300, 38).clipPath === 'none', '竖排唱完不裁');
 const vmid = dlHighlightClipVertical(150, 300, 40);
@@ -428,15 +468,15 @@ check(serverSrc.includes('"desktop_lyric_color_deepen"'), 'sidecar 颜色加深�
 check(dlDeepenHex('#ffffff') === '#ffffff', '加深不把白压成灰');
 check(dlDeepenHex('#8fd8ff') !== '#8fd8ff' && dlDeepenHex('#8fd8ff').startsWith('#'), '冰蓝加深变色');
 check(dlVariantColors({ ...DL_DEFAULT_STYLE, variant: 'neon' }).highlightColor === '#8fd8ff', '加深关定版色不变');
-check(dlVariantColors({ ...DL_DEFAULT_STYLE, variant: 'neon', colorDeepen: true }).highlightColor === dlDeepenHex('#8fd8ff'), '加深开渲染高亮加深');
+check(dlVariantColors({ ...DL_DEFAULT_STYLE, variant: 'neon', colorDeepen: true }).highlightColor === dlDeepenHex('#8fd8ff', dlDeepenStrength(DL_DEEPEN_LEGACY_FULL_LEVEL)), '旧开关开渲染高亮=旧满档加深');
 check(dlDisplayColors({ ...DL_DEFAULT_STYLE, variant: 'neon', colorDeepen: true }).highlight === '#8fd8ff', '加深不改色板显示色');
 check(dlLaserCharColor(false, { ...laserNone, colorDeepen: true }) === 'color-mix(in srgb, #ffffff 78%, transparent)', '加深星芒未唱78%');
-check(dlLaserCharColor(true, { ...laserNone, colorDeepen: true }) === dlDeepenHex('#8fd8ff'), '加深星芒已唱加深冰蓝');
+check(dlLaserCharColor(true, { ...laserNone, colorDeepen: true }) === dlDeepenHex('#8fd8ff', dlDeepenStrength(DL_DEEPEN_LEGACY_FULL_LEVEL)), '旧开关星芒已唱=旧满档冰蓝');
 check(!dlVerticalCharColor('sakura', 0.5, 1000, false, false, { ...defColors, colorDeepen: true }).includes('/ 0.'), '加深竖排未唱不淡');
-check(dlAutoFadeOpacity({ ...fadeBase, deepen: true }) === DL_AUTO_FADE_DEEPEN_OPACITY
-  && DL_AUTO_FADE_DEEPEN_OPACITY > DL_AUTO_FADE_OPACITY, '加深自动半透明淡得浅些');
-check(dlAutoFadeOpacity({ ...fadeBase, nearEdge: true, deepen: true }) === DL_AUTO_FADE_DEEPEN_EDGE_OPACITY
-  && DL_AUTO_FADE_DEEPEN_EDGE_OPACITY > DL_AUTO_FADE_EDGE_OPACITY, '加深贴边淡得浅些');
+check(Math.abs(dlAutoFadeOpacity({ ...fadeBase, deepen: true }) - DL_AUTO_FADE_DEEPEN_OPACITY) < 0.01
+  && DL_AUTO_FADE_DEEPEN_OPACITY > DL_AUTO_FADE_OPACITY, '旧开关自动半透明≈旧满档淡得浅些');
+check(Math.abs(dlAutoFadeOpacity({ ...fadeBase, nearEdge: true, deepen: true }) - DL_AUTO_FADE_DEEPEN_EDGE_OPACITY) < 0.01
+  && DL_AUTO_FADE_DEEPEN_EDGE_OPACITY > DL_AUTO_FADE_EDGE_OPACITY, '旧开关贴边≈旧满档淡得浅些');
 check(dlCompSrc.includes('color-deepen-level:') && dlCompSrc.includes('emitColorDeepen') && dlCompSrc.includes('>深</button>') && dlCompSrc.includes('颜色加深深度'), '桌面工具条颜色加深深度条');
 check(viewsSrc.includes('颜色加深') && viewsSrc.includes('colorDeepenLevel'), '设置页颜色加深深度滑杆');
 const playerSrc = readFileSync('src/lib/player.tsx', 'utf8');
@@ -447,8 +487,8 @@ check(dlCssSrc.includes('var(--dl-deepen') && dlCssSrc.includes('.dl-wrap .dl-su
 // 深度滑杆（captain 2026-12-16）：0=关、旧开关开=100、
 // 中间档浓度/饱和/自动半透明都介于关与满档之间。
 check(DL_DEFAULT_STYLE.colorDeepenLevel === 0, '颜色加深深度默认0');
-check(normalizeDlStyle({ colorDeepen: true }).colorDeepenLevel === 100, '旧开关开迁移深度100');
-check(parseDlStyle({ desktop_lyric_color_deepen: '1' }).colorDeepenLevel === 100, '旧设置开迁移深度100');
+check(normalizeDlStyle({ colorDeepen: true }).colorDeepenLevel === DL_DEEPEN_LEGACY_FULL_LEVEL, '旧开关开迁移旧满档等效深度');
+check(parseDlStyle({ desktop_lyric_color_deepen: '1' }).colorDeepenLevel === DL_DEEPEN_LEGACY_FULL_LEVEL, '旧设置开迁移旧满档等效深度');
 check(parseDlStyle({ desktop_lyric_color_deepen: '1', desktop_lyric_color_deepen_level: '35' }).colorDeepenLevel === 35, '深度读设置');
 check(dlStyleToSettings({ ...DL_DEFAULT_STYLE, colorDeepenLevel: 35 }).desktop_lyric_color_deepen_level === '35'
   && dlStyleToSettings({ ...DL_DEFAULT_STYLE, colorDeepenLevel: 35 }).desktop_lyric_color_deepen === '1', '深度存设置');
@@ -463,6 +503,25 @@ check(dlAutoFadeOpacity({ ...fadeBase, deepen: 0.5 }) > DL_AUTO_FADE_OPACITY
   && dlAutoFadeOpacity({ ...fadeBase, deepen: 0.5 }) < DL_AUTO_FADE_DEEPEN_OPACITY, '深度50自动半透明介于两者');
 check(serverSrc.includes('"desktop_lyric_color_deepen_level"'), 'sidecar 深度白名单');
 check(playerSrc.includes("color-deepen-level:"), '主窗口处理深度条');
+
+// 深度加强（captain 2026-12-16：100 档还不够深）：
+// 0–60 档强度与加强前逐档一致（旧存档不跳变），60 以上
+// 二次加强，100 档强度 1.6 明显深于旧满档，中间平滑单调。
+check(dlDeepenStrength(0) === 0 && dlDeepenStrength(35) === 0.35 && dlDeepenStrength(60) === 0.6, '深度60以下强度=旧口径不跳变');
+check(dlDeepenStrength(100) === 1.6, '深度100强度1.6');
+check(Math.abs(dlDeepenStrength(DL_DEEPEN_LEGACY_FULL_LEVEL) - 1) < 0.02, '旧满档等效深度强度≈1');
+check([60, 70, 80, 90, 100].every((v, i, a) => i === 0 || dlDeepenStrength(v) > dlDeepenStrength(a[i - 1])), '深度60以上强度单调加强');
+check(dlDeepenAmount({ colorDeepenLevel: 100 }) === 1.6 && dlDeepenAmount(1) === 1.6 && dlDeepenAmount(50) === 0.5, '深度强度入参口径');
+check(dlHexHsl(dlDeepenHex('#8fd8ff', 1.6)).l < dlHexHsl(dlDeepenHex('#8fd8ff', 1)).l, '100档有色压暗深于旧满档');
+check(dlHexHsl(dlDeepenHex('#f783ac', 1.6)).s >= dlHexHsl(dlDeepenHex('#f783ac', 1)).s, '100档饱和不低于旧满档');
+check(dlDeepenHex('#ffffff', 1.6) === '#ffffff', '100档白仍不压灰靠浓度');
+check(dlLaserCharColor(false, { ...laserNone, colorDeepenLevel: 100 }) === 'color-mix(in srgb, #ffffff 100%, transparent)', '深度100星芒未唱100%');
+check(dlAutoFadeOpacity({ ...fadeBase, deepen: 1 }) === DL_AUTO_FADE_DEEPEN_MAX_OPACITY, '深度100自动半透明封顶0.96');
+check(dlAutoFadeOpacity({ ...fadeBase, nearEdge: true, deepen: 1 }) > DL_AUTO_FADE_DEEPEN_EDGE_OPACITY
+  && dlAutoFadeOpacity({ ...fadeBase, nearEdge: true, deepen: 1 }) <= DL_AUTO_FADE_DEEPEN_EDGE_MAX_OPACITY, '深度100贴边淡得比旧满档浅且封顶');
+check(dlVerticalCharColor('sakura', 0.5, 1000, false, false, { ...defColors, colorDeepenLevel: 100 }).includes('/ 1.00)'), '深度100竖排未唱全浓度');
+check(dlCssSrc.includes('min(100%, calc(40% + 38%') && dlCssSrc.includes('min(1, calc(0.42 + 0.33'), '加深CSS浓度封顶');
+check(dlCompSrc.includes('dlDeepenStrength(colorDeepenLevel)') && dlCompSrc.includes('Math.min(0.97, 0.85 * deepenT)'), '桌面深度强度与动画下限接线');
 
 if (failures > 0) {
   console.error(`${failures} 项失败`);

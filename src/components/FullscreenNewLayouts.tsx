@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import type { FsLayout } from '../lib/fullscreenLayout';
+import type { FsLayout, FsSubFit } from '../lib/fullscreenLayout';
 import type { LyricLine } from '../lib/lyrics';
 import StarLetter from './newlayouts/StarLetter';
 import RainPoem from './newlayouts/RainPoem';
@@ -23,13 +23,15 @@ export default function FullscreenNewLayout(props: {
   palette: Palette;
   watermarkOpacity: number;
   sub?: ReactNode;
+  subFit?: FsSubFit;
   onSeek?: () => void;
   nextColor?: string;
 }) {
-  const { layout, ...rest } = props;
+  const { layout, subFit, ...rest } = props;
+  // subFit 只给落花/星轨/雨落三版译文适配，透视/三版原样。
   switch (layout) {
-    case 'rainpoem': return <RainPoem {...rest} />;
-    case 'fallflower': return <FallFlower {...rest} />;
+    case 'rainpoem': return <RainPoem {...rest} subFit={subFit} />;
+    case 'fallflower': return <FallFlower {...rest} subFit={subFit} />;
     case 'deepspace':
     case 'starcluster':
     case 'twilightrise':
@@ -38,6 +40,6 @@ export default function FullscreenNewLayout(props: {
     case 'neonblinds': return <NeonBlinds {...rest} />;
     case 'prism': return <Prism {...rest} />;
     case 'shadowduet': return <ShadowDuet {...rest} />;
-    default: return <StarLetter {...rest} />;
+    default: return <StarLetter {...rest} subFit={subFit} />;
   }
 }

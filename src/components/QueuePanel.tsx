@@ -122,16 +122,24 @@ export default function QueuePanel({ queue, index, onPick, onClose, onSimilar, p
               {i === index
                 ? <span className={`song-vinyl pb-queue-vinyl${p.playing ? ' spinning' : ''}`} aria-hidden="true"><i>▶</i></span>
                 : <span className="pb-queue-idx">{i + 1}</span>}
-              <span className="pb-queue-name">{s.name}</span>
-              <span className="pb-queue-artist">{s.artist}</span>
+              {/* 歌名/歌手上下两行（captain 2026-12-16 截图：
+                  并排时被功能按钮挤成竖条看不清），各自
+                  省略号截断，宽度优先给歌名。 */}
+              <span className="pb-queue-meta">
+                <span className="pb-queue-name">{s.name}</span>
+                <span className="pb-queue-artist">{s.artist}</span>
+              </span>
               {i === index && p.playing && (
                 <span className="song-bars pb-queue-bars" aria-hidden="true"><i /><i /><i /></span>
               )}
             </button>
             {/* 歌曲行功能按钮与列表一致（captain 定）：下一首/相似/
-                不感兴趣/＋加入本地歌单/下载/收藏，点了不关
-                面板、不误触发点歌跳转。 */}
-            {i !== index && <PlayNextButton song={s} />}
+                不感兴趣/＋加入本地歌单/下载/收藏/移除，点了
+                不关面板、不误触发点歌跳转。整组收进 actions：
+                面板窄时整组换到第二行，不挤歌名；下一首/
+                不感兴趣在队列里图标化（title 说明），功能不删。 */}
+            <span className="pb-queue-actions">
+            {i !== index && <PlayNextButton song={s} compact />}
             {onSimilar && (
               <button
                 className="btn ghost sm pb-queue-dislike"
@@ -142,15 +150,16 @@ export default function QueuePanel({ queue, index, onPick, onClose, onSimilar, p
               </button>
             )}
             <button
-              className="btn ghost sm pb-queue-dislike"
+              className="icon-btn sm pb-queue-dislike"
               title={`不感兴趣：移除「${s.name}」并减少推荐同歌手`}
+              aria-label={`不感兴趣：移除「${s.name}」并减少推荐同歌手`}
               onClick={(e) => {
                 e.stopPropagation();
                 markDisliked(s);
                 p.removeFromQueue(s.id);
               }}
             >
-              不感兴趣
+              ⊘
             </button>
             <AddToPlaylistButton song={s} />
             <DownloadButton song={s} />
@@ -169,6 +178,7 @@ export default function QueuePanel({ queue, index, onPick, onClose, onSimilar, p
             >
               ✕
             </button>
+            </span>
           </div>
         ))}
       </div>

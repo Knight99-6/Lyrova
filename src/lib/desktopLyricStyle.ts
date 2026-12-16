@@ -112,11 +112,12 @@ export interface DesktopLyricStyle {
   autoFade: boolean;
   multiLine: boolean; // 多行模式：上一句+当前句+下一句，默认关不改变旧观感
   // 颜色加深（captain 2026-12-15 实报有时太淡，12-16 定
-  // 加深度滑杆）：colorDeepenLevel 0–100 是深度，0=关，
-  // 越大未唱/次行/前后句浓度抬得越高、有色颜色越饱和
-  // 略压暗，自动半透明也淡得越浅；样式形状/角标/动画
-  // 不动。colorDeepen 是派生开关（level>0），旧存档只有
-  // 开关时开=100 保持原观感。
+  // 加深度滑杆，同日定 100 档再加强）：colorDeepenLevel
+  // 0–100 是深度，0=关，越大未唱/次行/前后句浓度抬得
+  // 越高、有色颜色越饱和压暗，自动半透明也淡得越浅；
+  // 样式形状/角标/动画不动。colorDeepen 是派生开关
+  // （level>0），旧存档只有开关时开=旧满档等效深度
+  // （DL_DEEPEN_LEGACY_FULL_LEVEL）保持原观感。
   colorDeepen: boolean;
   colorDeepenLevel: number; // 0–100，0=关
 }
@@ -242,11 +243,28 @@ export function normalizeDlColor(v: unknown, fallback: string = DL_DEFAULT_STYLE
 }
 
 export const DL_COLOR_DEEPEN_DEFAULT_LEVEL = 60;
+// 深度强度曲线（captain 2026-12-16：100 档字还是不够深）：
+// 0–60 档强度=深度/100，与加强前逐档完全一致，旧存档
+// ≤60 观感不跳变；60 以上二次加强，100 档强度 1.6
+// （旧满档的 1.6 倍），中间平滑插值（拐点处斜率连续）。
+// 各浓度公式按强度外推并封顶（不透明≤1、浓度≤100%）。
+export const DL_DEEPEN_KNEE_LEVEL = 60;
+export const DL_DEEPEN_MAX_STRENGTH = 1.6;
+// 旧二值开关「开」的等效深度：强度≈1（旧满档观感），
+// 旧存档只有开关时迁到这里，不被新 100 档的加强跳变。
+export const DL_DEEPEN_LEGACY_FULL_LEVEL = 82;
+export function dlDeepenStrength(level: number): number {
+  const t = normalizeDlDeepenLevel(level) / 100;
+  const knee = DL_DEEPEN_KNEE_LEVEL / 100;
+  if (t <= knee) return t;
+  const u = (t - knee) / (1 - knee);
+  return t + (DL_DEEPEN_MAX_STRENGTH - 1) * u * u;
+}
 export function normalizeDlDeepenLevel(v: unknown): number {
   return clampInt(v, 0, 100, 0);
 }
-// 深度归一：显式 level 说了算；旧存档只有开关，开=100
-// （原二值加深的满档观感不变）、关=0。
+// 深度归一：显式 level 说了算；旧存档只有开关，开=旧满档
+// 等效深度（观感不变）、关=0。
 function normalizeDlDeepen(
   raw: Partial<DesktopLyricStyle> | null | undefined,
 ): { colorDeepen: boolean; colorDeepenLevel: number } {
@@ -257,18 +275,20 @@ function normalizeDlDeepen(
   // mergeDlStylePatch 会同步把开关关掉，不会误判成满档。
   const level = hasLevel && !(raw?.colorDeepen === true && rawLevel === 0)
     ? rawLevel
-    : (raw?.colorDeepen === true ? 100 : 0);
+    : (raw?.colorDeepen === true ? DL_DEEPEN_LEGACY_FULL_LEVEL : 0);
   return { colorDeepen: level > 0, colorDeepenLevel: level };
 }
-// 深度系数 0–1：level 优先，旧调用只有开关时开=1。
+// 深度强度：level 优先走 dlDeepenStrength 曲线（0–1.6）；
+// 数字入参 >1 按深度值、≤1 按深度比例；旧调用只有开关
+// 时开=旧满档强度（≈1），不被新加强跳变。
 export function dlDeepenAmount(
   v: { colorDeepen?: boolean; colorDeepenLevel?: number } | number | boolean | undefined,
 ): number {
-  if (typeof v === 'number') return Math.min(1, Math.max(0, v > 1 ? v / 100 : v));
-  if (typeof v === 'boolean') return v ? 1 : 0;
+  if (typeof v === 'number') return dlDeepenStrength(v > 1 ? v : v * 100);
+  if (typeof v === 'boolean') return v ? dlDeepenStrength(DL_DEEPEN_LEGACY_FULL_LEVEL) : 0;
   if (!v) return 0;
-  if (v.colorDeepenLevel !== undefined) return normalizeDlDeepenLevel(v.colorDeepenLevel) / 100;
-  return v.colorDeepen ? 1 : 0;
+  if (v.colorDeepenLevel !== undefined) return dlDeepenStrength(v.colorDeepenLevel);
+  return v.colorDeepen ? dlDeepenStrength(DL_DEEPEN_LEGACY_FULL_LEVEL) : 0;
 }
 
 export function normalizeDlStyle(raw: Partial<DesktopLyricStyle> | null | undefined): DesktopLyricStyle {
@@ -446,6 +466,8 @@ export function dlWindowSize(
   letterSpacing: number = 0,
   subLines: number = 1,
   multiLine: boolean = false,
+  extraHeight: number = 0,
+  verticalColumns: number = 1,
 ): { width: number; height: number } {
   if (dlIsVerticalVariant(variant)) {
     // 窗高固定不随当句字数变（captain 实报歌词换行时工具条
@@ -453,17 +475,146 @@ export function dlWindowSize(
     // 缩字装下，短句留白；mainChars/subChars 不再影响窗高。
     void mainChars; void subChars;
     const { width, height } = dlVerticalLayout(fontSize, 16, 0, letterSpacing);
-    // 翻译+罗马音双开多一小字列，窗宽加一列不挤主列。
-    return { width: width + (subLines > 1 ? 30 : 0) + (multiLine ? 60 : 0), height };
+    // 翻译+罗马音双开多一小字列，窗宽加一列不挤主列；
+    // 极长句主列分两列（dlFitVerticalLine），窗宽再加一
+    // 主列宽+列间隙，角标外伸不被窗边裁。
+    const twoCol = verticalColumns > 1 ? dlVerticalFontSize(fontSize) + 20 : 0;
+    return { width: width + (subLines > 1 ? 30 : 0) + (multiLine ? 60 : 0) + twoCol, height };
   }
   // 镭射角标：跳动余量 + 镜面倒影行（约 0.66 字高）。
   // 律动条 captain 2026-12-12 要求删除，窗高同步收 32px 不留空档。
   // 多行模式多上一句/下一句两小行，窗高同步加，不裁字。
   const contextH = multiLine ? Math.ceil(dlSubFontSize(fontSize) * 1.3 * 2 + 12) : 0;
-  if (variant === 'neon') return { width: 900, height: dlWindowHeight(fontSize, subLines) + fontSize + 40 + contextH };
+  if (variant === 'neon') return { width: 900, height: dlWindowHeight(fontSize, subLines) + fontSize + 40 + contextH + extraHeight };
   // 双行对望：雨落背景+主行倒影行上下留呼吸空间，窗高加一字高。
-  if (variant === 'double') return { width: 900, height: dlWindowHeight(fontSize, subLines) + fontSize + 24 + contextH };
-  return { width: 900, height: dlWindowHeight(fontSize, subLines) + contextH };
+  if (variant === 'double') return { width: 900, height: dlWindowHeight(fontSize, subLines) + fontSize + 24 + contextH + extraHeight };
+  return { width: 900, height: dlWindowHeight(fontSize, subLines) + contextH + extraHeight };
+}
+
+
+// ---- 横排长句 fit（captain 2026-12-16 定修法）：先自动
+// 缩字号装进窗口，缩到下限还装不下就自动两行。窗宽 900、
+// 文本左右各 36px padding，可用宽 828。字号下限约原字号
+// 六成（34→21），再小不如两行；两行时字号按两行总宽回
+// 算（能回多少回多少、不超原字号），极端长句两行也装不
+// 下就继续缩到装下为止，宁可字小不裁字。
+export const DL_H_WINDOW_WIDTH = 900;
+export const DL_H_TEXT_WIDTH = DL_H_WINDOW_WIDTH - 72;
+
+export function dlEstimateTextWidthEm(text: string): number {
+  let em = 0;
+  for (const ch of text ?? '') {
+    const cp = ch.codePointAt(0) ?? 0;
+    if (/\s/.test(ch)) em += 0.34;
+    else if (
+      (cp >= 0x1100 && cp <= 0x11ff) || (cp >= 0x2e80 && cp <= 0x9fff)
+      || (cp >= 0xa000 && cp <= 0xa4ff) || (cp >= 0xac00 && cp <= 0xd7af)
+      || (cp >= 0xf900 && cp <= 0xfaff) || (cp >= 0xfe30 && cp <= 0xfe6f)
+      || (cp >= 0xff00 && cp <= 0xff60) || cp >= 0x20000
+    ) em += 1;
+    else if (/\p{M}/u.test(ch)) em += 0;
+    else if ("iljI.,:;!'’|()[]".includes(ch)) em += 0.3;
+    else if ('ftr-'.includes(ch)) em += 0.42;
+    else if ('mwMW'.includes(ch)) em += 0.95;
+    else if (ch >= 'A' && ch <= 'Z') em += 0.74;
+    else if (ch >= '0' && ch <= '9') em += 0.6;
+    else if (/\p{L}/u.test(ch)) em += 0.56;
+    else em += 0.4;
+  }
+  return em;
+}
+
+export interface DlLineFit { fontSize: number; lines: 1 | 2 }
+export function dlFitHorizontalLine(
+  text: string,
+  fontSize: number,
+  letterSpacing: number = 0,
+  baseSpacingEm: number = 0.02,
+): DlLineFit {
+  const fs = Math.max(1, fontSize);
+  if (!text?.trim()) return { fontSize: fs, lines: 1 };
+  const ls = Math.min(DL_LETTER_SPACING_MAX, Math.max(DL_LETTER_SPACING_MIN, letterSpacing || 0)) / 100;
+  const widthEm = dlEstimateTextWidthEm(text) + (baseSpacingEm + ls) * [...text].length;
+  if (!(widthEm > 0) || widthEm * fs <= DL_H_TEXT_WIDTH) return { fontSize: fs, lines: 1 };
+  const minFont = Math.max(13, Math.round(fs * 0.62));
+  const shrunk = Math.floor(DL_H_TEXT_WIDTH / widthEm);
+  if (shrunk >= minFont) return { fontSize: shrunk, lines: 1 };
+  const twoLine = Math.floor((DL_H_TEXT_WIDTH * 2) / widthEm);
+  return { fontSize: Math.max(10, Math.min(fs, twoLine)), lines: 2 };
+}
+
+// 两行拆分：按估算宽度在词边界对半拆；整行只有一个长词
+// （中文整行一词常见）按字拆、时间均分，英文单词不拆字
+// 母——除非单个英文词本身就超两行宽，那只能拆。
+export function dlSplitWordsTwoLines<T extends { start: number; end: number; text: string }>(
+  words: T[],
+): [T[], T[]] {
+  if (words.length < 2) {
+    const w = words[0];
+    if (!w) return [[], []];
+    const chars = [...w.text];
+    if (chars.length < 2) return [words, []];
+    const mid = Math.ceil(chars.length / 2);
+    const span = Math.max(0, w.end - w.start);
+    const mk = (part: string[], from: number): T => ({
+      ...w,
+      text: part.join(''),
+      start: w.start + span * from / chars.length,
+      end: w.start + span * (from + part.length) / chars.length,
+    });
+    return [[mk(chars.slice(0, mid), 0)], [mk(chars.slice(mid), mid)]];
+  }
+  const widths = words.map((w) => dlEstimateTextWidthEm(w.text));
+  const total = widths.reduce((a, b) => a + b, 0);
+  let acc = 0;
+  let cut = 1;
+  for (let i = 0; i < words.length - 1; i++) {
+    acc += widths[i];
+    cut = i + 1;
+    if (acc >= total / 2) break;
+  }
+  return [words.slice(0, cut), words.slice(cut)];
+}
+
+// 竖排字号按实际窗高算：窗高固定 16 字基准（换行工具条
+// 不跳，captain 定），旧 effFontSize 按 dlVerticalLayout
+// 的 820 上限缩字，长句需要的高于实际窗高、底部被裁。
+// 这里以实际窗高（扣上下 padding 36）为预算缩字。次行/
+// 上下文小字列同预算折算。
+// 极长句（captain 定修法）：缩到可读下限（max(14, 基准
+// 62%)，同横排口径）还装不下就主列分两列，字号按半句
+// 回算保可读；两列还装不下继续缩、封底 10 不裁字。
+// 次行单独超长（主句不长）不分列、旧缩字口径不变。
+export interface DlVerticalFit { fontSize: number; columns: 1 | 2 }
+export function dlFitVerticalLine(
+  fontSize: number,
+  mainChars: number = 16,
+  subChars: number = 0,
+  letterSpacing: number = 0,
+): DlVerticalFit {
+  const base = dlVerticalFontSize(fontSize);
+  const ls = Math.min(DL_LETTER_SPACING_MAX, Math.max(DL_LETTER_SPACING_MIN, letterSpacing || 0)) / 100;
+  const slot = 1.35 + ls;
+  const subNeed = Math.ceil(subChars * 0.6 * (1.5 + ls) / slot);
+  const avail = dlVerticalLayout(fontSize, 16, 0, letterSpacing).height - 36;
+  const fitFor = (need: number) => (base * slot * Math.max(need, 1) <= avail
+    ? base
+    : Math.floor(avail / (slot * Math.max(need, 1))));
+  const readable = Math.max(14, Math.round(base * 0.62));
+  if (fitFor(mainChars) >= readable) {
+    return { fontSize: Math.max(10, Math.min(base, fitFor(Math.max(mainChars, subNeed)))), columns: 1 };
+  }
+  const twoNeed = Math.max(Math.ceil(mainChars / 2), subNeed);
+  return { fontSize: Math.max(10, Math.min(base, fitFor(twoNeed))), columns: 2 };
+}
+
+export function dlVerticalFitFontSize(
+  fontSize: number,
+  mainChars: number = 16,
+  subChars: number = 0,
+  letterSpacing: number = 0,
+): number {
+  return dlFitVerticalLine(fontSize, mainChars, subChars, letterSpacing).fontSize;
 }
 
 // 高亮层纵向裁切（竖排）：同 dlHighlightClip，方向换成
@@ -507,8 +658,12 @@ export function dlChromeVisible(hover: boolean, locked: boolean): boolean {
 export const DL_AUTO_FADE_OPACITY = 0.55;
 export const DL_AUTO_FADE_EDGE_OPACITY = 0.38;
 // 颜色加深开时自动半透明淡得浅些，不然加深被整窗淡抵消。
+// 两值是旧满档（强度 1）锚点；强度超 1 继续变浅，封顶
+// 0.96/0.9（100 档整窗几乎不淡，但不完全取消半透明）。
 export const DL_AUTO_FADE_DEEPEN_OPACITY = 0.85;
 export const DL_AUTO_FADE_DEEPEN_EDGE_OPACITY = 0.7;
+export const DL_AUTO_FADE_DEEPEN_MAX_OPACITY = 0.96;
+export const DL_AUTO_FADE_DEEPEN_EDGE_MAX_OPACITY = 0.9;
 export const DL_AUTO_FADE_DELAY_MS = 1500;
 export const DL_AUTO_FADE_EDGE_DELAY_MS = 600;
 export const DL_EDGE_THRESHOLD_PX = 24;
@@ -530,13 +685,14 @@ export function dlNearScreenEdge(
  * 鼠标远离（idle 已过延迟）按是否贴边淡。 */
 export function dlAutoFadeOpacity(opts: {
   enabled: boolean; hover: boolean; locked: boolean; idle: boolean; nearEdge: boolean;
-  deepen?: boolean | number; // 深度系数 0–1（旧布尔开=1）
+  deepen?: boolean | number; // 深度比例 0–1 或深度值（旧布尔开=旧满档）
 }): number {
   if (!opts.enabled || opts.hover || opts.locked || !opts.idle) return 1;
   const t = dlDeepenAmount(opts.deepen);
   const base = opts.nearEdge ? DL_AUTO_FADE_EDGE_OPACITY : DL_AUTO_FADE_OPACITY;
   const deep = opts.nearEdge ? DL_AUTO_FADE_DEEPEN_EDGE_OPACITY : DL_AUTO_FADE_DEEPEN_OPACITY;
-  return base + (deep - base) * t;
+  const cap = opts.nearEdge ? DL_AUTO_FADE_DEEPEN_EDGE_MAX_OPACITY : DL_AUTO_FADE_DEEPEN_MAX_OPACITY;
+  return Math.min(cap, base + (deep - base) * t);
 }
 
 /** 鼠标移开后多久开始淡（贴边更快）。 */
@@ -651,8 +807,9 @@ export function dlLaserCharColor(sung: boolean, colors: DlLaserColors): string {
     ? normalizeDlColor(colors.color, '#ffffff') : '#ffffff';
   const t = dlDeepenAmount(colors);
   const body = dlDeepenHex(bodyRaw, t);
-  // 加深时未唱从 40% 按深度抬到 78%，星芒未唱不再淡没。
-  return `color-mix(in srgb, ${body} ${Math.round(40 + 38 * t)}%, transparent)`;
+  // 加深时未唱从 40% 按深度强度抬高（旧满档 78%、新
+  // 100 档封顶 100%），星芒未唱不再淡没。
+  return `color-mix(in srgb, ${body} ${Math.min(100, Math.round(40 + 38 * t))}%, transparent)`;
 }
 
 // 频谱律动条高度（0–1）：中间高两边低的包络 × 伪随机
@@ -734,18 +891,20 @@ export function dlHexHsl(hex: string): { h: number; s: number; l: number } {
   return { h: dlHexHue(hex), s, l };
 }
 
-// 颜色加深：有色颜色饱和度抬高、明度略压，桌面上更实；
-// 白/灰/黑等无色相色原样返回（白色靠浓度抬高解决太淡，
-// 不把白压成灰）。非法值回默认蓝同 dlHexHsl 口径。
+// 颜色加深：有色颜色饱和度抬高、明度压暗，桌面上更实；
+// amount 是深度强度（0–1.6，1=旧满档、1.6=新 100 档，
+// 饱和/压暗都比旧满档再深一截）。白/灰/黑等无色相色
+// 原样返回（白色靠浓度抬高解决太淡，不把白压成灰）。
+// 非法值回默认蓝同 dlHexHsl 口径。
 export function dlDeepenHex(hex: string, amount: number = 1): string {
-  const t = Math.min(1, Math.max(0, amount));
+  const t = Math.min(DL_DEEPEN_MAX_STRENGTH, Math.max(0, amount));
   const normalized = normalizeDlColor(hex, DL_DEFAULT_STYLE.highlightColor);
   if (t <= 0) return normalized;
   const { h, s, l } = dlHexHsl(normalized);
   if (s < 0.08) return normalized;
   const ns = Math.min(1, s * (1 + 0.4 * t) + 0.08 * t);
   const targetL = Math.min(0.82, Math.max(0.18, l * 0.88));
-  const nl = l + (targetL - l) * t;
+  const nl = Math.min(0.96, Math.max(0.06, l + (targetL - l) * t));
   const c = (1 - Math.abs(2 * nl - 1)) * ns;
   const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
   const m = nl - c / 2;
@@ -814,30 +973,30 @@ export function dlVerticalCharColor(
     ?? normalizeDlColor(colors.highlightColor) !== DL_DEFAULT_STYLE.highlightColor);
   if (!sung && bodyCustom) {
     const body = normalizeDlColor(colors!.color);
-    return `color-mix(in srgb, ${dlDeepenHex(body, t)} ${Math.round(85 + 15 * t)}%, transparent)`;
+    return `color-mix(in srgb, ${dlDeepenHex(body, t)} ${Math.min(100, Math.round(85 + 15 * t))}%, transparent)`;
   }
   // 高亮色相偏移：已唱色带中心移到高亮色相，版式内 ±流动保留。
   const hi = hiCustom ? dlHexHsl(colors!.highlightColor) : null;
   const shift = (baseHue: number) => (hi && hi.s >= 0.2 ? hi.h - baseHue : 0);
   const achromatic = hi !== null && hi.s < 0.2;
   if (theme === 'sakura') {
-    if (!sung) return `hsla(335 ${lerp(25, 45).toFixed(0)}% ${lerp(78, 72).toFixed(0)}% / ${lerp(0.92, 1).toFixed(2)})`;
+    if (!sung) return `hsla(335 ${lerp(25, 45).toFixed(0)}% ${lerp(78, 72).toFixed(0)}% / ${Math.min(1, lerp(0.92, 1)).toFixed(2)})`;
     if (achromatic) return normalizeDlColor(colors!.highlightColor);
     const l = (current ? 86 : 74 + flow * 8) - 10 * t;
-    return `hsl(${(((332 + flow * 14 + shift(339)) % 360 + 360) % 360).toFixed(0)} ${lerp(88, 96).toFixed(0)}% ${l.toFixed(0)}%)`;
+    return `hsl(${(((332 + flow * 14 + shift(339)) % 360 + 360) % 360).toFixed(0)} ${Math.min(100, lerp(88, 96)).toFixed(0)}% ${l.toFixed(0)}%)`;
   }
   if (theme === 'moon') {
-    if (!sung) return `hsla(215 ${lerp(22, 42).toFixed(0)}% ${lerp(80, 74).toFixed(0)}% / ${lerp(0.92, 1).toFixed(2)})`;
+    if (!sung) return `hsla(215 ${lerp(22, 42).toFixed(0)}% ${lerp(80, 74).toFixed(0)}% / ${Math.min(1, lerp(0.92, 1)).toFixed(2)})`;
     if (achromatic) return normalizeDlColor(colors!.highlightColor);
     const l = (current ? 97 : 84 + flow * 10) - 12 * t;
     return `hsl(${(((212 + flow * 10 + shift(217)) % 360 + 360) % 360).toFixed(0)} ${lerp(42, 68).toFixed(0)}% ${l.toFixed(0)}%)`;
   }
   // ice：偏蓝但克制，冰白高光压饱和。
-  if (!sung) return `hsla(210 ${lerp(30, 52).toFixed(0)}% ${lerp(78, 72).toFixed(0)}% / ${lerp(0.92, 1).toFixed(2)})`;
+  if (!sung) return `hsla(210 ${lerp(30, 52).toFixed(0)}% ${lerp(78, 72).toFixed(0)}% / ${Math.min(1, lerp(0.92, 1)).toFixed(2)})`;
   if (achromatic) return normalizeDlColor(colors!.highlightColor);
   const shine = Math.max(0, Math.sin(timeMs / 1600 - posFrac * Math.PI * 3));
   const l = (current ? 92 : 70 + flow * 8 + shine * 12) - 10 * t;
-  return `hsl(${(((205 + flow * 8 + shift(209)) % 360 + 360) % 360).toFixed(0)} ${lerp(78, 92).toFixed(0)}% ${Math.min(94, l).toFixed(0)}%)`;
+  return `hsl(${(((205 + flow * 8 + shift(209)) % 360 + 360) % 360).toFixed(0)} ${Math.min(100, lerp(78, 92)).toFixed(0)}% ${Math.min(94, l).toFixed(0)}%)`;
 }
 
 

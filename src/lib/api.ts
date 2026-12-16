@@ -463,19 +463,7 @@ export const api = {
   fontFileUrl: async (id: string) => `${await sidecarBase()}/api/fonts/file?id=${encodeURIComponent(id)}`,
   saveSettings: (patch: Record<string, string>) =>
     req<{ ok: boolean }>('/api/settings', { method: 'POST', body: JSON.stringify(patch) }),
-  // 导出歌词视频落盘：原始视频字节 POST 给 sidecar，存到
-  // 下载目录（沿用 download_dir 设置），回完整路径。
-  saveExportVideo: async (blob: Blob, filename: string) => {
-    const base = await sidecarBase();
-    const res = await fetch(
-      `${base}/api/export-video?filename=${encodeURIComponent(filename)}`,
-      { method: 'POST', headers: { 'Content-Type': blob.type || 'video/webm' }, body: blob },
-    );
-    const json = await res.json().catch(() => null) as ApiEnvelope<{ path: string }> | null;
-    if (!res.ok || !json?.ok) throw new Error(json?.error?.message || `保存视频失败（HTTP ${res.status}）`);
-    return json.data;
-  },
-  // 歌词海报 PNG 落盘：与导出视频同一通道，存下载目录。
+  // 歌词海报 PNG 落盘：原始 PNG 字节 POST 给 sidecar，存下载目录。
   savePosterPng: async (blob: Blob, filename: string) => {
     const base = await sidecarBase();
     const res = await fetch(

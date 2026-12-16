@@ -46,5 +46,5 @@ check(player.includes('const pinnedIdx = pinnedNextIndex(s.queue, base);\n    if
 check(player.includes('const nextIdx = pinnedIdx ?? nextAutoIndex'), '预载改预载锁定的下一首');
 check(actions.includes('export function PlayNextButton') && actions.includes('已设下一首'), '下一首按钮带反馈');
 check(views.includes('<PlayNextButton song={song} />'), '歌曲行有下一首按钮');
-check(queuePanel.includes('<PlayNextButton song={s} />'), '队列面板有下一首按钮');
+check(queuePanel.includes('<PlayNextButton song={s} compact />'), '队列面板有下一首按钮（图标化）');
 if (failures) { console.error(`${failures} 项失败`); process.exit(1); }

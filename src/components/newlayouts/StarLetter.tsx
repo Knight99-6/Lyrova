@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import type { LyricLine } from '../../lib/lyrics';
-import { fsCharCells, fsLongestChar } from '../../lib/fullscreenLayout';
+import { fsCharCells, fsEstimateTextWidthEm, fsLongestChar, fsSubContainerStyle } from '../../lib/fullscreenLayout';
+import type { FsSubFit } from '../../lib/fullscreenLayout';
 
 // 星轨折信（345 定型原画逐项移植，captain 2026-12-15
 // 13:59 确认用旧版原画、不补信封轮廓）。
@@ -66,6 +67,7 @@ interface PreparedChar {
   ch: string;
   tOn: number; // 相对句首秒（原画 c.tOn）
   size: number; // 字号占 minDim 比例（原画 c.size）
+  widthEm: number; // 单元真实宽估算（英文整词 >1em，fit/钳位用）
 }
 
 interface PreparedLine {
@@ -76,6 +78,7 @@ interface PreparedLine {
   longest: string;
   chars: PreparedChar[];
   charCount: number;
+  effEm: number; // 整句有效宽度 em（中文=字数，英文按词宽）
 }
 
 // 原画 size 是逐字手写的，随唱的时长走（0.3s 的「的」
@@ -90,6 +93,7 @@ function prepareLine(line: LyricLine | undefined, absIndex: number): PreparedLin
       ch: c.ch,
       tOn: (c.start - line.start) / 1000,
       size: Ease.clamp(0.032 + 0.048 * dur, 0.038, 0.082),
+      widthEm: fsEstimateTextWidthEm(c.ch),
     };
   });
   let durSec = (line.end - line.start) / 1000;
@@ -105,6 +109,7 @@ function prepareLine(line: LyricLine | undefined, absIndex: number): PreparedLin
     longest: fsLongestChar(line),
     chars,
     charCount: cells.length,
+    effEm: Math.max(cells.length, chars.reduce((a, c) => a + c.widthEm, 0)),
   };
 }
 
@@ -125,10 +130,11 @@ export default function StarLetter(props: {
   palette: { accent: string; body: string; theme: string };
   watermarkOpacity: number;
   sub?: ReactNode;
+  subFit?: FsSubFit;
   onSeek?: () => void;
   nextColor?: string;
 }) {
-  const { line, prevLine, nextLine, lineIndex, sub, onSeek } = props;
+  const { line, prevLine, nextLine, lineIndex, sub, subFit, onSeek } = props;
 
   // 上一句/当前句/下一句同台（原画全部 VERSES 同台渲染，
   // 靠 rel 决定谁可见）；absIndex 保证同一句换槽位时
@@ -341,8 +347,10 @@ export default function StarLetter(props: {
         // 路径跨度：折痕/丝带 0.64W，星轨弧长约 1.1*minDim，
         // 螺旋约 1.6*minDim。
         const span = pl.mode === 1 ? 1.1 * minDim : pl.mode === 3 ? 1.6 * minDim : 0.64 * W;
+        // fit 按有效宽度：英文整词宽 >1em，只按单元数会
+        // 低估长英文句；中文 effEm=字数与原口径一致。
         const fit = pl.charCount > 1
-          ? Math.min(1, (0.9 * span) / ((pl.charCount - 1) * 0.082 * minDim))
+          ? Math.min(1, (0.9 * span) / ((pl.effEm - 1) * 0.082 * minDim))
           : 1;
         // 短句 u 收窄（原画 7/8 字 u 步进 1/6–1/7；少于
         // 7 字按 1/6 步进居中，不硬撑到路径两端）。
@@ -428,7 +436,8 @@ export default function StarLetter(props: {
           // 字中心钳在容器内（原画固定画幅无此步，防小窗
           // 聚拢/散开偏移把字推出画面；同其他新版式）。
           const m = fontPx * 0.62;
-          const px = W > 2 * m ? Ease.clamp(cx + x, m, W - m) : cx;
+          const mX = Math.max(m, c.widthEm * fontPx * 0.6);
+          const px = W > 2 * mX ? Ease.clamp(cx + x, mX, W - mX) : cx;
           const py = H > 2 * m ? Ease.clamp(cy + y, m, H - m) : cy;
 
           el.style.display = 'block';
@@ -552,7 +561,7 @@ export default function StarLetter(props: {
             position: 'absolute',
             left: 0,
             right: 0,
-            bottom: '4%',
+            bottom: 'calc(4% + 118px)',
             zIndex: 3,
             textAlign: 'center',
             fontSize: 14,
@@ -561,6 +570,7 @@ export default function StarLetter(props: {
             opacity: 0.8,
             pointerEvents: 'none',
             padding: '0 24px',
+            ...fsSubContainerStyle(subFit),
           }}
         >
           {sub}

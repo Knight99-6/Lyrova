@@ -18,13 +18,25 @@
 //    重叠时迭代推开，当前字不动、上/下句让位最多；
 //    深空掠影只纵向推（横向飞出是设计动作不拦）。
 //    分离后仍压住当前句的上/下句字再压暗，不抢读。
+// 6. 2026-12-16 captain 要星团原来的：轨道/颜色/字形/
+//    透明度/压扁/分层/分离参数全还原原版，只留必需
+//    最小修——防吞字只改轨道 z 整圈在相机前（旧公式
+//    sin 负半圈到相机后透明度归零），防重叠只改抖动
+//    种子带句号+分离不看深度差（旧 |Δz|>240 跳过，
+//    轨道 z 跨度 700 多数字对根本没分离）。
 // 5. 2026-12-16 captain 报星团吞字/深空卡/末字跳出：
-//    星团轨道 z 旧公式 sin 负半圈 z 到 -500（相机后）
-//    透明度归零吞字，现轨道整圈在相机前+透明度/压扁
-//    抬下限；深空 tMs 父层 33ms 节流、画布 60fps 步进
+//    深空 tMs 父层 33ms 节流、画布 60fps 步进
 //    卡顿，组件内插值补帧；唱过飞出镜头淡出按推远前
 //    z 算，句切换 zPush 不把已飞出字推回画面跳出来，
 //    当前字放大/转正/点亮改 120ms 平滑不瞬跳。
+// 7. 2026-12-16 captain 批修暮光三句叠/潮汐飘散，
+//    原样式不变：暮光三句同螺旋几何，zPush 280/380
+//    超分离深度门槛 240，三句基本不分离也不压暗；
+//    潮汐同理且 z 种子不带句号三句同深度。现暮光/
+//    潮汐分离不看深度差、压住当前句的背景字不看
+//    深度压暗（同星团口径）；潮汐 z 种子带句号，
+//    漂移/镜头横摇幅度减半字不飘散，散布位置、
+//    螺旋/潮汐形状、转速、颜色、字形全原样。
 // 4. 字号基准改 refDim=min(W,H)：旧 H*0.085 在竖屏
 //    720×1280 竖屏里字号是横屏的 1.78 倍，词宽占屏
 //    过大。横屏/常规全屏 refDim=H，观感不变。
@@ -167,6 +179,49 @@ export function perspectiveOrbitZ(sinAng: number, rad: number): number {
   return 40 + (clamp(sinAng, -1, 1) * 0.5 + 0.5) * rad * 1.1;
 }
 
+// 星团字序位置：整圈等距 gi/N，末字与首字之间留一个
+// 字距间隔。旧版共用 u=gi/(N-1)，首字 u=0、末字 u=1
+// 落在同一轨道点，只靠抖动错开成末字压在首字下方
+// （captain 2026-12-16 实报不能这样）。轨道形状/转速/
+// 颜色/字形全原样，只改字在环上的等距分布。
+export function perspectiveOrbitU(gi: number, n: number): number {
+  return n <= 1 ? 0.5 : gi / n;
+}
+
+// 星团轨道点：原样式扁椭圆（captain 否拉高版，
+// 2026-12-16 还原）y 振幅 0.10H、倾斜 0.05H 不变；
+// 防重叠靠抖动按句种子+重叠分离，不改轨道形状。
+export function perspectiveOrbitPoint(
+  u: number, t: number, W: number, H: number,
+  phase = 0, radScale = 1, jitterY = 0,
+): { x: number; y: number; z: number; ang: number } {
+  const ang = u * Math.PI * 2 + t * 0.22 + phase;
+  const rad = W * 0.34 * radScale;
+  return {
+    ang,
+    x: Math.cos(ang) * rad,
+    y: Math.sin(ang) * H * 0.10 - Math.cos(ang) * H * 0.05 + jitterY,
+    z: perspectiveOrbitZ(Math.sin(ang), rad),
+  };
+}
+
+// 星团长句（captain 批方案）：12 字内原版一字不动；
+// 超过后字号按 sqrt(12/N) 缩（封底 0.55）、轨道半径
+// 随句长放大到 1.18 倍、分离字距保底随字号走，
+// 三件一起保证长句字不重叠。轨道形状/转速/颜色不变。
+export function perspectiveStarClusterLayout(n: number): {
+  radScale: number; fitScale: number; padFactor: number; maxDispFactor: number;
+} {
+  if (!(n > 12)) return { radScale: 1, fitScale: 1, padFactor: 0, maxDispFactor: 0.22 };
+  const k = Math.min(1, (n - 12) / 18);
+  return {
+    radScale: 1 + 0.18 * k,
+    fitScale: Math.max(0.55, Math.sqrt(12 / n)),
+    padFactor: 0.30,
+    maxDispFactor: 0.30,
+  };
+}
+
 // 当前字强调量 0–1：字首/字尾 120ms 平滑进出。旧版
 // 唱到瞬间放大 1.35+转正+点亮、唱完瞬间缩回，末字
 // 像跳出来一下；平滑后放大/转正/透明度/颜色同步渐变。
@@ -202,9 +257,9 @@ export function perspectiveCharAlpha(
   fade: number,
   emphasis?: number,
 ): number {
-  // 星团同暮光抬下限：轨道远侧 depthA 低+三态系数叠乘
-  // 旧版最低约 0.036，字等于淡没被吞（captain 实报）。
-  if (mode === 1 || mode === 2) {
+  // 星团透明度原版口径（captain 要原来的）；防吞字靠
+  // 轨道 z 整圈相机前，不抬透明度下限改观感。
+  if (mode === 2) {
     return fade * Math.max(0.5, depthA) * (cur ? 1 : on ? 0.82 : 0.62);
   }
   const base = on ? 0.92 * 0.55 : 0.55 * 0.55;
@@ -212,10 +267,10 @@ export function perspectiveCharAlpha(
   return fade * depthA * (base + (1 - base) * clamp(emph));
 }
 
-// 朝向横向压扁下限：暮光螺旋/星团轨道整圈旋转，旧下限
-// 0.18 会把字压成细线被吞；暮光保底 0.55、星团 0.45。
+// 朝向横向压扁下限：暮光保底 0.55；星团原版 0.18
+// （captain 要原来的字形），防吞字靠轨道 z 不靠压扁。
 export function perspectiveSquishX(mode: PerspectiveMode, rotY: number): number {
-  return Math.max(mode === 2 ? 0.55 : mode === 1 ? 0.45 : 0.18, Math.abs(Math.cos(rotY)));
+  return Math.max(mode === 2 ? 0.55 : 0.18, Math.abs(Math.cos(rotY)));
 }
 
 // 安全边距软限位（captain 2026-12-15 实测：字上下空间不够
@@ -335,11 +390,12 @@ export interface PerspectiveBox {
 }
 export function resolvePerspectiveOverlaps(
   boxes: PerspectiveBox[],
-  opts: { pad?: number; maxDisp?: number; onlyY?: boolean; iterations?: number } = {},
+  opts: { pad?: number; maxDisp?: number; onlyY?: boolean; iterations?: number; zThreshold?: number } = {},
 ): number {
   const pad = opts.pad ?? 6;
   const maxDisp = opts.maxDisp ?? 160;
   const iterations = opts.iterations ?? 12;
+  const zThreshold = opts.zThreshold ?? 240;
   const origin = boxes.map((b) => ({ x: b.x, y: b.y }));
   const clampDisp = (i: number) => {
     const dx = boxes[i].x - origin[i].x;
@@ -357,7 +413,7 @@ export function resolvePerspectiveOverlaps(
       for (let j = i + 1; j < boxes.length; j++) {
         const a = boxes[i];
         const b = boxes[j];
-        if (Math.abs(a.z - b.z) > 240) continue;
+        if (Math.abs(a.z - b.z) > zThreshold) continue;
         const totalW = a.weight + b.weight;
         if (totalW <= 0) continue;
         const dx = b.x - a.x;
@@ -387,7 +443,7 @@ export function resolvePerspectiveOverlaps(
     for (let j = i + 1; j < boxes.length; j++) {
       const a = boxes[i];
       const b = boxes[j];
-      if (Math.abs(a.z - b.z) > 240) continue;
+      if (Math.abs(a.z - b.z) > zThreshold) continue;
       const overlapX = a.halfW + b.halfW - Math.abs(b.x - a.x);
       const overlapY = a.halfH + b.halfH - Math.abs(b.y - a.y);
       if (overlapX <= 0 || overlapY <= 0) continue;
@@ -508,10 +564,15 @@ export function drawPerspectiveScene(ctx: CanvasRenderingContext2D, W: number, H
         // 按真实 em 宽计，英文长句不再挤成一团。
         const widthEms = pl.cells.map((c) => perspectiveCellWidthEm(ctx, c.ch, fontFamily, spacingEm));
         const effectiveEm = widthEms.reduce((s, v) => s + v, 0);
-        const fit = perspectiveFitScale(effectiveEm);
+        const starLayout = MODE === 1 ? perspectiveStarClusterLayout(N) : null;
+        const fit = perspectiveFitScale(effectiveEm) * (starLayout?.fitScale ?? 1);
         const edgeMargin = perspectiveEdgeMarginPx(effectiveEm, ref);
         const accent = slotIdx === 2 && p.nextColor ? p.nextColor : p.palette.accent;
-        const blend = perspectiveSlotBlend(slot, p.tMs, anchor);
+        // 星团分层原版瞬切（captain 要原来的）；平滑过渡
+        // 只留深空防末字跳出等其他版。
+        const blend = MODE === 1
+          ? { zPush: perspectiveSlotZPush(slot), yFactor: slot === 1 ? 0 : 1, alphaScale: perspectiveSlotAlphaScale(slot) }
+          : perspectiveSlotBlend(slot, p.tMs, anchor);
         const zPush = blend.zPush;
         const yShift = (slot === 0 ? -ref * 0.05 : slot === 2 ? ref * 0.05 : 0) * blend.yFactor;
 
@@ -527,13 +588,14 @@ export function drawPerspectiveScene(ctx: CanvasRenderingContext2D, W: number, H
             ry = side * Math.min(1.15, Math.abs(rel) * 0.16 + 0.25);
             rx = (hash(gi) - 0.5) * 0.5;
           } else if (MODE === 1) { // 星团环绕：字在倾斜轨道环上绕中心转
-            const ang = u * Math.PI * 2 + t * 0.22;
-            const rad = W * 0.34;
-            x = Math.cos(ang) * rad;
-            z = perspectiveOrbitZ(Math.sin(ang), rad); // 整圈相机前不吞字
-            y = Math.sin(ang) * H * 0.10 + (hash(gi * 5) - 0.5) * H * 0.22 - Math.cos(ang) * H * 0.05;
-            ry = -ang + Math.PI / 2;
-            rx = 0.28 * Math.sin(ang);
+            // 原样式不改轨道；抖动种子带句号防三句同点
+            // 叠字，幅度 captain 定再收小 0.08H→0.02H，
+            // 字贴轨道不再被抖到上方。
+            const pt = perspectiveOrbitPoint(perspectiveOrbitU(gi, N), t, W, H, 0, starLayout?.radScale ?? 1,
+              (hash(gi * 5 + si * 37) - 0.5) * H * 0.02);
+            x = pt.x; y = pt.y; z = pt.z;
+            ry = -pt.ang + Math.PI / 2;
+            rx = 0.28 * Math.sin(pt.ang);
           } else if (MODE === 2) { // 暮光旋升：字沿螺旋柱上升旋转
             const ang = u * Math.PI * 3.2 + t * 0.35;
             const rad = W * (0.16 + u * 0.20);
@@ -543,12 +605,12 @@ export function drawPerspectiveScene(ctx: CanvasRenderingContext2D, W: number, H
             ry = -ang + Math.PI / 2;
             rx = -0.22;
           } else { // 潮汐星尘：字散布三维空间随潮汐漂移，镜头横摇视差
-            x = (hash(gi * 11 + si * 70) - 0.5) * W * 1.30 + Math.sin(t * 0.35 + gi * 0.8) * W * 0.05;
-            y = (hash(gi * 13 + si * 20) - 0.5) * H * 0.86 + Math.cos(t * 0.28 + gi) * H * 0.045;
-            z = hash(gi * 17) * 620 - 40 + Math.sin(t * 0.22 + gi * 1.3) * 70;
+            x = (hash(gi * 11 + si * 70) - 0.5) * W * 1.30 + Math.sin(t * 0.35 + gi * 0.8) * W * 0.025;
+            y = (hash(gi * 13 + si * 20) - 0.5) * H * 0.86 + Math.cos(t * 0.28 + gi) * H * 0.02;
+            z = hash(gi * 17 + si * 41) * 620 - 40 + Math.sin(t * 0.22 + gi * 1.3) * 35;
             ry = Math.sin(t * 0.4 + gi * 0.9) * 0.85;
             rx = Math.cos(t * 0.33 + gi) * 0.35;
-            x += Math.sin(t * 0.18) * W * 0.10; // 镜头横摇，近层位移大（投影自然形成视差）
+            x += Math.sin(t * 0.18) * W * 0.05; // 镜头横摇，近层位移大（投影自然形成视差）
           }
           // 上/下句退到背景层：推远缩小、纵向错开（平滑过渡）。
           const zRaw = z;
@@ -562,8 +624,7 @@ export function drawPerspectiveScene(ctx: CanvasRenderingContext2D, W: number, H
             ? perspectiveEmphasis(p.tMs, cell.start, cell.end)
             : cur ? 1 : 0;
           const depthA = Math.max(0.12, Math.min(1, pp.s * 1.15));
-          // 三态透明度见 perspectiveCharAlpha：星团/暮光抬
-          // 下限防背面字淡没被吞。
+          // 三态透明度见 perspectiveCharAlpha：星团原版。
           let a = perspectiveCharAlpha(MODE, cur, on, depthA, fade, emph)
             * blend.alphaScale;
           // 掠过镜头淡出按推远前 zRaw 算：已飞出字切成上
@@ -598,17 +659,30 @@ export function drawPerspectiveScene(ctx: CanvasRenderingContext2D, W: number, H
       });
 
       // 重叠分离：同深度层字盒推开，当前字不动。
-      resolvePerspectiveOverlaps(allItems, {
+      const starMax = MODE === 1
+        ? perspectiveStarClusterLayout(Math.max(0, ...lines.map((pl) => pl?.cells.length ?? 0)))
+        : null;
+      resolvePerspectiveOverlaps(allItems, MODE === 1 ? {
+        // 星团防重叠：不看深度差全分离；长句字距保底
+        // pad 随缩后字号走、位移上限放宽，12 字内原版。
+        pad: Math.max(4, ref * 0.012, ref * 0.085 * (starMax?.fitScale ?? 1) * (starMax?.padFactor ?? 0)),
+        maxDisp: ref * (starMax?.maxDispFactor ?? 0.22),
+        iterations: 20,
+        zThreshold: Number.POSITIVE_INFINITY,
+      } : {
         pad: Math.max(4, ref * 0.012),
         maxDisp: ref * 0.22,
         onlyY: MODE === 0,
+        // 暮光/潮汐三句深度差超 240 旧门槛基本不分离
+        // 三句叠画；不看深度差全分离，原样式不变。
+        zThreshold: MODE === 0 ? 240 : Number.POSITIVE_INFINITY,
       });
       // 分离后仍压住当前句的上/下句字再压暗到 35%，
       // 背景句不抢当前句的可读性。
       const curItems = allItems.filter((it) => it.slot === 1);
       for (const it of allItems) {
         if (it.slot === 1) continue;
-        const pressed = curItems.some((c) => Math.abs(c.z - it.z) <= 240
+        const pressed = curItems.some((c) => (MODE === 2 || MODE === 3 || Math.abs(c.z - it.z) <= 240)
           && Math.abs(c.x - it.x) < c.halfW + it.halfW
           && Math.abs(c.y - it.y) < c.halfH + it.halfH);
         if (pressed) it.alpha *= 0.35;

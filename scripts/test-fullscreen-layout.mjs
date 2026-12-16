@@ -621,8 +621,8 @@ check(perspTsx.includes('Math.max(endMs, lastCellEndMs)')
   && perspTsx.includes('perspectiveLineFade(pl.startMs, pl.endMs, pl.lastCellEndMs, p.tMs)'),
   '透视句淡出不早于末字结束');
 check(perspTsx.includes('Math.max(0.5, depthA) * (cur ? 1 : on ? 0.82 : 0.62)'),
-  '星团/暮光字透明度抬下限句内不淡没不吞字');
-check(perspTsx.includes("mode === 2 ? 0.55 : mode === 1 ? 0.45 : 0.18")
+  '暮光字透明度抬下限句内不淡没');
+check(perspTsx.includes("mode === 2 ? 0.55 : 0.18")
   && perspTsx.includes('perspectiveSquishX(MODE, rotY)'),
   '暮光横向压扁保底0.55不压成细线');
 check(perspComp.includes('drawPerspectiveScene') && perspTsx.includes('export function drawPerspectiveScene'), '透视绘制抽共用lib全屏使用');
@@ -634,7 +634,7 @@ execFileSync(process.execPath, ['node_modules/typescript/bin/tsc',
   '--module', 'esnext', '--target', 'es2020',
   '--moduleResolution', 'bundler', '--skipLibCheck', '--ignoreConfig',
 ], { stdio: 'inherit' });
-const { perspectiveFitScale, perspectiveEdgeMarginPx, perspectiveOrbitZ, perspectiveEmphasis, perspectiveSlotBlend, perspectiveInterpolatedTimeMs, perspectiveCharAlpha, perspectiveSquishX } =
+const { perspectiveFitScale, perspectiveEdgeMarginPx, perspectiveOrbitZ, perspectiveOrbitPoint, perspectiveOrbitU, perspectiveStarClusterLayout, resolvePerspectiveOverlaps, perspectiveEmphasis, perspectiveSlotBlend, perspectiveInterpolatedTimeMs, perspectiveCharAlpha, perspectiveSquishX } =
   await import(pathToFileURL(path.join(os.tmpdir(), 'perspective-out', 'perspective.js')).href);
 check(perspectiveFitScale(10) === 1 && perspectiveFitScale(22) === 1, '透视正常句不缩');
 check(Math.abs(perspectiveFitScale(30) - Math.sqrt(22 / 30)) < 1e-9
@@ -655,10 +655,14 @@ check(perspTsx.includes('perspectiveEdgeMarginPx(effectiveEm, ref)') && perspTsx
 // 2026-12-16 captain 报星团吞字/深空卡/末字跳出三修：
 check(perspectiveOrbitZ(-1, 653) === 40 && perspectiveOrbitZ(1, 653) > 700
   && perspectiveOrbitZ(0, 653) > 300, '星团轨道整圈相机前近侧z=40不吞字');
-check(perspTsx.includes('perspectiveOrbitZ(Math.sin(ang), rad)')
+// captain 实报末字压首字下方：整圈等距 gi/N，末首间隔=一个字距不重合。
+check(perspectiveOrbitU(0, 12) === 0 && Math.abs(perspectiveOrbitU(11, 12) - 11 / 12) < 1e-9
+  && Math.abs((1 - perspectiveOrbitU(11, 12)) - perspectiveOrbitU(1, 12)) < 1e-9
+  && perspectiveOrbitU(0, 1) === 0.5, '星团末字不绕圈压首字整圈等距留一字间隔');
+check(perspTsx.includes('perspectiveOrbitPoint(perspectiveOrbitU(gi, N), t, W, H, 0, starLayout?.radScale ?? 1,')
   && !perspTsx.includes('Math.sin(ang) * rad * 0.95 + 120'), '星团旧轨道z公式已删');
-check(perspectiveCharAlpha(1, false, false, 0.12, 1) >= 0.3
-  && perspectiveSquishX(1, Math.PI / 2) === 0.45, '星团远侧字透明度/压扁下限可见');
+check(Math.abs(perspectiveCharAlpha(1, false, false, 0.71, 1) - 0.71 * 0.55 * 0.55) < 1e-9
+  && perspectiveSquishX(1, Math.PI / 2) === 0.18, '星团透明度/压扁还原原版防吞字只靠轨道z');
 check(perspectiveEmphasis(1000, 1000, 1600) === 0
   && perspectiveEmphasis(1300, 1000, 1600) === 1
   && perspectiveEmphasis(1600, 1000, 1600) === 0
@@ -684,6 +688,8 @@ check(fsBubbleFit([10,12,9,11,10]).visible===5 && fsBubbleFit([10,12,9,11,10]).f
 check(fsBubbleFit([26,28,24,30,26]).visible===3 && fsBubbleFit([26,28,24,30,26]).fontScale<1, '气泡全长句收句数缩字号不挤裁');
 check(fsBubbleFit([60,60,60]).visible===2, '气泡超长句只留2句当前完整');
 check(fsTsx.includes('fsBubbleFit') && css.includes('--fs-bubble-fit'), '气泡长句自适应接线');
+check(/\.fs-bubble-head \{[^}]*align-self: flex-start/.test(css) && /\.fs-bubble-rows \{[^}]*overflow: hidden/.test(css), '浮生若梦歌名歌手左上占位气泡不上溢遮挡');
+check(!/\.fs-bubble-head[^{]*\{[^}]*border/.test(css) && !css.includes('.fs-bubble-head::after'), '浮生若梦歌名歌手下方无装饰横条（captain 定不用）');
 const previewTsx = readFileSync('src/components/LayoutPreview.tsx', 'utf8');
 check(previewTsx.includes('01:12') && previewTsx.includes('32° 内嵌'), '版式缩略图更新气泡时间标+侧倾镜面内嵌倒影');
 
@@ -794,3 +800,66 @@ check(starSrc.includes("'#ffd98a'") && starSrc.includes('customAccent ?? [255, 2
 check(fallSrc.includes("'#ff9ec4'") && fallSrc.includes('customAccent'), '落花自选高亮跟随');
 check(trioSrc.includes("'#7d83e8'") && trioSrc.includes('spectrum'), '七色自选高亮跟随');
 check(trioSrc.includes("'#b39dff'") && trioSrc.includes('mixA'), '影随自选高亮跟随');
+
+// 2026-12-16 captain 视频报星团字重叠乱互相压：
+// 模拟 1920×1080 三句各 15 字整圈多时刻，投影+分离后
+// 字盒不得重叠（当前字不动、上/下句让位）。
+{
+  const W = 1920; const H = 1080; const f = H * 1.15;
+  let worstAll = 0;
+  for (const t of [0, 1.3, 2.7, 4.1, 5.9, 8.3, 11.7]) {
+    const boxes = [];
+    for (const [slot, phase, radScale, zPush] of [[0, 0, 1, 280], [1, 0, 1, 0], [2, 0, 1, 380]]) {
+      for (let gi = 0; gi < 15; gi++) {
+        const pt = perspectiveOrbitPoint(perspectiveOrbitU(gi, 15), t, W, H, phase, radScale, 0);
+        const z = pt.z + zPush;
+        const sc = f / Math.max(60, f + z);
+        const size = H * 0.085 * sc * (slot === 1 && gi === 7 ? 1.35 : 1);
+        boxes.push({
+          x: W / 2 + pt.x * sc, y: H / 2 + pt.y * sc, z,
+          halfW: size * 0.54, halfH: size * 0.58,
+          weight: slot === 1 && gi === 7 ? 0 : slot === 1 ? 1 : 2.2,
+        });
+      }
+    }
+    const worst = resolvePerspectiveOverlaps(boxes, {
+      pad: Math.max(4, H * 0.012), maxDisp: H * 0.22,
+      iterations: 20, zThreshold: Number.POSITIVE_INFINITY,
+    });
+    worstAll = Math.max(worstAll, worst);
+  }
+  check(worstAll < 0.02, `星团三句15字整圈分离后无重叠 worst=${worstAll.toFixed(4)}`);
+  check(perspTsx.includes('Math.sin(ang) * H * 0.10')
+    && !perspTsx.includes('H * 0.27')
+    && perspTsx.includes('hash(gi * 5 + si * 37)')
+    && perspTsx.includes('(hash(gi * 5 + si * 37) - 0.5) * H * 0.02')
+    && !perspTsx.includes('(hash(gi * 5 + si * 37) - 0.5) * H * 0.08')
+    && !perspTsx.includes('(hash(gi * 5 + si * 37) - 0.5) * H * 0.22')
+    && perspTsx.includes('zThreshold: Number.POSITIVE_INFINITY'),
+    '星团还原原扁轨道+抖动按句种子再收小0.02H字贴轨道+分离不看深度差');
+  check(perspTsx.includes('MODE === 1\n          ? { zPush: perspectiveSlotZPush(slot)')
+    && perspTsx.includes('starMax?.padFactor')
+    && perspTsx.includes('maxDisp: ref * (starMax?.maxDispFactor ?? 0.22)'),
+    '星团分层原版+长句字距保底分离');
+  const sl12 = perspectiveStarClusterLayout(12);
+  const sl24 = perspectiveStarClusterLayout(24);
+  const sl40 = perspectiveStarClusterLayout(40);
+  check(sl12.radScale === 1 && sl12.fitScale === 1 && sl12.padFactor === 0
+    && sl24.radScale > 1.1 && sl24.fitScale < 0.75 && sl24.padFactor === 0.30
+    && sl40.radScale === 1.18 && sl40.fitScale === 0.55,
+    '星团长句缩字放大轨道字距保底12字内原版');
+  // 2026-12-16 captain 批修暮光三句叠/潮汐飘散原样式不变
+  check(perspTsx.includes('zThreshold: MODE === 0 ? 240 : Number.POSITIVE_INFINITY')
+    && perspTsx.includes('(MODE === 2 || MODE === 3 || Math.abs(c.z - it.z) <= 240)'),
+    '暮光潮汐分离压暗不看深度差三句不叠');
+  check(perspTsx.includes('hash(gi * 17 + si * 41)')
+    && perspTsx.includes('Math.sin(t * 0.35 + gi * 0.8) * W * 0.025')
+    && perspTsx.includes('Math.cos(t * 0.28 + gi) * H * 0.02')
+    && perspTsx.includes('Math.sin(t * 0.18) * W * 0.05')
+    && perspTsx.includes('(hash(gi * 11 + si * 70) - 0.5) * W * 1.30')
+    && perspTsx.includes('(hash(gi * 13 + si * 20) - 0.5) * H * 0.86'),
+    '潮汐z按句种子漂移减半散布原样不飘散');
+  check(perspTsx.includes('const ang = u * Math.PI * 3.2 + t * 0.35')
+    && perspTsx.includes('const rad = W * (0.16 + u * 0.20)'),
+    '暮光螺旋原样式不变');
+}

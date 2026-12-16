@@ -677,9 +677,13 @@ a { color: #8ab4ff; }
 /* 568 浮生若梦聊天气泡群唱：左右随机气泡、重音字头像、
    旁标时间、白亮高亮（captain 定，预览 568）。 */
 .fs-bubble { justify-content: flex-start; padding-top: calc(2.5vh + 64px); gap: 2.4vh; }
-.fs-bubble-head h1 { font-size: clamp(22px, 3vw, 34px); margin: 0; font-weight: 800; }
-.fs-bubble-head p { margin: 6px 0 0; font-size: 15px; color: rgba(220,215,240,.78); }
-.fs-bubble-rows { display: flex; flex-direction: column; justify-content: flex-end; gap: 2.2vh; width: min(980px, 96%); flex: 1; min-height: 0; padding-bottom: 2vh; }
+/* 歌名歌手挪左上（captain 2026-12-16 实报居中被气泡挡）：
+   在流内占位左对齐，气泡区在它下方且 overflow 裁剪，
+   气泡再高也上溢不到歌名歌手上。 */
+.fs-bubble-head { align-self: flex-start; text-align: left; position: relative; z-index: 2; flex-shrink: 0; max-width: min(520px, 60%); }
+.fs-bubble-head h1 { font-size: clamp(22px, 3vw, 34px); margin: 0; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fs-bubble-head p { margin: 6px 0 0; font-size: 15px; color: rgba(220,215,240,.78); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fs-bubble-rows { display: flex; flex-direction: column; justify-content: flex-end; gap: 2.2vh; width: min(980px, 96%); flex: 1; min-height: 0; padding-bottom: 2vh; overflow: hidden; }
 .fs-bubble-row { display: flex; align-items: flex-end; gap: 14px; animation: fs-bubble-in .45s ease both; }
 .fs-bubble-row.left { flex-direction: row; justify-content: flex-start; }
 .fs-bubble-row.right { flex-direction: row-reverse; justify-content: flex-start; }

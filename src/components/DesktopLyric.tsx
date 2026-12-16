@@ -522,7 +522,8 @@ export default function DesktopLyric() {
       el.style.color = dlVerticalCharColor(
         theme, chars.length > 1 ? i / (chars.length - 1) : 0, wall, tMs >= c.start, isCurrent,
         { color: flowStateRef.current.baseColor, highlightColor: highlightColorRef.current, colorCustom: flowStateRef.current.colorCustom, highlightCustom: flowStateRef.current.highlightCustom, colorDeepenLevel: flowStateRef.current.colorDeepenLevel });
-      el.style.transform = m.glow > 0 ? `scale(${(1 + 0.16 * m.glow).toFixed(3)})` : '';
+      // 当前字只轻放大 1.08（原 1.16 缩放重采样字边发毛，captain 说毛刺多）：提亮为主、放大为辅，自然不糊。
+      el.style.transform = m.glow > 0 ? `scale(${(1 + 0.08 * m.glow).toFixed(3)})` : '';
       // 竖排不要阴影光晕（captain 截图字糊）：当前字只放大
       // +颜色提亮区分，不加 text-shadow。
       el.style.textShadow = 'none';
@@ -560,11 +561,14 @@ export default function DesktopLyric() {
       el.style.opacity = String(Math.max(st.opacity, Math.min(0.97, 0.85 * deepenT)));
       el.style.filter = st.blurEm > 0.004 ? `blur(${st.blurEm.toFixed(3)}em)` : '';
       if (animRef.current === 'fill') {
+        // 逐字填充改纯色混色（原渐变裁字 background-clip:text
+        // 离屏渲染字边薄而毛，captain 说毛刺多）：按填充比例
+        // 正文色→高亮色连续混，字走正常纯色渲染，边缘自然。
         const pct = Math.round(st.fill * 100);
-        el.style.backgroundImage = `linear-gradient(90deg, ${hi} ${pct}%, ${body} ${pct}%)`;
-        el.style.webkitBackgroundClip = 'text';
-        el.style.backgroundClip = 'text';
-        el.style.color = 'transparent';
+        el.style.backgroundImage = '';
+        el.style.webkitBackgroundClip = '';
+        el.style.backgroundClip = '';
+        el.style.color = `color-mix(in srgb, ${hi} ${pct}%, ${body})`;
       } else {
         el.style.backgroundImage = '';
         el.style.color = lyricAnimCharColor(st, body, hi);
@@ -604,13 +608,14 @@ export default function DesktopLyric() {
     const sung = dlLineSungWidth(now, wordsRef.current, widthsRef.current);
     if (Math.abs(sung - lastSungRef.current) < 0.1) return;
     lastSungRef.current = sung;
-    // 羽化带约 1.5 个字宽，扫过边缘柔和不硬切。竖排同理
+    // 羽化带约 0.6 个字宽，扫过边缘柔和不硬切。竖排同理
     // 换纵向裁切（widthsRef 存的是词高）。横排两行时逐行
     // 折算：第一行唱满才进第二行，倒影高亮层同裁切同步。
     const clip = dlIsVerticalVariant(variantRef.current) ? dlHighlightClipVertical : dlHighlightClip;
     const applyClip = (el: HTMLDivElement | null, rowSung: number, rowTotal: number) => {
       if (!el) return;
-      const { clipPath, maskImage } = clip(rowSung, rowTotal, fontSizeRef.current * 1.5);
+      // 羽化带收窄到 0.6 字宽（原 1.5 字宽半透明叠层太宽，双层字边叠出毛刺感）：扫过仍柔和，边缘干净自然。
+      const { clipPath, maskImage } = clip(rowSung, rowTotal, fontSizeRef.current * 0.6);
       el.style.clipPath = clipPath;
       el.style.maskImage = maskImage;
       el.style.setProperty('-webkit-mask-image', maskImage);

@@ -319,7 +319,7 @@ check(lm.jumpPx > 10.9 && lm.scale > 1.11 && lm.glow > 0.99, '镭射当前字跳
 check(dlLaserCharMotion(-1000, 0, 1000).glow === 0 && dlLaserCharMotion(3000, 0, 1000).jumpPx === 0, '镭射窗外静止');
 for (const t of ['sakura', 'moon', 'ice']) {
   check(dlVerticalCharColor(t, 0.5, 1000, true, false).startsWith('hsl('), `${t} 已唱色 hsl`);
-  check(dlVerticalCharColor(t, 0.5, 1000, false, false).includes('/ 0.92'), `${t} 未唱可读不发淡`);
+  check(dlVerticalCharColor(t, 0.5, 1000, false, false).includes('/ 0.96'), `${t} 未唱实色可读不发淡字边不虚`);
 }
 // 双色跟随：默认白/蓝保持定版（樱花粉色相），改高亮色已唱色带移色相，
 // 改正文色未唱跟正文，改回默认回定版。
@@ -378,6 +378,12 @@ check(dlWindowSize('v-moon', 34, 4).height === dlWindowSize('v-moon', 34, 30).he
 // 自定义显示自定义色，切样式随样式变。
 check(dlDisplayColors({ ...DL_DEFAULT_STYLE, variant: 'v-sakura' }).highlight === '#f783ac', '桌面樱花未自定义显示樱粉');
 check(dlDisplayColors({ ...DL_DEFAULT_STYLE, variant: 'v-ice' }).highlight === '#74c0fc', '桌面冰晶未自定义显示冰蓝');
+// 六样式字质感定版色（星芒不动）：素心清蓝白/双行珍珠/竖排清辉/月下月白。
+check(dlDisplayColors({ ...DL_DEFAULT_STYLE, variant: 'minimal' }).highlight === '#dbeafe', '素心白字光泽定版色');
+check(dlDisplayColors({ ...DL_DEFAULT_STYLE, variant: 'double' }).highlight === '#e6e9f5', '双行珍珠虹彩定版色');
+check(dlDisplayColors({ ...DL_DEFAULT_STYLE, variant: 'vertical' }).highlight === '#bcd9f5', '竖排清辉定版色');
+check(dlDisplayColors({ ...DL_DEFAULT_STYLE, variant: 'v-moon' }).highlight === '#f2ead8', '月下听澜月白定版色');
+check(/^hsl\(4\d /.test(dlVerticalCharColor('moon', 0.5, 1000, true, false)), '月下已唱月白暖色相不带蓝');
 check(dlDisplayColors({ ...DL_DEFAULT_STYLE, variant: 'neon' }).highlight === '#8fd8ff', '桌面星芒未自定义显示冰蓝');
 check(dlDisplayColors(mergeDlStylePatch({ ...DL_DEFAULT_STYLE, variant: 'v-sakura' }, { highlightColor: '#69db7c' })).highlight === '#69db7c', '桌面自定义高亮显示自定义');
 const bodyOnly = mergeDlStylePatch({ ...DL_DEFAULT_STYLE, variant: 'v-sakura' }, { color: '#ffc9c9' });

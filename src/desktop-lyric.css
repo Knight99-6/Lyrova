@@ -142,8 +142,9 @@ body {
   box-sizing: border-box;
   padding: 0 36px;
   letter-spacing: var(--dl-letter-spacing, 0em);
-  /* 末字后字距让视觉中心左移，右移半个字距补偿。 */
-  transform: translateX(calc(var(--dl-letter-spacing, 0em) / 2));
+  /* 末字后字距让视觉中心左移，右移半个字距补偿。用 margin
+     不用 transform：transform 把小字推进合成层、灰度 AA 更毛。 */
+  margin-left: calc(var(--dl-letter-spacing, 0em) / 2);
   color: var(--dl-color, #ffffff);
   opacity: 0.65;
 }
@@ -302,25 +303,28 @@ body {
    用设置双色（正文保留 alpha 压暗），工具条改色立即生效。
    字体选择继续生效，细字用所选字体常规字重。 */
 .dl-variant-minimal .dl-text {
-  font-weight: 400;
+  /* 白字光泽：真实字重 500（上限按字体钳，楷体仍 400 不合成），
+     笔画实一点字边不虚；颜色走定版清蓝白高亮。 */
+  font-weight: min(500, var(--dl-weight-cap, 500));
   letter-spacing: calc(0.28em + var(--dl-letter-spacing, 0em));
 }
 .dl-variant-minimal .dl-line {
   margin-left: calc((0.28em + var(--dl-letter-spacing, 0em)) / 2);
 }
 .dl-variant-minimal .dl-layer-base {
-  color: color-mix(in srgb, var(--dl-color, #ffffff) 82%, transparent);
+  color: color-mix(in srgb, var(--dl-color, #ffffff) 80%, transparent);
 }
 .dl-variant-minimal .dl-sub {
   font-weight: 400;
   letter-spacing: calc(0.18em + var(--dl-letter-spacing, 0em));
-  transform: translateX(calc((0.18em + var(--dl-letter-spacing, 0em)) / 2));
+  margin-left: calc((0.18em + var(--dl-letter-spacing, 0em)) / 2);
 }
 
 /* 双行极简：当前行细字填充 + 次行小字静止（下一句，
    有译文时次行是译文，规则在组件里）。 */
 .dl-variant-double .dl-text {
-  font-weight: 400;
+  /* 珍珠虹彩：真实字重 500，珍珠白高亮+倒影，笔画实不毛。 */
+  font-weight: min(500, var(--dl-weight-cap, 500));
   letter-spacing: calc(0.18em + var(--dl-letter-spacing, 0em));
 }
 .dl-variant-double .dl-line {
@@ -333,7 +337,7 @@ body {
   font-size: calc(var(--dl-font-size, 34px) * 0.6);
   font-weight: 400;
   letter-spacing: calc(0.14em + var(--dl-letter-spacing, 0em));
-  transform: translateX(calc((0.14em + var(--dl-letter-spacing, 0em)) / 2));
+  margin-left: calc((0.14em + var(--dl-letter-spacing, 0em)) / 2);
   opacity: 0.55;
 }
 
@@ -407,13 +411,17 @@ body {
   word-break: break-all;
   overflow-wrap: anywhere;
 }
+.dl-variant-vertical .dl-layer-base {
+  /* 竖排清辉：未唱浓度抬到 86%，清辉高亮跳得出、字边不虚。 */
+  color: color-mix(in srgb, var(--dl-color, #ffffff) 86%, transparent);
+}
 .dl-vcol-sub {
   font-size: calc(var(--dl-font-size, 25px) * 0.6);
   font-weight: 400;
   line-height: calc(1.5em + var(--dl-letter-spacing, 0em));
   text-shadow: none;
   color: var(--dl-color, #ffffff);
-  opacity: 0.5;
+  opacity: 0.62;
 }
 .dl-vcol-sub span {
   display: block;
@@ -577,10 +585,10 @@ body {
 .dl-corner-2 { bottom: -0.1em; left: -0.44em; }
 .dl-corner-3 { bottom: -0.1em; right: -0.44em; }
 .dl-variant-v-sakura .dl-vbadge { color: #ffb7d5; }
-.dl-variant-v-moon .dl-vbadge, .dl-variant-v-moon-random .dl-vbadge { color: #e8f1ff; }
+.dl-variant-v-moon .dl-vbadge, .dl-variant-v-moon-random .dl-vbadge { color: #f5efdf; } /* 月白角标 */
 .dl-variant-v-ice .dl-vbadge { color: #bfe4ff; }
 .dl-variant-v-sakura .dl-vcol-sub { color: #ffd3e6; }
-.dl-variant-v-moon .dl-vcol-sub, .dl-variant-v-moon-random .dl-vcol-sub { color: #dbe9fb; }
+.dl-variant-v-moon .dl-vcol-sub, .dl-variant-v-moon-random .dl-vcol-sub { color: #efe9dc; } /* 月白次行 */
 .dl-variant-v-ice .dl-vcol-sub { color: #c4e2fb; }
 
 /* 工具条样式菜单：横排在工具条上方五列两行（九种样式），
@@ -643,7 +651,7 @@ body {
 .dl-vline-enter { animation: dl-vline-in 320ms ease-out; }
 @keyframes dl-vsub-in {
   from { opacity: 0; }
-  to { opacity: 0.5; }
+  to { opacity: 0.62; }
 }
 .dl-vsub-enter { animation: dl-vsub-in 320ms ease-out; }
 @keyframes dl-prev-out {
@@ -685,7 +693,7 @@ body {
 .dl-variant-double .dl-sub { position: relative; }
 /* 双行星芒式倒影（预览 561）：主行下镜像行，容器 mask
    0.62 起渐隐到 95% 全隐（同星芒倒影），逐字波纹横移
-   ±1.6px（周期约 2s、逐字相位错开），整体 0.55 浓度。
+   ±0.8px（周期约 2s、逐字相位错开，原 ±1.6px 变换重采样倒影字边发毛），整体 0.55 浓度。
    双层正文/高亮与主行同色，高亮层裁切由组件同步。 */
 .dl-double-reflect {
   position: relative;
@@ -709,13 +717,13 @@ body {
   animation: dl-double-reflect-ripple 2.01s ease-in-out infinite alternate;
 }
 @keyframes dl-double-reflect-ripple {
-  from { transform: translateX(-1.6px) scaleY(-1); }
-  to { transform: translateX(1.6px) scaleY(-1); }
+  from { transform: translateX(-0.8px) scaleY(-1); }
+  to { transform: translateX(0.8px) scaleY(-1); }
 }
 /* 歌词动画逐字：单行不换行，transform/opacity/filter 驱动，
    无阴影。升起上跳靠行高余量不裁（dl-line overflow visible）。 */
 .dl-anim-line { white-space: nowrap; }
-.dl-anim-char { display: inline-block; will-change: transform, opacity; }
+.dl-anim-char { display: inline-block; } /* 不加 will-change：合成层让灰度 AA 字边更毛，自然渲染更干净 */
 
 /* 可选字角标叠加层（横排点亮/普通竖排）：与主行同字号
    字距逐字对齐，字本身透明只挂角标；角标尺寸位置沿用
@@ -735,7 +743,7 @@ body {
    内联色覆盖）。星芒跟镭射统一色。 */
 .dl-vbadge.dl-badge-sparkle { color: var(--dl-laser-color, #8fd8ff); }
 .dl-vbadge.dl-badge-petal { color: #ffb7d5; }
-.dl-vbadge.dl-badge-moon { color: #e8f1ff; }
+.dl-vbadge.dl-badge-moon { color: #f5efdf; }
 .dl-vbadge.dl-badge-snow { color: #bfe4ff; }
 
 /* 多行模式前后句：比次行更淡，不抢当前句 */
@@ -756,14 +764,14 @@ body {
   color: color-mix(in srgb, var(--dl-color, #ffffff) min(100%, calc(62% + 38% * var(--dl-deepen, 0))), transparent);
 }
 .dl-wrap.dl-variant-minimal .dl-layer-base {
-  color: color-mix(in srgb, var(--dl-color, #ffffff) min(100%, calc(82% + 18% * var(--dl-deepen, 0))), transparent);
+  color: color-mix(in srgb, var(--dl-color, #ffffff) min(100%, calc(80% + 20% * var(--dl-deepen, 0))), transparent);
 }
 .dl-wrap.dl-variant-double .dl-layer-base {
   color: color-mix(in srgb, var(--dl-color, #ffffff) min(100%, calc(85% + 15% * var(--dl-deepen, 0))), transparent);
 }
 .dl-wrap .dl-sub { opacity: min(1, calc(0.65 + 0.3 * var(--dl-deepen, 0))); }
 .dl-wrap.dl-variant-double .dl-sub { opacity: min(1, calc(0.55 + 0.35 * var(--dl-deepen, 0))); }
-.dl-wrap .dl-vcol-sub { opacity: min(1, calc(0.5 + 0.4 * var(--dl-deepen, 0))); }
+.dl-wrap .dl-vcol-sub { opacity: min(1, calc(0.62 + 0.32 * var(--dl-deepen, 0))); }
 .dl-wrap .dl-context,
 .dl-wrap .dl-vcol-sub.dl-context { opacity: min(1, calc(0.42 + 0.33 * var(--dl-deepen, 0))); }
 .dl-wrap .dl-idle,

@@ -935,11 +935,15 @@ export interface DlColorPair { body: string; highlight: string }
 // 保留各样式定版色（同全屏版式默认口径）。
 export const DL_VARIANT_DEFAULT_COLORS: Record<DlVariant, DlColorPair> = {
   neon: { body: '#ffffff', highlight: DL_LASER_UNIFIED_COLOR },
-  minimal: { body: '#ffffff', highlight: '#4da3ff' },
-  double: { body: '#ffffff', highlight: '#4da3ff' },
-  vertical: { body: '#ffffff', highlight: '#4da3ff' },
+  // 六样式字质感（captain 2026-12-16 预览定版，星芒不动）：
+  // 素心白字光泽（白里透一点清蓝）、双行珍珠虹彩（珍珠
+  // 白带淡紫）、竖排清辉（清亮冰白）；纯色渲染不走渐变
+  // 裁字，质感靠色值+浓度，字边不毛。
+  minimal: { body: '#ffffff', highlight: '#dbeafe' },
+  double: { body: '#ffffff', highlight: '#e6e9f5' },
+  vertical: { body: '#ffffff', highlight: '#bcd9f5' },
   'v-sakura': { body: '#ffffff', highlight: '#f783ac' },
-  'v-moon': { body: '#ffffff', highlight: '#a5d8ff' },
+  'v-moon': { body: '#ffffff', highlight: '#f2ead8' }, // 月下听澜月白（captain 定，不用冰蓝）
   'v-ice': { body: '#ffffff', highlight: '#74c0fc' },
 };
 
@@ -980,23 +984,23 @@ export function dlVerticalCharColor(
   const shift = (baseHue: number) => (hi && hi.s >= 0.2 ? hi.h - baseHue : 0);
   const achromatic = hi !== null && hi.s < 0.2;
   if (theme === 'sakura') {
-    if (!sung) return `hsla(335 ${lerp(25, 45).toFixed(0)}% ${lerp(78, 72).toFixed(0)}% / ${Math.min(1, lerp(0.92, 1)).toFixed(2)})`;
+    if (!sung) return `hsla(340 ${lerp(42, 58).toFixed(0)}% ${lerp(88, 82).toFixed(0)}% / ${Math.min(1, lerp(0.96, 1)).toFixed(2)})`; // 樱粉雪白：未唱也实，边缘不发虚
     if (achromatic) return normalizeDlColor(colors!.highlightColor);
-    const l = (current ? 86 : 74 + flow * 8) - 10 * t;
-    return `hsl(${(((332 + flow * 14 + shift(339)) % 360 + 360) % 360).toFixed(0)} ${Math.min(100, lerp(88, 96)).toFixed(0)}% ${l.toFixed(0)}%)`;
+    const l = (current ? 90 : 80 + flow * 7) - 10 * t;
+    return `hsl(${(((338 + flow * 10 + shift(343)) % 360 + 360) % 360).toFixed(0)} ${Math.min(100, lerp(78, 92)).toFixed(0)}% ${l.toFixed(0)}%)`;
   }
   if (theme === 'moon') {
-    if (!sung) return `hsla(215 ${lerp(22, 42).toFixed(0)}% ${lerp(80, 74).toFixed(0)}% / ${Math.min(1, lerp(0.92, 1)).toFixed(2)})`;
+    if (!sung) return `hsla(44 ${lerp(30, 46).toFixed(0)}% ${lerp(90, 84).toFixed(0)}% / ${Math.min(1, lerp(0.96, 1)).toFixed(2)})`; // 月白：暖白未唱，不带蓝
     if (achromatic) return normalizeDlColor(colors!.highlightColor);
-    const l = (current ? 97 : 84 + flow * 10) - 12 * t;
-    return `hsl(${(((212 + flow * 10 + shift(217)) % 360 + 360) % 360).toFixed(0)} ${lerp(42, 68).toFixed(0)}% ${l.toFixed(0)}%)`;
+    const l = (current ? 96 : 89 + flow * 5) - 12 * t;
+    return `hsl(${(((42 + flow * 6 + shift(45)) % 360 + 360) % 360).toFixed(0)} ${lerp(34, 56).toFixed(0)}% ${l.toFixed(0)}%)`; // 月白已唱：低饱和暖白，当前字最亮
   }
   // ice：偏蓝但克制，冰白高光压饱和。
-  if (!sung) return `hsla(210 ${lerp(30, 52).toFixed(0)}% ${lerp(78, 72).toFixed(0)}% / ${Math.min(1, lerp(0.92, 1)).toFixed(2)})`;
+  if (!sung) return `hsla(208 ${lerp(44, 62).toFixed(0)}% ${lerp(87, 81).toFixed(0)}% / ${Math.min(1, lerp(0.96, 1)).toFixed(2)})`; // 冰蓝晶莹未唱实色
   if (achromatic) return normalizeDlColor(colors!.highlightColor);
   const shine = Math.max(0, Math.sin(timeMs / 1600 - posFrac * Math.PI * 3));
-  const l = (current ? 92 : 70 + flow * 8 + shine * 12) - 10 * t;
-  return `hsl(${(((205 + flow * 8 + shift(209)) % 360 + 360) % 360).toFixed(0)} ${Math.min(100, lerp(78, 92)).toFixed(0)}% ${Math.min(94, l).toFixed(0)}%)`;
+  const l = (current ? 93 : 76 + flow * 7 + shine * 9) - 10 * t;
+  return `hsl(${(((204 + flow * 7 + shift(208)) % 360 + 360) % 360).toFixed(0)} ${Math.min(100, lerp(72, 88)).toFixed(0)}% ${Math.min(94, l).toFixed(0)}%)`;
 }
 
 

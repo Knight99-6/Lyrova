@@ -15,7 +15,7 @@ import type { FsLayout } from '../../lib/fullscreenLayout';
 // 背景透明叠版式渐变/自定义背景/透桌面；环境漂移用
 // performance.now（暂停时歌词进度静止、空间照漂）。
 
-import { drawPerspectiveScene } from '../../lib/perspective';
+import { drawPerspectiveScene, perspectiveInterpolatedTimeMs } from '../../lib/perspective';
 export { perspectiveMode, perspectiveLineFade, perspectiveCharAlpha, perspectiveSquishX, softLimit } from '../../lib/perspective';
 export type { PerspectiveMode } from '../../lib/perspective';
 
@@ -59,17 +59,32 @@ export default function PerspectiveLayout(props: {
     const ro = new ResizeObserver(resize);
     ro.observe(wrap);
 
+    // tMs 插值补帧（captain 2026-12-16 报深空卡）：父层
+    // 时钟 33ms 节流，prop 歌词时间 30fps 步进、画布
+    // 60fps，飞掠最快的深空一卡一卡。按 prop 更新节奏
+    // 判播放中，墙钟外推最多 50ms 补齐；暂停时 prop 不
+    // 变、外推封顶后冻结，seek 大跳变重置锚点不外推。
+    const anchorRef = { tMs: Number.NaN, at: 0, playing: false };
     let raf = 0;
     const render = (now: number) => {
       raf = requestAnimationFrame(render);
       const { W, H, dpr } = sizeRef.current;
       if (!W || !H) return;
       const p = latestRef.current;
+      if (p.tMs !== anchorRef.tMs) {
+        const dTMs = p.tMs - anchorRef.tMs;
+        const dWall = now - anchorRef.at;
+        anchorRef.playing = Number.isFinite(dTMs) && dWall > 0
+          && dTMs > 0 && dTMs < dWall * 2 + 80;
+        anchorRef.tMs = p.tMs;
+        anchorRef.at = now;
+      }
+      const tMs = perspectiveInterpolatedTimeMs(anchorRef.tMs, anchorRef.at, now, anchorRef.playing);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, W, H);
       drawPerspectiveScene(ctx, W, H, {
         layout: p.layout, prevLine: p.prevLine, line: p.line, nextLine: p.nextLine,
-        lineIndex: p.lineIndex, tMs: p.tMs, nowSec: now / 1000,
+        lineIndex: p.lineIndex, tMs, nowSec: now / 1000,
         accent: p.palette.accent, body: p.palette.body, nextColor: p.nextColor,
       });
     };

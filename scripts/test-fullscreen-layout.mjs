@@ -621,8 +621,8 @@ check(perspTsx.includes('Math.max(endMs, lastCellEndMs)')
   && perspTsx.includes('perspectiveLineFade(pl.startMs, pl.endMs, pl.lastCellEndMs, p.tMs)'),
   '透视句淡出不早于末字结束');
 check(perspTsx.includes('Math.max(0.5, depthA) * (cur ? 1 : on ? 0.82 : 0.62)'),
-  '暮光字透明度抬下限句内不淡没');
-check(perspTsx.includes("mode === 2 ? 0.55 : 0.18")
+  '星团/暮光字透明度抬下限句内不淡没不吞字');
+check(perspTsx.includes("mode === 2 ? 0.55 : mode === 1 ? 0.45 : 0.18")
   && perspTsx.includes('perspectiveSquishX(MODE, rotY)'),
   '暮光横向压扁保底0.55不压成细线');
 check(perspComp.includes('drawPerspectiveScene') && perspTsx.includes('export function drawPerspectiveScene'), '透视绘制抽共用lib全屏使用');
@@ -634,7 +634,7 @@ execFileSync(process.execPath, ['node_modules/typescript/bin/tsc',
   '--module', 'esnext', '--target', 'es2020',
   '--moduleResolution', 'bundler', '--skipLibCheck', '--ignoreConfig',
 ], { stdio: 'inherit' });
-const { perspectiveFitScale, perspectiveEdgeMarginPx } =
+const { perspectiveFitScale, perspectiveEdgeMarginPx, perspectiveOrbitZ, perspectiveEmphasis, perspectiveSlotBlend, perspectiveInterpolatedTimeMs, perspectiveCharAlpha, perspectiveSquishX } =
   await import(pathToFileURL(path.join(os.tmpdir(), 'perspective-out', 'perspective.js')).href);
 check(perspectiveFitScale(10) === 1 && perspectiveFitScale(22) === 1, '透视正常句不缩');
 check(Math.abs(perspectiveFitScale(30) - Math.sqrt(22 / 30)) < 1e-9
@@ -652,6 +652,34 @@ check(perspectiveEdgeMarginPx(20, 1080) === 6 && perspectiveEdgeMarginPx(36, 108
 check(perspectiveEdgeMarginPx(68, 1080) > 20 && Math.abs(perspectiveEdgeMarginPx(100, 1080) - 1080 * 0.045) < 1e-9
   && perspectiveEdgeMarginPx(300, 1080) === perspectiveEdgeMarginPx(100, 1080), '透视极长句留边涨到4.5%封顶');
 check(perspTsx.includes('perspectiveEdgeMarginPx(effectiveEm, ref)') && perspTsx.includes('extraMargin'), '透视留边接线含保留区额外边');
+// 2026-12-16 captain 报星团吞字/深空卡/末字跳出三修：
+check(perspectiveOrbitZ(-1, 653) === 40 && perspectiveOrbitZ(1, 653) > 700
+  && perspectiveOrbitZ(0, 653) > 300, '星团轨道整圈相机前近侧z=40不吞字');
+check(perspTsx.includes('perspectiveOrbitZ(Math.sin(ang), rad)')
+  && !perspTsx.includes('Math.sin(ang) * rad * 0.95 + 120'), '星团旧轨道z公式已删');
+check(perspectiveCharAlpha(1, false, false, 0.12, 1) >= 0.3
+  && perspectiveSquishX(1, Math.PI / 2) === 0.45, '星团远侧字透明度/压扁下限可见');
+check(perspectiveEmphasis(1000, 1000, 1600) === 0
+  && perspectiveEmphasis(1300, 1000, 1600) === 1
+  && perspectiveEmphasis(1600, 1000, 1600) === 0
+  && perspectiveEmphasis(1060, 1000, 1600) > 0 && perspectiveEmphasis(1060, 1000, 1600) < 1,
+  '深空当前字强调120ms平滑进出不瞬跳');
+check(perspectiveSlotBlend(0, 9700, 10000).zPush === 0
+  && perspectiveSlotBlend(0, 10200, 10000).zPush === 280
+  && perspectiveSlotBlend(2, 9650, 10000).zPush === 380
+  && perspectiveSlotBlend(2, 10000, 10000).zPush === 0,
+  '句切换分层量平滑过渡不瞬跳');
+check(perspTsx.includes('return cells.length + Math.min(3,')
+  && !perspTsx.includes('return cells.length - 1 + Math.min(3,'),
+  '句后进度从N继续末字结束idx不回跳一字');
+check(perspTsx.includes('MODE === 0 && zRaw < -90'),
+  '深空飞出淡出按推远前z算已飞出字不被推回跳出来');
+check(perspectiveInterpolatedTimeMs(1000, 0, 33, true) === 1033
+  && perspectiveInterpolatedTimeMs(1000, 0, 500, true) === 1050
+  && perspectiveInterpolatedTimeMs(1000, 0, 500, false) === 1000,
+  'tMs插值补帧外推封顶50ms暂停不外推');
+check(perspComp.includes('perspectiveInterpolatedTimeMs(anchorRef.tMs'),
+  '透视组件接线tMs插值补帧深空不步进卡');
 check(fsBubbleFit([10,12,9,11,10]).visible===5 && fsBubbleFit([10,12,9,11,10]).fontScale===1, '气泡短句5句原样');
 check(fsBubbleFit([26,28,24,30,26]).visible===3 && fsBubbleFit([26,28,24,30,26]).fontScale<1, '气泡全长句收句数缩字号不挤裁');
 check(fsBubbleFit([60,60,60]).visible===2, '气泡超长句只留2句当前完整');

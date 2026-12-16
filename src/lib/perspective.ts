@@ -18,6 +18,13 @@
 //    重叠时迭代推开，当前字不动、上/下句让位最多；
 //    深空掠影只纵向推（横向飞出是设计动作不拦）。
 //    分离后仍压住当前句的上/下句字再压暗，不抢读。
+// 5. 2026-12-16 captain 报星团吞字/深空卡/末字跳出：
+//    星团轨道 z 旧公式 sin 负半圈 z 到 -500（相机后）
+//    透明度归零吞字，现轨道整圈在相机前+透明度/压扁
+//    抬下限；深空 tMs 父层 33ms 节流、画布 60fps 步进
+//    卡顿，组件内插值补帧；唱过飞出镜头淡出按推远前
+//    z 算，句切换 zPush 不把已飞出字推回画面跳出来，
+//    当前字放大/转正/点亮改 120ms 平滑不瞬跳。
 // 4. 字号基准改 refDim=min(W,H)：旧 H*0.085 在竖屏
 //    720×1280 竖屏里字号是横屏的 1.78 倍，词宽占屏
 //    过大。横屏/常规全屏 refDim=H，观感不变。
@@ -44,16 +51,25 @@ interface PreparedLine {
   cells: { ch: string; start: number; end: number }[];
 }
 
+// 逐帧 prepare 三句旧版每帧重切字分配数组（60fps GC
+// 抖动源之一）：按 line 对象身份缓存 cells/末字时刻，
+// 歌词行对象解析后不变，WeakMap 不留旧歌。
+const preparedCache = new WeakMap<object, { cells: PreparedLine['cells']; lastCellEndMs: number }>();
 function prepareLine(line: LyricLine | undefined, absIndex: number): PreparedLine | null {
   if (!line) return null;
-  const cells = fsCharCells(line);
-  if (!cells.length) return null;
+  let hit = preparedCache.get(line);
+  if (!hit) {
+    const cells = fsCharCells(line);
+    if (!cells.length) return null;
+    hit = { cells, lastCellEndMs: Math.max(...cells.map((c) => c.end)) };
+    preparedCache.set(line, hit);
+  }
   return {
     absIndex,
     startMs: line.start,
     endMs: line.end,
-    lastCellEndMs: Math.max(...cells.map((c) => c.end)),
-    cells,
+    lastCellEndMs: hit.lastCellEndMs,
+    cells: hit.cells,
   };
 }
 
@@ -112,6 +128,68 @@ export function perspectiveSlotZPush(slot: 0 | 1 | 2): number {
   return slot === 0 ? 280 : slot === 2 ? 380 : 0;
 }
 
+// 句切换分层量平滑过渡：旧版 slot 一变 zPush/yShift/
+// 透明度封顶瞬跳——深空已唱字飞出镜头淡没了，切成
+// 上一句 z+280 又被推回相机前「跳出来一下」（captain
+// 2026-12-16 实报后两字唱完跳出）。上一句在当前句开唱
+// 前 300ms→后 200ms 渐推远，下一句开唱前 350ms 渐拉近
+// 到当前层，切换瞬间几何连续。anchor 缺失退回定值。
+export function perspectiveSlotBlend(
+  slot: 0 | 1 | 2,
+  tMs: number,
+  anchorMs: number | undefined,
+): { zPush: number; yFactor: number; alphaScale: number } {
+  const full = {
+    zPush: perspectiveSlotZPush(slot),
+    yFactor: slot === 1 ? 0 : 1,
+    alphaScale: perspectiveSlotAlphaScale(slot),
+  };
+  if (slot === 1 || anchorMs === undefined || !Number.isFinite(anchorMs)) return full;
+  const raw = slot === 0
+    ? clamp((tMs - (anchorMs - 300)) / 500)
+    : clamp((tMs - (anchorMs - 350)) / 350);
+  // 上一句 progress 0→1 推远；下一句 progress 0→1 拉近。
+  const k = slot === 0 ? raw : 1 - raw;
+  const eased = k * k * (3 - 2 * k);
+  return {
+    zPush: full.zPush * eased,
+    yFactor: eased,
+    alphaScale: 1 + (full.alphaScale - 1) * eased,
+  };
+}
+
+// 星团环绕轨道 z：整圈在相机前。旧公式 sin(ang)*rad
+// *0.95+120，sin 负半圈 z 低到约 -500（相机后），
+// 掠过淡出把字透明度归零——轨道转到近侧的字被吞掉
+// 不显示（captain 2026-12-16 实报）。现近侧 z=40、
+// 远侧 z=40+rad*1.1，远小近大保留、字全程可见。
+export function perspectiveOrbitZ(sinAng: number, rad: number): number {
+  return 40 + (clamp(sinAng, -1, 1) * 0.5 + 0.5) * rad * 1.1;
+}
+
+// 当前字强调量 0–1：字首/字尾 120ms 平滑进出。旧版
+// 唱到瞬间放大 1.35+转正+点亮、唱完瞬间缩回，末字
+// 像跳出来一下；平滑后放大/转正/透明度/颜色同步渐变。
+export function perspectiveEmphasis(tMs: number, startMs: number, endMs: number): number {
+  if (!(tMs >= startMs && tMs < endMs)) return 0;
+  const k = clamp(Math.min((tMs - startMs) / 120, (endMs - tMs) / 120));
+  return k * k * (3 - 2 * k);
+}
+
+// tMs 插值补帧：父层平滑时钟 33ms 节流重渲染，画布
+// rAF 60fps 直用 prop 时歌词位置 30fps 步进，深空飞掠
+// 速度最快卡顿最明显。播放中按墙钟外推最多 50ms 补齐
+// 节流间隔；暂停/跳变（playing=false）原样不外推。
+export function perspectiveInterpolatedTimeMs(
+  anchorTMs: number,
+  anchorAtMs: number,
+  nowMs: number,
+  playing: boolean,
+): number {
+  if (!playing) return anchorTMs;
+  return anchorTMs + clamp(nowMs - anchorAtMs, 0, 50);
+}
+
 // 暮光旋升（mode 2）字透明度：螺旋旋转会把未唱/已唱字
 // 转到背面远处，旧口径未唱最低约 0.22、再叠横向压扁到
 // 18% 宽，字等于淡没了，长句末字等得最久最明显。暮光
@@ -122,17 +200,22 @@ export function perspectiveCharAlpha(
   on: boolean,
   depthA: number,
   fade: number,
+  emphasis?: number,
 ): number {
-  if (mode === 2) {
+  // 星团同暮光抬下限：轨道远侧 depthA 低+三态系数叠乘
+  // 旧版最低约 0.036，字等于淡没被吞（captain 实报）。
+  if (mode === 1 || mode === 2) {
     return fade * Math.max(0.5, depthA) * (cur ? 1 : on ? 0.82 : 0.62);
   }
-  return fade * depthA * (cur ? 1 : on ? 0.92 * 0.55 : 0.55 * 0.55);
+  const base = on ? 0.92 * 0.55 : 0.55 * 0.55;
+  const emph = emphasis ?? (cur ? 1 : 0);
+  return fade * depthA * (base + (1 - base) * clamp(emph));
 }
 
-// 朝向横向压扁下限：暮光螺旋整圈旋转，旧下限 0.18 会把
-// 字压成细线；暮光保底 0.55，仍有转身感但不消失。
+// 朝向横向压扁下限：暮光螺旋/星团轨道整圈旋转，旧下限
+// 0.18 会把字压成细线被吞；暮光保底 0.55、星团 0.45。
 export function perspectiveSquishX(mode: PerspectiveMode, rotY: number): number {
-  return Math.max(mode === 2 ? 0.55 : 0.18, Math.abs(Math.cos(rotY)));
+  return Math.max(mode === 2 ? 0.55 : mode === 1 ? 0.45 : 0.18, Math.abs(Math.cos(rotY)));
 }
 
 // 安全边距软限位（captain 2026-12-15 实测：字上下空间不够
@@ -256,7 +339,7 @@ export function resolvePerspectiveOverlaps(
 ): number {
   const pad = opts.pad ?? 6;
   const maxDisp = opts.maxDisp ?? 160;
-  const iterations = opts.iterations ?? 20;
+  const iterations = opts.iterations ?? 12;
   const origin = boxes.map((b) => ({ x: b.x, y: b.y }));
   const clampDisp = (i: number) => {
     const dx = boxes[i].x - origin[i].x;
@@ -269,6 +352,7 @@ export function resolvePerspectiveOverlaps(
   };
   for (let iter = 0; iter < iterations; iter++) {
     let moved = false;
+    let maxMove = 0;
     for (let i = 0; i < boxes.length; i++) {
       for (let j = i + 1; j < boxes.length; j++) {
         const a = boxes[i];
@@ -282,6 +366,7 @@ export function resolvePerspectiveOverlaps(
         const overlapY = a.halfH + b.halfH + pad - Math.abs(dy);
         if (overlapX <= 0 || overlapY <= 0) continue;
         moved = true;
+        maxMove = Math.max(maxMove, Math.min(overlapX, overlapY));
         if (!opts.onlyY && overlapX < overlapY) {
           const sign = dx !== 0 ? Math.sign(dx) : (i < j ? 1 : -1);
           a.x -= sign * overlapX * (a.weight / totalW);
@@ -295,7 +380,7 @@ export function resolvePerspectiveOverlaps(
         clampDisp(j);
       }
     }
-    if (!moved) break;
+    if (!moved || maxMove < 0.5) break; // 推量亚像素即停，省每帧迭代
   }
   let worst = 0;
   for (let i = 0; i < boxes.length; i++) {
@@ -329,8 +414,30 @@ function lineIdx(pl: PreparedLine, tMs: number): number {
     }
   }
   const last = cells[cells.length - 1];
-  return cells.length - 1 + Math.min(3, Math.max(0, (tMs - last.end) / 1000));
+  // 句后进度从 N 继续（末字唱时 idx 已到 N）：旧版
+  // N-1+elapsed 让 idx 在末字结束瞬间回跳一字，深空
+  // 后两字已飞过镜头又被拉回来跳出来一下（captain 实报）。
+  return cells.length + Math.min(3, Math.max(0, (tMs - last.end) / 1000));
 }
+
+// 正文色→高亮色按 emph 混色（#rgb/#rrggbb），解析不了
+// 退回高亮色；当前字点亮渐变不瞬切色跳一下。
+function blendHex(from: string, to: string, k: number): string {
+  const parse = (c: string): [number, number, number] | null => {
+    const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(c.trim());
+    if (!m) return null;
+    const h = m[1].length === 3 ? m[1].split('').map((ch) => ch + ch).join('') : m[1];
+    return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+  };
+  const a = parse(from); const b = parse(to);
+  if (!a || !b) return to;
+  const mix = a.map((v, i) => Math.round(v + (b[i] - v) * clamp(k)));
+  return `rgb(${mix[0]},${mix[1]},${mix[2]})`;
+}
+
+const STAR_SEEDS = Array.from({ length: 130 }, (_, i) => ({
+  x: hash(i) - 0.5, y: hash(i + 40) - 0.5, z: hash(i + 80),
+}));
 
 export interface PerspectiveDrawOptions {
   layout: FsLayout;
@@ -351,7 +458,7 @@ export interface PerspectiveDrawOptions {
 interface DrawItem extends PerspectiveBox {
   ch: string; slot: 0 | 1 | 2; cur: boolean; on: boolean;
   size: number; alpha: number; ry: number; rx: number;
-  accent: string; widthEm: number; edgeMargin: number;
+  accent: string; widthEm: number; edgeMargin: number; emph: number;
 }
 
 export function drawPerspectiveScene(ctx: CanvasRenderingContext2D, W: number, H: number, o: PerspectiveDrawOptions) {
@@ -369,10 +476,12 @@ export function drawPerspectiveScene(ctx: CanvasRenderingContext2D, W: number, H
     return { x: W2 / 2 + x * sc, y: H2 / 2 + y * sc, s: sc };
   };
       // 三维星尘粒子（原画：透视投影，远小近大）。
+      // 种子预计算：旧版每帧 390 次 hash(sin) 白算。
       for (let i = 0; i < 130; i++) {
-        const px = (hash(i) - 0.5) * W * 2.2;
-        const py = (hash(i + 40) - 0.5) * H * 2.0;
-        const pz = (((hash(i + 80) * 900 - t * (MODE === 0 ? 260 : 40)) % 900) + 900) % 900 - 120;
+        const seed = STAR_SEEDS[i];
+        const px = seed.x * W * 2.2;
+        const py = seed.y * H * 2.0;
+        const pz = (((seed.z * 900 - t * (MODE === 0 ? 260 : 40)) % 900) + 900) % 900 - 120;
         const pp = proj(px, py, pz, W, H);
         if (pp.x < -20 || pp.x > W + 20 || pp.y < -20 || pp.y > H + 20) continue;
         ctx.fillStyle = `rgba(220,228,255,${(0.10 + pp.s * 0.30).toFixed(3)})`;
@@ -402,8 +511,9 @@ export function drawPerspectiveScene(ctx: CanvasRenderingContext2D, W: number, H
         const fit = perspectiveFitScale(effectiveEm);
         const edgeMargin = perspectiveEdgeMarginPx(effectiveEm, ref);
         const accent = slotIdx === 2 && p.nextColor ? p.nextColor : p.palette.accent;
-        const zPush = perspectiveSlotZPush(slot);
-        const yShift = slot === 0 ? -ref * 0.05 : slot === 2 ? ref * 0.05 : 0;
+        const blend = perspectiveSlotBlend(slot, p.tMs, anchor);
+        const zPush = blend.zPush;
+        const yShift = (slot === 0 ? -ref * 0.05 : slot === 2 ? ref * 0.05 : 0) * blend.yFactor;
 
         pl.cells.forEach((cell, gi) => {
           const u = N === 1 ? 0.5 : gi / (N - 1);
@@ -420,7 +530,7 @@ export function drawPerspectiveScene(ctx: CanvasRenderingContext2D, W: number, H
             const ang = u * Math.PI * 2 + t * 0.22;
             const rad = W * 0.34;
             x = Math.cos(ang) * rad;
-            z = Math.sin(ang) * rad * 0.95 + 120;
+            z = perspectiveOrbitZ(Math.sin(ang), rad); // 整圈相机前不吞字
             y = Math.sin(ang) * H * 0.10 + (hash(gi * 5) - 0.5) * H * 0.22 - Math.cos(ang) * H * 0.05;
             ry = -ang + Math.PI / 2;
             rx = 0.28 * Math.sin(ang);
@@ -440,18 +550,25 @@ export function drawPerspectiveScene(ctx: CanvasRenderingContext2D, W: number, H
             rx = Math.cos(t * 0.33 + gi) * 0.35;
             x += Math.sin(t * 0.18) * W * 0.10; // 镜头横摇，近层位移大（投影自然形成视差）
           }
-          // 上/下句退到背景层：推远缩小、纵向错开。
+          // 上/下句退到背景层：推远缩小、纵向错开（平滑过渡）。
+          const zRaw = z;
           z += zPush;
           y += yShift;
           const pp = proj(x, y, z, W, H);
           const cur = slot === 1 && Math.floor(idx) === gi && idx >= 0 && idx < N;
           const on = idx > gi;
+          // 深空当前字强调平滑进出，不瞬放大/转正/点亮跳一下。
+          const emph = MODE === 0 && slot === 1
+            ? perspectiveEmphasis(p.tMs, cell.start, cell.end)
+            : cur ? 1 : 0;
           const depthA = Math.max(0.12, Math.min(1, pp.s * 1.15));
-          // 三态透明度见 perspectiveCharAlpha：暮光抬下限
-          // 防螺旋背面字淡没，其他三版原画口径不变。
-          let a = perspectiveCharAlpha(MODE, cur, on, depthA, fade)
-            * perspectiveSlotAlphaScale(slot);
-          if (z < -90) a *= Math.max(0, 1 - (-z - 90) / 160); // 掠过镜头后淡出
+          // 三态透明度见 perspectiveCharAlpha：星团/暮光抬
+          // 下限防背面字淡没被吞。
+          let a = perspectiveCharAlpha(MODE, cur, on, depthA, fade, emph)
+            * blend.alphaScale;
+          // 掠过镜头淡出按推远前 zRaw 算：已飞出字切成上
+          // 一句被 zPush 推回相机前也不再跳出来（末字实报）。
+          if (MODE === 0 && zRaw < -90) a *= Math.max(0, 1 - (-zRaw - 90) / 160);
           const unitLen = [...cell.ch].length;
           const widthEm = widthEms[gi];
           // 字号封顶 H*0.20：超宽屏近字透视倍率过大时
@@ -459,13 +576,13 @@ export function drawPerspectiveScene(ctx: CanvasRenderingContext2D, W: number, H
           // 基准边 ref=min(W,H)：竖屏字号不再随高度膨胀；
           // 英文词再按真实词宽封顶（不超屏宽 44%），
           // 长词不横贯画面。
-          let size = Math.min(H * 0.20, ref * 0.085 * pp.s * (cur ? 1.35 : 1) * fit * fontScale
+          let size = Math.min(H * 0.20, ref * 0.085 * pp.s * (1 + 0.35 * emph) * fit * fontScale
             / (unitLen > 1 ? Math.sqrt(unitLen) : 1));
           const maxWordW = W * 0.44;
           if (widthEm * size > maxWordW) size = maxWordW / Math.max(0.1, widthEm);
           if (size < 7 || a < 0.02) return;
-          const rotY = cur ? 0 : ry;
-          const rotX = cur ? 0 : rx;
+          const rotY = ry * (1 - emph);
+          const rotX = rx * (1 - emph);
           const sx = perspectiveSquishX(MODE, rotY);
           const sy = Math.max(0.35, Math.abs(Math.cos(rotX)));
           allItems.push({
@@ -475,7 +592,7 @@ export function drawPerspectiveScene(ctx: CanvasRenderingContext2D, W: number, H
             halfW: widthEm * size * sx * 0.54,
             halfH: size * sy * 0.58,
             weight: cur ? 0 : slot === 1 ? 1 : 2.2,
-            size, alpha: a, accent, widthEm, edgeMargin,
+            size, alpha: a, accent, widthEm, edgeMargin, emph,
           });
         });
       });
@@ -523,9 +640,10 @@ export function drawPerspectiveScene(ctx: CanvasRenderingContext2D, W: number, H
         if (safeTop > 0 || safeBottom > 0) {
           drawY = perspectiveSafeLimit(it.y, safeTop + halfH + extraMargin, H - safeBottom - halfH - extraMargin);
         }
-        // 朝向压扁+剪切（原画 drawChar）；当前字转正。
-        const rotY = it.cur ? 0 : it.ry;
-        const rotX = it.cur ? 0 : it.rx;
+        // 朝向压扁+剪切（原画 drawChar）；当前字按 emph
+        // 平滑转正（深空），其他版 emph 为 0/1 同旧口径。
+        const rotY = it.ry * (1 - it.emph);
+        const rotX = it.rx * (1 - it.emph);
         const sx = perspectiveSquishX(MODE, rotY);
         const sy = Math.max(0.35, Math.abs(Math.cos(rotX)));
         // 暮光压扁保底后剪切同步减半，免字斜成细线。
@@ -533,13 +651,13 @@ export function drawPerspectiveScene(ctx: CanvasRenderingContext2D, W: number, H
         ctx.save();
         ctx.translate(drawX, drawY);
         ctx.transform(sx, Math.sin(rotY) * 0.22 * shear, -Math.sin(rotY) * 0.10 * shear, sy, 0, 0);
-        ctx.font = `600 ${size.toFixed(1)}px ${fontFamily}`;
+        ctx.font = `600 ${Math.round(size)}px ${fontFamily}`; // 整数字号命中字形缓存
         const spacing = (ctx as { letterSpacing?: string }).letterSpacing;
         if (spacing !== undefined) {
           (ctx as { letterSpacing?: string }).letterSpacing = `${spacingEm * size}px`;
         }
         ctx.globalAlpha = clamp(it.alpha);
-        ctx.fillStyle = it.cur ? it.accent : p.palette.body;
+        ctx.fillStyle = it.emph >= 1 ? it.accent : it.emph <= 0 ? p.palette.body : blendHex(p.palette.body, it.accent, it.emph);
         ctx.fillText(it.ch, 0, 0);
         ctx.restore();
       });

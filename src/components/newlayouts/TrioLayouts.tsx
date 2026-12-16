@@ -6,9 +6,8 @@ import type { FsCharCell } from '../../lib/fullscreenLayout';
 
 // 窗棂流光 610 / 七色归一 611 / 影随声至 608
 // （captain 2026-12-16 定留，预览原画移植）：
-// - 窗棂流光：粉/青/金斜切百叶光栅 + 反向宽光带交织，
-//   字拖同色自然叠影（带模糊连续衰减、无硬轮廓，610
-//   定版），唱到影收短贴回字身提亮，浮尘只在光带内显形。
+// - 窗棂流光：659 雨后玻璃（冷灰蓝、水珠雨痕、顶部柔光）
+//   + 661A 粉白楷体字，无阴影无拖影（610 光带版已弃）。
 // - 七色归一：无实体棱镜（611 去碍眼），未唱七色光谱影
 //   散开慢呼吸，唱到合拢成白字浮起，唱过留 16% 色边，
 //   底部一条细光谱线压淡。
@@ -168,132 +167,193 @@ function SideLine({ line, color, env }: { line?: LyricLine; color: string; env: 
   );
 }
 
-/* ---------------- 窗棂流光 610 ---------------- */
+/* ---------------- 窗棂流光 659+661A 雨后玻璃 ---------------- */
 
-const NEON = [
-  { r: 255, g: 92, b: 150 },
-  { r: 72, g: 214, b: 255 },
-  { r: 255, g: 196, b: 92 },
-];
-const neonRgba = (c: { r: number; g: number; b: number }, a: number) =>
-  `rgba(${c.r},${c.g},${c.b},${clamp01(a).toFixed(3)})`;
-const neonFace = (c: { r: number; g: number; b: number }, tint: number, a: number) =>
-  `rgba(${Math.round(lerp(246, c.r, tint))},${Math.round(lerp(248, c.g, tint))},${Math.round(lerp(255, c.b, tint))},${clamp01(a).toFixed(3)})`;
+// captain 2026-12-16 定：610 粉青金光带背景丑，换 659 雨后
+// 玻璃（冷灰蓝、水珠雨痕、顶部柔光、铺满无黑边），字色
+// 661A 粉白（楷体 600、无阴影无拖影）。移植预览参数：
+// 底渐变 rgba(64,80,96)→(44,58,72) 28%→(29,40,52) 68%→
+// (20,29,39)；微雾颗粒 W*H/1400、静置水珠 W*H/7200（幂律
+// 大小、顶部高光）；12 道雨痕 5.5–12px/s 缓滑留迹 90 点；
+// 顶部柔光 rgba(182,204,224,.14) 罩上 36%。字渐变未唱
+// rgba(202,196,206,.55)→(174,165,181,.5)，唱到
+// rgba(255,250,252,1)→(252,224,232,.97)→(236,192,206,.92)，
+// 按逐字进度平滑过渡。自选高亮走同构白→该色→深渐变，
+// 自选正文色未唱/上下句跟随；自定义背景时不铺底渐变，
+// 只留水珠雨痕叠在自定义背景上；画布透明度跟背景滑杆
+// （--fs-bg-opacity），透桌面不被玻璃挡住。
+const RAIN_HASH = (x: number, y: number) => {
+  const h = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
+  return h - Math.floor(h);
+};
 
-// 610 自然叠影：带模糊的连续衰减，无硬轮廓末端。
-function neonShadow(c: { r: number; g: number; b: number }, sizePx: number, lenEm: number, alpha: number, glow: number): string {
-  const len = sizePx * lenEm;
-  const parts: string[] = [];
-  if (glow > 0.01) parts.push(`0 0 ${Math.round(sizePx * 0.34)}px ${neonRgba(c, glow)}`);
-  if (len > 2 && alpha > 0.01) {
-    for (let s = 10; s >= 1; s--) {
-      const t = s / 10;
-      const a = alpha * Math.pow(1 - t, 1.9) * 0.30;
-      if (a < 0.003) continue;
-      const blur = (2 + t * sizePx * 0.10).toFixed(1);
-      parts.push(`${(0.82 * len * t).toFixed(1)}px ${(0.57 * len * t).toFixed(1)}px ${blur}px ${neonRgba(c, a)}`);
+function RainGlassCanvas({ customBg }: { customBg?: boolean }) {
+  const ref = useRef<HTMLCanvasElement | null>(null);
+  useEffect(() => {
+    const cv = ref.current;
+    if (!cv) return;
+    const ctx = cv.getContext('2d');
+    if (!ctx) return;
+    const base = document.createElement('canvas');
+    const bg = base.getContext('2d');
+    if (!bg) return;
+    let W = 0; let H = 0; let raf = 0; let last = performance.now();
+    const runners = Array.from({ length: 12 }, (_, i) => ({
+      x: 0, y: RAIN_HASH(i, 7.7), sp: 5.5 + RAIN_HASH(i, 11.3) * 6.5,
+      r: 2.2 + RAIN_HASH(i, 17.9) * 1.8, seed: RAIN_HASH(i, 23.5) * 100,
+      trail: [] as { x: number; y: number }[],
+    }));
+    const build = () => {
+      const rect = cv.getBoundingClientRect();
+      W = Math.max(1, Math.round(rect.width));
+      H = Math.max(1, Math.round(rect.height));
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      base.width = W; base.height = H;
+      bg.clearRect(0, 0, W, H);
+      if (!customBg) {
+        const g = bg.createLinearGradient(0, 0, 0, H);
+        g.addColorStop(0, 'rgba(64,80,96,1)');
+        g.addColorStop(0.28, 'rgba(44,58,72,1)');
+        g.addColorStop(0.68, 'rgba(29,40,52,1)');
+        g.addColorStop(1, 'rgba(20,29,39,1)');
+        bg.fillStyle = g; bg.fillRect(0, 0, W, H);
+      }
+      for (let i = 0; i < (W * H) / 1400; i++) {
+        bg.fillStyle = `rgba(196,214,230,${(0.04 + RAIN_HASH(i, 13.7) * 0.07).toFixed(3)})`;
+        bg.beginPath();
+        bg.arc(RAIN_HASH(i, 1.3) * W, RAIN_HASH(i, 4.7) * H, 0.6 + RAIN_HASH(i, 9.1) * 1.1, 0, 7);
+        bg.fill();
+      }
+      for (let i = 0; i < (W * H) / 7200; i++) {
+        const x = RAIN_HASH(i, 21.5) * W; const y = RAIN_HASH(i, 37.9) * H;
+        const sp = Math.pow(RAIN_HASH(i, 53.1), 2.4);
+        const rx = 1.4 + sp * 4.2; const ry = rx * (1.02 + sp * 0.28);
+        bg.save(); bg.translate(x, y);
+        const gr = bg.createRadialGradient(0, -ry * 0.2, rx * 0.1, 0, 0, ry * 1.1);
+        gr.addColorStop(0, 'rgba(36,49,62,.24)');
+        gr.addColorStop(0.72, 'rgba(24,34,45,.34)');
+        gr.addColorStop(1, 'rgba(18,26,36,0)');
+        bg.fillStyle = gr;
+        bg.beginPath(); bg.ellipse(0, 0, rx, ry, 0, 0, 7); bg.fill();
+        bg.fillStyle = `rgba(218,234,248,${(0.22 + sp * 0.18).toFixed(3)})`;
+        bg.beginPath(); bg.ellipse(0, -ry * 0.44, rx * 0.48, ry * 0.24, 0, 0, 7); bg.fill();
+        bg.restore();
+      }
+      runners.forEach((r, i) => { if (!r.x) { r.x = ((i + 0.5) / 12) * W; r.y *= H; } });
+    };
+    const draw = (dt: number) => {
+      ctx.clearRect(0, 0, W, H);
+      ctx.drawImage(base, 0, 0, W, H);
+      runners.forEach((r) => {
+        r.y += r.sp * dt;
+        r.x += Math.sin(r.y * 0.014 + r.seed) * 3 * dt;
+        if (r.y > H + 20) { r.y = -10; r.trail = []; }
+        r.trail.push({ x: r.x, y: r.y });
+        if (r.trail.length > 90) r.trail.shift();
+        ctx.strokeStyle = 'rgba(18,27,37,.14)';
+        ctx.lineWidth = r.r; ctx.lineCap = 'round';
+        ctx.beginPath();
+        r.trail.forEach((pt, i) => (i ? ctx.lineTo(pt.x, pt.y) : ctx.moveTo(pt.x, pt.y)));
+        ctx.stroke();
+        ctx.fillStyle = 'rgba(224,238,250,.36)';
+        ctx.beginPath(); ctx.ellipse(r.x, r.y - r.r * 0.6, r.r * 0.46, r.r * 0.3, 0, 0, 7); ctx.fill();
+      });
+      const tl = ctx.createLinearGradient(0, 0, 0, H * 0.36);
+      tl.addColorStop(0, 'rgba(182,204,224,.14)');
+      tl.addColorStop(1, 'rgba(182,204,224,0)');
+      ctx.fillStyle = tl; ctx.fillRect(0, 0, W, H * 0.36);
+    };
+    build();
+    const ro = new ResizeObserver(() => { build(); draw(0); });
+    ro.observe(cv);
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      draw(0);
+    } else {
+      const frame = (now: number) => {
+        const dt = Math.min((now - last) / 1000, 0.05);
+        last = now;
+        draw(dt);
+        raf = requestAnimationFrame(frame);
+      };
+      raf = requestAnimationFrame(frame);
     }
-  }
-  return parts.length ? parts.join(',') : 'none';
+    return () => { ro.disconnect(); cancelAnimationFrame(raf); };
+  }, [customBg]);
+  return (
+    <canvas
+      ref={ref} aria-hidden="true"
+      style={{
+        // 铺满整窗（captain 截图上下横条）：顶栏/底栏在 flex
+        // 流内占高，Shell 只剩中间段，画布 absolute inset:0
+        // 只铺 Shell，渐变在顶底栏交界处断层成横条。改 fixed
+        // 铺满整窗，歌词仍在 Shell 安全区、控件 z70 悬浮其上。
+        position: 'fixed', inset: 0, width: '100%', height: '100%',
+        pointerEvents: 'none', opacity: 'var(--fs-bg-opacity, 1)',
+      }}
+    />
+  );
 }
 
-const NEON_BANDS = `repeating-linear-gradient(112deg,
-  rgba(255,92,150,0) 0px, rgba(255,92,150,.10) 10px, rgba(255,92,150,.21) 25px, rgba(255,92,150,.19) 39px, rgba(255,92,150,0) 52px, rgba(0,0,0,0) 84px,
-  rgba(72,214,255,0) 84px, rgba(72,214,255,.095) 94px, rgba(72,214,255,.20) 109px, rgba(72,214,255,.18) 123px, rgba(72,214,255,0) 136px, rgba(0,0,0,0) 168px,
-  rgba(255,196,92,0) 168px, rgba(255,196,92,.09) 178px, rgba(255,196,92,.19) 193px, rgba(255,196,92,.17) 207px, rgba(255,196,92,0) 220px, rgba(0,0,0,0) 252px)`;
-const NEON_LINES = `repeating-linear-gradient(112deg,
-  rgba(255,150,190,0) 15px, rgba(255,150,190,.17) 16px, rgba(255,150,190,0) 18px, rgba(0,0,0,0) 99px,
-  rgba(150,232,255,.16) 100px, rgba(150,232,255,0) 102px, rgba(0,0,0,0) 183px,
-  rgba(255,222,150,.15) 184px, rgba(255,222,150,0) 186px, rgba(0,0,0,0) 252px)`;
-const NEON_WEAVE = `repeating-linear-gradient(68deg,
-  rgba(255,92,150,0) 0 70px, rgba(255,92,150,.038) 150px, rgba(255,92,150,0) 230px,
-  rgba(72,214,255,0) 300px, rgba(72,214,255,.034) 390px, rgba(72,214,255,0) 470px,
-  rgba(255,196,92,0) 540px, rgba(255,196,92,.030) 620px, rgba(255,196,92,0) 700px)`;
-const NEON_FORE = `repeating-linear-gradient(112deg,
-  rgba(255,92,150,0) 0px, rgba(255,92,150,.20) 25px, rgba(255,92,150,0) 52px, rgba(0,0,0,0) 84px,
-  rgba(72,214,255,0) 84px, rgba(72,214,255,.19) 109px, rgba(72,214,255,0) 136px, rgba(0,0,0,0) 168px,
-  rgba(255,196,92,0) 168px, rgba(255,196,92,.18) 193px, rgba(255,196,92,0) 220px, rgba(0,0,0,0) 252px)`;
+// 661A 粉白字渐变（captain 改定，不用 661C 冰蓝白）：
+// 默认原画三停；自选高亮同构跟着变。
+function rainGlassGradient(accent: string, body: string, p: number): string {
+  const t = smooth(p);
+  if (accent.toLowerCase() === '#fce0e8') {
+    const mix = (a: number[], b: number[]) => a.map((v, i) => Math.round(lerp(v, b[i], t)));
+    const top = mix([202, 196, 206], [255, 250, 252]);
+    const mid = mix([188, 182, 194], [252, 224, 232]);
+    const bot = mix([174, 165, 181], [236, 192, 206]);
+    const aTop = lerp(0.55, 1, t).toFixed(3);
+    const aMid = lerp(0.525, 0.97, t).toFixed(3);
+    const aBot = lerp(0.5, 0.92, t).toFixed(3);
+    return `linear-gradient(180deg, rgba(${top.join(',')},${aTop}) 0%, rgba(${mid.join(',')},${aMid}) 55%, rgba(${bot.join(',')},${aBot}) 100%)`;
+  }
+  const off = body.toLowerCase() === '#ffffff' ? 'rgba(202,196,206,.55)' : body;
+  const pct = Math.round(t * 100);
+  const stop = (on: string) => `color-mix(in srgb, ${on} ${pct}%, ${off})`;
+  return `linear-gradient(180deg, ${stop(`color-mix(in srgb, ${accent} 18%, #ffffff)`)} 0%, ${stop(accent)} 55%, ${stop(`color-mix(in srgb, ${accent} 72%, #000000)`)} 100%)`;
+}
 
-export function NeonBlinds(props: TrioProps) {
-  const now = useNow(true);
+export function NeonBlinds(props: TrioProps & { customBg?: boolean }) {
   const { ref: shellRef, env } = useFsEnv();
   const cells = useMemo(() => (props.line ? fsCharCells(props.line) : []), [props.line]);
   const fitted = fittedFont(cells, 62, 0.24, env);
-  const px = fitted.shadowPx;
-  const dust = useMemo(() => Array.from({ length: 80 }, (_, i) => {
-    const h = (n: number) => { const s = Math.sin(n * 149.3 + 31.7) * 43758.5453; return s - Math.floor(s); };
-    return { x: h(i * 3), y: h(i * 7), r: 0.8 + h(i * 11) * 1.7, phase: h(i * 17) * Math.PI * 2, speed: 0.004 + h(i * 23) * 0.009 };
-  }), []);
-  const layer = (extra: CSSProperties): CSSProperties => ({
-    position: 'absolute', inset: '-28% -14%', pointerEvents: 'none',
-    mixBlendMode: 'screen', ...extra,
-  });
+  // 楷体 600（默认等线时套，自选字体不覆盖）。
+  const kaiti = /DengXian/i.test(env.fontFamily);
+  const fontFamily = kaiti ? '"KaiTi","STKaiti","Kaiti SC","Songti SC",serif' : undefined;
+  const sideColor = props.palette.body.toLowerCase() === '#ffffff'
+    ? 'rgba(202,196,206,1)' : props.palette.body;
   return (
     <Shell {...props} shellRef={shellRef}>
-      <div aria-hidden="true" style={{ position: 'absolute', inset: 0, pointerEvents: 'none', mixBlendMode: 'screen', background: 'radial-gradient(46% 62% at -4% 30%, rgba(255,92,150,.13), rgba(255,92,150,0) 72%), radial-gradient(46% 62% at 104% 62%, rgba(72,214,255,.12), rgba(72,214,255,0) 72%), radial-gradient(52% 44% at 72% 108%, rgba(255,196,92,.055), rgba(255,196,92,0) 72%)' }} />
-      <div aria-hidden="true" className="fs-neon-weave" style={layer({ zIndex: 1, inset: '-24% -12%', background: NEON_WEAVE })} />
-      <div aria-hidden="true" className="fs-neon-bands" style={layer({ zIndex: 2, background: NEON_BANDS })} />
-      <div aria-hidden="true" className="fs-neon-bands" style={layer({ zIndex: 2, opacity: 0.62, background: NEON_LINES })} />
-      <SideLine line={props.prevLine} color="rgba(232,236,255,1)" env={env} />
+      <RainGlassCanvas customBg={props.customBg} />
+      <div style={{ position: 'relative', zIndex: 4, fontFamily }}>
+        <SideLine line={props.prevLine} color={sideColor} env={env} />
+      </div>
       <div key={props.lineIndex} className="fs-trio-line-in" style={{
         position: 'relative', zIndex: 4, display: 'flex', whiteSpace: 'nowrap',
-        margin: 'clamp(24px,5.2vh,46px) 0', maxWidth: '98%',
+        margin: 'clamp(24px,5.2vh,46px) 0', maxWidth: '98%', fontFamily,
       }}>
         {cells.map((cell, i) => {
-          const c = NEON[i % 3];
           const p = cellProgress(cell, props.tMs);
-          let faceA: number, shadowLen: number, shadowA: number, tint: number, glow = 0, scale = 1;
-          if (p <= 0) {
-            const near = clamp01(1 - (cell.start - props.tMs) / 700);
-            faceA = lerp(0.55, 0.72, near); shadowLen = lerp(1.05, 0.92, near);
-            shadowA = 0.90; tint = 0.14;
-          } else if (p < 1) {
-            const t = smooth(p);
-            faceA = lerp(0.72, 1, t); shadowLen = lerp(0.92, 0.28, t);
-            shadowA = lerp(0.90, 0.55, t); tint = lerp(0.14, 0.30, t);
-            glow = Math.sin(t * Math.PI) * 0.20; scale = 1 + Math.sin(t * Math.PI) * 0.05;
-          } else {
-            const settle = smooth(clamp01((props.tMs - cell.end) / 600));
-            faceA = 0.94; shadowLen = lerp(0.28, 0.38, settle);
-            shadowA = 0.60; tint = 0.24;
-          }
+          const singing = p > 0 && p < 1 ? Math.sin(smooth(p) * Math.PI) : 0;
           return (
             <span key={i} style={{
               display: 'inline-block', fontWeight: 600, lineHeight: 1.25,
               fontSize: fitted.css, padding: '0 .12em',
               letterSpacing: 'var(--fs-letter-spacing, 0em)',
-              color: neonFace(c, tint, faceA),
-              textShadow: neonShadow(c, px * 1.4, shadowLen, shadowA, glow),
-              transform: `scale(${scale.toFixed(3)})`,
+              backgroundImage: rainGlassGradient(props.palette.accent, props.palette.body, p),
+              WebkitBackgroundClip: 'text', backgroundClip: 'text',
+              color: 'transparent', textShadow: 'none',
+              transform: `scale(${(1 + singing * 0.04).toFixed(3)})`,
             }}>{cell.ch}</span>
           );
         })}
       </div>
-      <SideLine line={props.nextLine} color="rgba(232,236,255,1)" env={env} />
-      <div aria-hidden="true" style={{ position: 'absolute', inset: 0, zIndex: 5, pointerEvents: 'none', mixBlendMode: 'screen' }}>
-        {dust.map((d, i) => {
-          const x = ((d.x + now * 0.001 * d.speed) % 1.04) - 0.02;
-          const y = ((d.y + now * 0.001 * d.speed * 0.7) % 1.04) - 0.02;
-          // 光带强度：与 112deg 光栅同相位，带外隐去。
-          const n = x * 1600 * 0.927 + y * 900 * 0.375 + Math.sin(now * 0.00007) * 25;
-          const phase = ((n % 84) + 84) % 84;
-          const strength = phase < 52 ? Math.min(smooth(phase / 17), smooth((52 - phase) / 17)) : 0;
-          const c = NEON[((Math.floor(n / 84) % 3) + 3) % 3];
-          const a = 0.62 * strength * (0.6 + 0.4 * Math.sin(now * 0.00055 + d.phase * 3.1));
-          if (a < 0.012) return null;
-          return (
-            <i key={i} style={{
-              position: 'absolute', display: 'block', borderRadius: '50%',
-              width: d.r * 2, height: d.r * 2,
-              left: `${(x * 100).toFixed(2)}%`, top: `${(y * 100).toFixed(2)}%`,
-              background: neonRgba(c, 0.92), opacity: a.toFixed(3),
-              boxShadow: `0 0 7px ${neonRgba(c, 0.55)}`,
-            }} />
-          );
-        })}
+      <div style={{ position: 'relative', zIndex: 4, fontFamily }}>
+        <SideLine line={props.nextLine} color={props.nextColor ?? sideColor} env={env} />
       </div>
-      <div aria-hidden="true" className="fs-neon-bands" style={layer({ zIndex: 6, opacity: 0.16, background: NEON_FORE })} />
-      <div aria-hidden="true" style={{ position: 'absolute', inset: 0, zIndex: 7, pointerEvents: 'none', background: 'radial-gradient(78% 72% at 50% 46%, rgba(6,8,18,0) 48%, rgba(6,8,18,.42) 100%)' }} />
     </Shell>
   );
 }
@@ -303,6 +363,15 @@ export function NeonBlinds(props: TrioProps) {
 const SPECTRUM = ['#f27070', '#f2a65a', '#ecd06a', '#6fd598', '#5cc4e8', '#7d83e8', '#b07fe0'];
 
 export function Prism(props: TrioProps) {
+  // 自选高亮跟随（captain 2026-12-16 修）：非定版靛蓝
+  // #7d83e8 时光谱换自选色深浅七档、主字带自选色调，
+  // 默认七色光谱原样。
+  const customAccent = props.palette.accent.toLowerCase() === '#7d83e8'
+    ? null : props.palette.accent;
+  const spectrum = customAccent
+    ? [35, 50, 65, 80, 100, 85, 70].map((pct) =>
+      `color-mix(in srgb, ${customAccent} ${pct}%, ${pct < 100 ? '#ffffff' : '#000000'})`)
+    : SPECTRUM;
   const now = useNow(true);
   const { ref: shellRef, env } = useFsEnv();
   const cells = useMemo(() => (props.line ? fsCharCells(props.line) : []), [props.line]);
@@ -329,7 +398,7 @@ export function Prism(props: TrioProps) {
               lineHeight: 1.3, fontSize: fitted.css, padding: '0 .07em',
               letterSpacing: 'var(--fs-letter-spacing, 0em)',
             }}>
-              {SPECTRUM.map((color, k) => {
+              {spectrum.map((color, k) => {
                 const step = k - 3;
                 const breathe = 1 + Math.sin(t * 1.5 + i * 0.7 + k * 0.45) * 0.14 * (1 - gather);
                 const edge = 0.22 + Math.abs(step) * 0.05;
@@ -349,7 +418,7 @@ export function Prism(props: TrioProps) {
               })}
               <span style={{
                 position: 'relative', zIndex: 2, display: 'inline-block',
-                color: `rgba(255,255,255,${bright.toFixed(3)})`,
+                color: customAccent ? `color-mix(in srgb, ${customAccent} ${Math.round(bright * 100)}%, transparent)` : `rgba(255,255,255,${bright.toFixed(3)})`,
                 textShadow: gather > 0.02
                   ? `0 0 ${(10 + lift * 14).toFixed(1)}px rgba(255,255,255,${(0.16 + lift * 0.30).toFixed(3)})`
                   : 'none',
@@ -362,7 +431,7 @@ export function Prism(props: TrioProps) {
       <div aria-hidden="true" style={{
         position: 'relative', zIndex: 2, width: 'min(64%,520px)', height: 1,
         borderRadius: 2, opacity: 0.18, marginBottom: 'clamp(18px,4vh,34px)',
-        background: 'linear-gradient(90deg,transparent,#ff5a5a,#ff9a3c,#ffd93c,#4ade80,#38bdf8,#6366f1,#a855f7,transparent)',
+        background: customAccent ? `linear-gradient(90deg,transparent,${spectrum.join(',')},transparent)` : 'linear-gradient(90deg,transparent,#ff5a5a,#ff9a3c,#ffd93c,#4ade80,#38bdf8,#6366f1,#a855f7,transparent)',
       }} />
       <SideLine line={props.nextLine} color="rgba(214,220,245,1)" env={env} />
     </Shell>
@@ -372,6 +441,11 @@ export function Prism(props: TrioProps) {
 /* ---------------- 影随声至 608 ---------------- */
 
 export function ShadowDuet(props: TrioProps) {
+  // 自选高亮跟随（captain 2026-12-16 修）：非定版影紫
+  // #b39dff 时影行/相遇光/中线跟自选色，默认原样。
+  const customAccent = props.palette.accent.toLowerCase() === '#b39dff'
+    ? null : props.palette.accent;
+  const mixA = (pct: number) => `color-mix(in srgb, ${customAccent} ${pct}%, transparent)`;
   const { ref: shellRef, env } = useFsEnv();
   const cells = useMemo(() => (props.line ? fsCharCells(props.line) : []), [props.line]);
   const units = cellUnits(cells);
@@ -413,7 +487,7 @@ export function ShadowDuet(props: TrioProps) {
           return (
             <span key={i} style={{
               ...charBase,
-              color: st === 'now' ? '#fffdf6' : st === 'done' ? 'rgba(250,247,240,.94)' : 'rgba(226,232,255,.52)',
+              color: customAccent ? (st === 'now' ? customAccent : st === 'done' ? mixA(88) : mixA(45)) : (st === 'now' ? '#fffdf6' : st === 'done' ? 'rgba(250,247,240,.94)' : 'rgba(226,232,255,.52)'),
               textShadow: st === 'now' ? '0 0 10px rgba(255,228,196,.42), 0 0 22px rgba(255,214,170,.14)' : 'none',
               transform: st === 'now' ? 'translateY(4px)' : 'none',
             }}>{cell.ch}</span>
@@ -423,7 +497,7 @@ export function ShadowDuet(props: TrioProps) {
       <div aria-hidden="true" style={{
         position: 'relative', zIndex: 2, width: 'min(78%,580px)', height: 1,
         margin: 'clamp(14px,3.4vh,26px) 0',
-        background: 'linear-gradient(90deg, rgba(190,170,255,0), rgba(205,190,255,.28), rgba(190,170,255,0))',
+        background: customAccent ? `linear-gradient(90deg, transparent, ${mixA(28)}, transparent)` : 'linear-gradient(90deg, rgba(190,170,255,0), rgba(205,190,255,.28), rgba(190,170,255,0))',
       }}>
         <div style={{
           position: 'absolute', left: 0, top: 0, height: 1,
@@ -452,8 +526,8 @@ export function ShadowDuet(props: TrioProps) {
           return (
             <span key={i} style={{
               ...charBase,
-              color: st === 'meet' ? 'rgba(244,238,255,.98)' : st === 'done' ? 'rgba(203,186,255,.62)' : 'rgba(178,156,255,.5)',
-              textShadow: st === 'meet' ? '0 0 10px rgba(216,196,255,.48), 0 0 22px rgba(190,164,255,.16)' : 'none',
+              color: customAccent ? (st === 'meet' ? mixA(98) : st === 'done' ? mixA(62) : mixA(50)) : (st === 'meet' ? 'rgba(244,238,255,.98)' : st === 'done' ? 'rgba(203,186,255,.62)' : 'rgba(178,156,255,.5)'),
+              textShadow: st === 'meet' ? (customAccent ? `0 0 10px ${mixA(48)}, 0 0 22px ${mixA(16)}` : '0 0 10px rgba(216,196,255,.48), 0 0 22px rgba(190,164,255,.16)') : 'none',
               transform: st === 'meet' ? 'translateY(-20px) scaleY(1)' : st === 'done' ? 'translateY(-9px) scaleY(1)' : 'scaleY(-1)',
               filter: st ? 'blur(0)' : 'blur(.4px)',
             }}>{cell.ch}</span>

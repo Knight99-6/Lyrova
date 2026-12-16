@@ -26,8 +26,9 @@ export default function FullscreenNewLayout(props: {
   subFit?: FsSubFit;
   onSeek?: () => void;
   nextColor?: string;
+  customBg?: boolean;
 }) {
-  const { layout, subFit, ...rest } = props;
+  const { layout, subFit, customBg, ...rest } = props;
   // subFit 只给落花/星轨/雨落三版译文适配，透视/三版原样。
   switch (layout) {
     case 'rainpoem': return <RainPoem {...rest} subFit={subFit} />;
@@ -37,7 +38,7 @@ export default function FullscreenNewLayout(props: {
     case 'twilightrise':
     case 'tidedust':
       return <PerspectiveLayout layout={layout} {...rest} />;
-    case 'neonblinds': return <NeonBlinds {...rest} />;
+    case 'neonblinds': return <NeonBlinds {...rest} customBg={customBg} />;
     case 'prism': return <Prism {...rest} />;
     case 'shadowduet': return <ShadowDuet {...rest} />;
     default: return <StarLetter {...rest} subFit={subFit} />;

@@ -16,7 +16,7 @@ execFileSync(process.execPath, ['node_modules/typescript/bin/tsc',
   '--ignoreConfig',
 ], { stdio: 'inherit' });
 
-const { FS_LAYOUTS, FS_DEFAULT_LAYOUT, FS_LAYOUT_DEFAULT_COLORS, fsDisplayColors, fsThemeAccent, normalizeFsLayout, normalizeFsSpectrum, normalizeFsOpacity, normalizeFsFontScale, FS_FONT_SCALE_MIN, FS_FONT_SCALE_MAX, normalizeFsAutoHide, FS_DECORS, FS_DEFAULT_DECOR, normalizeFsDecor, normalizeFsDecors, serializeFsDecors, toggleFsDecor, normalizeFsLyricOffset, clampFsLyricOffset, FS_LYRIC_OFFSET_X_MAX, FS_LYRIC_OFFSET_Y_MAX, fsVerticalFontVh, fsLineSungFrac, fsLineSungWidthPx, fsFillClipPx, fsCharFillFrac, fsFillClip, fsKeywordChar, fsBubbleSide, fsBubbleTimeLabel, fsBubbleFit, fsStressedChar, fsScatterPos, fsCharCells, fsLongestChar, normalizeFsWatermark, normalizeFsDecorDensity, fsDecorDensityScale, fsNewLayoutPositions, fsNewLayoutFontPx, fsEstimateTextWidthEm, fsFitScale, fsSubFit, fsSubContainerStyle, FS_NEW_LAYOUTS, FS_PERSPECTIVE_LAYOUTS, FS_TRIO_LAYOUTS } =
+const { FS_LAYOUTS, FS_DEFAULT_LAYOUT, FS_LAYOUT_DEFAULT_COLORS, fsDisplayColors, fsThemeAccent, fsHighlightCustomEffective, normalizeFsLayout, normalizeFsSpectrum, normalizeFsOpacity, normalizeFsFontScale, FS_FONT_SCALE_MIN, FS_FONT_SCALE_MAX, normalizeFsAutoHide, FS_DECORS, FS_DEFAULT_DECOR, normalizeFsDecor, normalizeFsDecors, serializeFsDecors, toggleFsDecor, normalizeFsLyricOffset, clampFsLyricOffset, FS_LYRIC_OFFSET_X_MAX, FS_LYRIC_OFFSET_Y_MAX, fsVerticalFontVh, fsVerticalFontPx, fsLineSungFrac, fsLineSungWidthPx, fsFillClipPx, fsCharFillFrac, fsFillClip, fsKeywordChar, fsBubbleSide, fsBubbleTimeLabel, fsBubbleFit, fsStressedChar, fsScatterPos, fsCharCells, fsLongestChar, normalizeFsWatermark, normalizeFsDecorDensity, fsDecorDensityScale, fsNewLayoutPositions, fsNewLayoutFontPx, fsEstimateTextWidthEm, fsFitScale, fsSubFit, fsSubContainerStyle, FS_NEW_LAYOUTS, FS_PERSPECTIVE_LAYOUTS, FS_TRIO_LAYOUTS } =
   await import(pathToFileURL(path.join(os.tmpdir(), 'fullscreen-layout-out', 'fullscreenLayout.js')).href);
 
 let failures = 0;
@@ -30,7 +30,7 @@ check(new Set(FS_LAYOUTS.map((l) => l.id)).size === 23, '版式 id 不重复');
 for (const l of FS_LAYOUTS) check(normalizeFsLayout(l.id) === l.id, `版式 ${l.id} 合法`);
 check(normalizeFsLayout('nope') === 'minimal', '非法回默认素心如简');
 check(normalizeFsLayout('starriver') === 'minimal', '已删星河落字存档回退默认不白屏');
-// 窗棂流光 610 / 七色归一 611 / 影随声至 608（captain 定留）。
+// 窗棂流光 659 雨后玻璃 / 七色归一 611 / 影随声至 608。
 for (const [id, label] of Object.entries({ neonblinds: '窗棂流光', prism: '七色归一', shadowduet: '影随声至' })) {
   check(FS_LAYOUTS.find((l) => l.id === id)?.label === label, `版式 ${id} 名 ${label}`);
   check(FS_LAYOUT_DEFAULT_COLORS[id].body === '#ffffff', `版式 ${id} 默认正文白`);
@@ -38,7 +38,12 @@ for (const [id, label] of Object.entries({ neonblinds: '窗棂流光', prism: '�
 check(JSON.stringify(FS_TRIO_LAYOUTS) === JSON.stringify(['neonblinds', 'prism', 'shadowduet']), '三版注册表');
 const trioTsx = readFileSync('src/components/newlayouts/TrioLayouts.tsx', 'utf8');
 check(trioTsx.includes('export function NeonBlinds') && trioTsx.includes('export function Prism') && trioTsx.includes('export function ShadowDuet'), '三版组件齐');
-check(trioTsx.includes('Math.pow(1 - t, 1.9)'), '霓虹叠影自然衰减无硬轮廓（610）');
+check(trioTsx.includes("g.addColorStop(0.28, 'rgba(44,58,72,1)')") && trioTsx.includes('(W * H) / 1400') && trioTsx.includes('(W * H) / 7200'), '659 雨后玻璃冷灰蓝底+微雾水珠原画参数');
+check(trioTsx.includes('length: 12') && trioTsx.includes('5.5 + RAIN_HASH(i, 11.3) * 6.5') && trioTsx.includes("rgba(182,204,224,.14)"), '659 十二道雨痕缓滑+顶部柔光');
+check(!trioTsx.includes('NEON_BANDS') && !trioTsx.includes('neonShadow'), '659 旧粉青金光带叠影已删无拖影');
+check(trioTsx.includes('[255, 250, 252]') && trioTsx.includes('[252, 224, 232]') && trioTsx.includes('[236, 192, 206]') && trioTsx.includes("textShadow: 'none'"), '661A 粉白字渐变原画无阴影');
+check(trioTsx.includes('/DengXian/i.test(env.fontFamily)') && trioTsx.includes('fontWeight: 600'), '661A 楷体600默认等线时套自选字体不覆盖');
+check(trioTsx.includes('customBg') && trioTsx.includes('var(--fs-bg-opacity, 1)'), '659 自定义背景不铺底+透桌面跟背景滑杆');
 check(!trioTsx.includes('棱镜三角') && trioTsx.includes('settled * 0.16'), '棱镜无实体、唱过留 16% 色边（611）');
 check(trioTsx.includes('width: 76, height: 20') && trioTsx.includes("scaleY(-1)"), '对唱细长透镜光+影子镜像翻正（608）');
 const newLayoutsTsx = readFileSync('src/components/FullscreenNewLayouts.tsx', 'utf8');
@@ -135,6 +140,12 @@ check(fsVerticalFontVh(7, 1.57) > 7, '短句字号上限宽松');
 check(Math.abs(fsVerticalFontVh(14, 1.57) * 14 * 1.57 - 78) < 1e-9, '长句字槽总高=预算');
 check(fsVerticalFontVh(20, 1.57) < fsVerticalFontVh(10, 1.57), '字越多字越小');
 check(fsVerticalFontVh(0, 1.57) > 0, '空行不除零');
+// 竖琴整列 fit：可用高像素预算含 extraEm，整列不超可用高，
+// 上下端不被顶栏/底栏裁（captain 纠正遮字是上下端被遮）。
+check(Math.abs(fsVerticalFontPx(10, 1.55, 620, 0.6) * (10 * 1.55 + 0.6) - 620) < 1e-9, '竖琴整列高=可用高不超');
+check(fsVerticalFontPx(20, 1.55, 620, 0.6) < fsVerticalFontPx(10, 1.55, 620, 0.6), '竖琴长句缩字');
+check(fsVerticalFontPx(10, 1.55, 400, 0.6) < fsVerticalFontPx(10, 1.55, 620, 0.6), '竖琴窗口矮缩字');
+check(fsVerticalFontPx(0, 1.55, 620) > 0, '竖琴空行不除零');
 
 // 律动关时同高占位（布局不跳）+ 开关按钮层级高于歌词层。
 check(/\.fs-spectrum-off\s*\{[^}]*visibility:\s*hidden/.test(css), '律动关占位隐藏保高');
@@ -185,21 +196,23 @@ const noCustom = { body: false, highlight: false };
 // 版式默认（captain 2026-12-15 定）：正文白色、高亮各版式
 // 定版色；浮生若梦白亮高亮。
 const expectedDefaults = {
-  ambience: ['#ffffff', '#2e7eff'], bigline: ['#ffffff', '#2e7eff'],
-  petals: ['#ffffff', '#ff2e7e'], vinyl: ['#ffffff', '#2e7eff'],
-  vertical: ['#ffffff', '#00a8ff'], karaoke: ['#ffffff', '#f5b95f'],
-  minimal: ['#ffffff', '#4dabf7'],
+  ambience: ['#ffffff', '#dfe7ec'], bigline: ['#ffffff', '#e8e4f5'],
+  petals: ['#ffffff', '#ff2e7e'], vinyl: ['#ffffff', '#7cc3e8'],
+  vertical: ['#ffffff', '#ffffff'], karaoke: ['#ffffff', '#f5b95f'],
+  minimal: ['#ffffff', '#eef1f6'],
   wordsea: ['#ffffff', '#efe9ff'], lightriver: ['#ffffff', '#39c6ff'],
   bubble: ['#ffffff', '#fff0d6'], tilt: ['#ffffff', '#7cc4ff'], tiltmirror: ['#ffffff', '#7cc4ff'], scatter: ['#ffffff', '#7cc4ff'],
   starletter: ['#ffffff', '#ffd98a'], rainpoem: ['#ffffff', '#8fd0ff'], fallflower: ['#ffffff', '#ff9ec4'],
   deepspace: ['#ffffff', '#8fb4ff'], starcluster: ['#ffffff', '#b39dff'], twilightrise: ['#ffffff', '#ffb08a'], tidedust: ['#ffffff', '#7fd8c8'],
-  neonblinds: ['#ffffff', '#ff5c96'], prism: ['#ffffff', '#7d83e8'], shadowduet: ['#ffffff', '#b39dff'],
+  neonblinds: ['#ffffff', '#fce0e8'], prism: ['#ffffff', '#7d83e8'], shadowduet: ['#ffffff', '#b39dff'],
 };
 for (const l of FS_LAYOUTS) {
   const d = fsDisplayColors(l.id, storedDef, noCustom);
   check(d.body === expectedDefaults[l.id][0], `${l.id} 未自定义正文版式定版色`);
   check(d.highlight === expectedDefaults[l.id][1], `${l.id} 未自定义已唱版式定版色`);
-  check(fsThemeAccent(l.id, storedDef, noCustom) === expectedDefaults[l.id][1], `${l.id} 主题色默认跟版式`);
+  // 竖琴字定版纯白，主题色保留冰蓝不连带变白；对影珍珠
+  // 虹彩只改歌词，主题色保留原双行蓝不连带变淡。
+  check(fsThemeAccent(l.id, storedDef, noCustom) === (l.id === 'vertical' ? '#00a8ff' : l.id === 'bigline' ? '#2e7eff' : l.id === 'minimal' ? '#4dabf7' : l.id === 'vinyl' ? '#2e7eff' : l.id === 'neonblinds' ? '#ecc0ce' : l.id === 'ambience' ? '#8fb4c4' : expectedDefaults[l.id][1]), `${l.id} 主题色默认跟版式`);
 }
 for (const l of FS_LAYOUTS) {
   const d = FS_LAYOUT_DEFAULT_COLORS[l.id];
@@ -208,17 +221,49 @@ for (const l of FS_LAYOUTS) {
 }
 const customHi = fsDisplayColors('petals', { color: '#ffffff', highlightColor: '#69db7c' }, { body: false, highlight: true });
 check(customHi.highlight === '#69db7c' && customHi.body === '#ffffff', '自定义高亮显示自定义、正文仍版式默认白色');
-const customWhiteBlue = fsDisplayColors('ambience', storedDef, { body: true, highlight: true });
+const customWhiteBlue = fsDisplayColors('petals', storedDef, { body: true, highlight: true });
 check(customWhiteBlue.body === '#ffffff' && customWhiteBlue.highlight === '#4da3ff',
   '全屏主动选白/蓝真生效不回定版');
+// 竖琴旧蓝迁移（captain 截图字仍蓝）：白字拍板前存的自选
+// 标记+旧蓝回定版白，主题保留冰蓝；其他自选色照常覆盖。
+for (const legacy of ['#4da3ff', '#00a8ff']) {
+  const d = fsDisplayColors('vertical', { color: '#ffffff', highlightColor: legacy }, { body: false, highlight: true });
+  check(d.highlight === '#ffffff', `竖琴旧蓝${legacy}存档回定版白`);
+  check(fsThemeAccent('vertical', { color: '#ffffff', highlightColor: legacy }, { body: false, highlight: true }) === '#00a8ff',
+    `竖琴旧蓝${legacy}主题保留冰蓝`);
+  check(!fsHighlightCustomEffective('vertical', { highlightColor: legacy }, { highlight: true }),
+    `竖琴旧蓝${legacy}不算真自选`);
+}
+check(fsDisplayColors('vertical', { color: '#ffffff', highlightColor: '#69db7c' }, { body: false, highlight: true }).highlight === '#69db7c',
+  '竖琴真自选色照常覆盖白字');
+// 665 雾里朦胧深邃：旧氛围蓝存档回深邃定版，真自选照常；
+// 雾花画布铺满、左封面收小、上下不裁、深邃渐变无阴影。
+for (const legacy of ['#2e7eff', '#4da3ff']) {
+  check(fsDisplayColors('ambience', { color: '#ffffff', highlightColor: legacy }, { body: false, highlight: true }).highlight === '#dfe7ec',
+    `雾里旧蓝${legacy}存档回深邃定版`);
+}
+check(fsDisplayColors('ambience', { color: '#ffffff', highlightColor: '#69db7c' }, { body: false, highlight: true }).highlight === '#69db7c',
+  '雾里真自选色照常覆盖');
+check(fsTsx.includes('MistFlowerCanvas') && fsTsx.includes('fs-body-mist') && fsTsx.includes('fs-cover-sm')
+  && fsTsx.includes('deepMist={layout'), '665 雾花画布+小封面列+深邃字接线');
+check(fsTsx.includes("'linear-gradient(180deg,#fcfaf8 0%,#e8ecf0 48%,#b0c0cc 100%)'"), '665 深邃渐变原画');
+check(css.includes('.fs-body-mist') && css.includes('padding: 84px 40px 96px') && css.includes('.fs-lyrics-mist { padding: 8vh 8px 34vh; }')
+  && css.includes('.fs-lyrics-mist .lyric-line { font-weight: 600; text-shadow: none;'), '665 上下安全边距不裁无阴影');
 check(fsTsx.includes('colorCustom: false') && fsTsx.includes('highlightCustom: false'),
   '全屏版式默认清自定义标记回版式定版');
 check(fsTsx.includes('fsDisplayColors(layout'), '全屏圆点走版式定版色显示');
 check(fsTsx.includes('版式默认'), '全屏色板有版式默认色块回定版');
-// 640 字质感（captain 批准预览）：当前字冰蓝柔光无黑阴影，
-// 取代旧无光晕定版；卡拉OK仍无光晕。
-check(/\.fs-vchar\.current\s*\{[^}]*scale\(1\.09\)[^}]*text-shadow:\s*0 0 14px rgba\(190,215,255,\.45\), 0 0 34px rgba\(150,190,255,\.18\)/.test(css), '640 当前字放大1.09冰蓝柔光');
-check(!/\.fs-vchar\.current\s*\{[^}]*rgba\(0,0,0/.test(css), '640 当前字无黑阴影');
+// 640 字质感：当前字放大 1.09；captain 不要阴影。
+// 644B 渐变柔光无阴影：字身渐变填充流动+.4px描边光泽，
+// 不用 text-shadow；默认白→冰蓝原画，自选/合唱色跟着变。
+check(/\.fs-vchar\.current\s*\{[^}]*scale\(1\.09\)[^}]*text-shadow:\s*none/.test(css), '竖琴当前字放大1.09无阴影');
+check(!/\.fs-vchar\.current[^{]*\{[^}]*text-shadow:\s*0/.test(css), '竖琴当前字无text-shadow柔光');
+check(/\.fs-vchar\.current \.fs-vchar-top\s*\{[^}]*background-size:\s*220% 220%[^}]*background-clip:\s*text[^}]*-webkit-text-stroke:\s*\.4px rgba\(255,255,255,\.55\)[^}]*animation:\s*fs-vgloss 2\.6s ease-in-out infinite/.test(css)
+  && css.includes('@keyframes fs-vgloss'), '644B 渐变柔光流动+.4px笔画光泽');
+check(fsTsx.includes("'linear-gradient(160deg,#ffffff 18%,#eaf6ff 42%,#a9d4ff 68%,#ffffff 92%)'")
+  && fsTsx.includes('`linear-gradient(160deg,#ffffff 18%,${fill} 55%,#ffffff 92%)`')
+  && fsTsx.includes("color: vGrad ? 'transparent' : fill"),
+  '644B 默认白→冰蓝原画、自选色渐变跟着变');
 check(/\.fs-vcol\.lead\s*\{[^}]*font-weight:\s*600/.test(css), '640 原文字重600');
 check(css.includes('.fs-vertical.fs-v640-font .fs-vcol.lead') && css.includes('"KaiTi", "STKaiti", "Kaiti SC"'), '640 原文楷体（默认字体时）');
 check(css.includes('.fs-vertical.fs-v640-font .fs-vcol.translation') && css.includes('"Songti SC", "STSong", "SimSun"'), '640 译文下一句宋体（默认字体时）');
@@ -226,14 +271,73 @@ check(fsTsx.includes("p.fullscreenLyricStyle.font === 'dengxian'"), '640 自选�
 check(/\.fs-vcol\.translation\s*\{[^}]*font-weight:\s*400[^}]*gap:\s*\.52em/.test(css), '640 译文宋体字距.52em');
 check(/\.fs-vcol\.next\s*\{[^}]*font-weight:\s*400[^}]*opacity:\s*\.40[^}]*gap:\s*calc\(\.55em/.test(css), '640 下一句字距.55em四成浓度');
 check(/\.fs-vchar\.todo\s*\{[^}]*opacity:\s*\.34/.test(css), '640 未唱三成浓度');
-check(/\.fs-vchar\.sung\s*\{[^}]*opacity:\s*\.94/.test(css), '640 已唱近白.94浓度');
-check(/\.fs-vchar\s*\{[^}]*color \.55s ease, opacity \.55s ease, text-shadow \.55s ease/.test(css), '640 明暗.55s平滑过渡');
+check(/\.fs-vchar\.sung\s*\{[^}]*opacity:\s*\.94/.test(css), '640 已唱.94浓度');
+check(/\.fs-vchar\s*\{[^}]*color \.55s ease, opacity \.55s ease/.test(css), '640 明暗.55s平滑过渡');
 check(/\.fs-vtrans-char\s*\{[^}]*opacity:\s*\.42/.test(css) && /\.fs-vtrans-char\.on\s*\{[^}]*opacity:\s*\.92/.test(css), '640 译文未唱四成唱到提亮');
 check(fsTsx.includes("fs-vtrans-char${tMs >= start ? ' on' : ''}"), '640 译文层次与原文同步');
-check(fsTsx.includes("fsCustomColors(p.fullscreenLyricStyle).highlight ? palette.accent : '#ffffff'"), '640 已唱当前默认纯白、自定义高亮保留');
+check(fsTsx.includes('const vFill = palette.accent;')
+  && !fsTsx.includes("highlight ? palette.accent : '#ffffff'"),
+  '竖琴填充默认定版纯白、自选才覆盖（captain拍板字要白）');
+check(fsTsx.includes('const fill = duetColorOf(activeIdx, activeLine) ?? vFill;')
+  && fsTsx.includes('className="fs-vbadge" style={{ color: fill }}'),
+  '竖琴月亮角标随高亮色（默认白、自选跟着变）');
+check(fsDisplayColors('vertical', storedDef, noCustom).highlight === '#ffffff'
+  && fsDisplayColors('vertical', { color: '#ffffff', highlightColor: '#69db7c' }, { body: false, highlight: true }).highlight === '#69db7c',
+  '竖琴高亮默认白自选覆盖');
+check(/\.fs-vbadge\s*\{[^}]*right:\s*-\.66em[^}]*top:\s*-\.5em[^}]*width:\s*\.36em[^}]*height:\s*\.36em/.test(css),
+  '竖琴角标缩外移不遮当前字');
 check(!css.includes('drop-shadow(0 0 6px currentColor)'), '竖排角标无 drop-shadow 光晕');
 check(!fsTsx.includes('textShadow:'), '卡拉OK内联无 textShadow 光晕');
 check(!css.includes('.fs-kchar'), '旧卡拉OK逐字跳动样式已删');
+// 648A 对影珍珠白虹彩：楷体600、歌手/下一句宋体、未唱
+// 三成六、已唱/当前165deg珍珠渐变原画、.55s平滑、无阴影；
+// 自选/合唱高亮走同构渐变，结构四处不变。
+check(/\.fs-bigline-current\s*\{[^}]*font-weight:\s*600[^}]*letter-spacing:\s*calc\(var\(--fs-letter-spacing, 0em\) \+ \.03em\)[^}]*text-shadow:\s*none/.test(css), '648A 对影当前句楷体字重600无阴影');
+check(css.includes('.fs-bigline.fs-bigline-648-font .fs-bigline-current') && css.includes('"KaiTi", "STKaiti", "Kaiti SC"'), '648A 当前句楷体（默认字体时）');
+check(css.includes('.fs-bigline.fs-bigline-648-font .fs-bigline-artist') && css.includes('.fs-bigline.fs-bigline-648-font .fs-bigline-next') && css.includes('"Songti SC", "STSong", "SimSun"'), '648A 歌手下一句宋体（默认字体时）');
+check(fsTsx.includes("const big648Font = p.fullscreenLyricStyle.font === 'dengxian'"), '648A 自选字体不覆盖楷宋');
+check(fsTsx.includes("'linear-gradient(165deg,#ffffff,#e8e4f5 35%,#cfe4f2 65%,#f5e6ee)'")
+  && fsTsx.includes("'linear-gradient(165deg,#ffffff,#f2ecff 35%,#d6ecff 65%,#ffeef6)'"),
+  '648A 已唱当前珍珠渐变原画');
+check(fsTsx.includes('const unsungPct = plainWhite ? 30 : iceBlue ? 38 : deepMist ? 42 : 36;')
+  && fsTsx.includes('gradientOf(palette.accent, tMs >= w.start && tMs < w.end)'),
+  '648A 未唱三成六、当前词提亮渐变');
+check(fsTsx.includes('color-mix(in srgb, ${accent} 55%, #ffffff)')
+  && fsTsx.includes('active pearl palette={paletteFor(activeIdx, activeLine)}'),
+  '648A 自选合唱色同构渐变跟着变');
+check(/\.fs-bigline-current\.fs-pearl-line \.fs-smooth-base\s*\{[^}]*opacity:\s*1[^}]*transition:\s*color \.55s ease/.test(css)
+  && css.includes('transition: color .55s ease, background-position .55s ease'), '648A 明暗.55s平滑');
+check(fsTsx.includes('fs-bigline-artist') && fsTsx.includes('fs-bigline-current') && fsTsx.includes('fs-bigline-next') && fsTsx.includes('fs-bigline-foot'), '648A 结构歌手行当前大字下一句左下封面不变');
+// 650A 素心白字光泽：楷体600、白字172deg渐变原画、未唱三成、
+// 上下句层次、.55s平滑、无阴影；自选/合唱同构渐变，结构不变。
+check(/\.fs-lyrics-minimal \.lyric-line\s*\{[^}]*font-weight:\s*600[^}]*letter-spacing:\s*calc\(\.06em \+ var\(--fs-letter-spacing, 0em\)\)[^}]*text-shadow:\s*none[^}]*transition:\s*opacity \.55s ease, color \.55s ease/.test(css), '650A 素心字重600字距.06无阴影明暗平滑');
+check(css.includes('.fs-lyrics-minimal.fs-minimal-650-font .lyric-line') && css.includes('.fs-minimal-head.fs-minimal-650-font'), '650A 楷体（默认字体时）');
+check(fsTsx.includes("const minimal650Font = layout === 'minimal' && p.fullscreenLyricStyle.font === 'dengxian'"), '650A 自选字体不覆盖楷体');
+check(fsTsx.includes("'linear-gradient(172deg,#ffffff 0%,#eef1f6 38%,#c7d0dd 62%,#f7f9fc 100%)'")
+  && fsTsx.includes("'linear-gradient(172deg,#ffffff 0%,#ffffff 34%,#dbe3ee 58%,#ffffff 100%)'"),
+  '650A 已唱当前白字光泽渐变原画');
+check(fsTsx.includes('plainWhite={layout === \'minimal\' && isActive}')
+  && fsTsx.includes('color-mix(in srgb, ${accent} 45%, #ffffff)'),
+  '650A 自选合唱色同构渐变跟着变');
+check(fsTsx.includes('i < activeIdx ? Math.max(0.26, 0.34') && fsTsx.includes('dist === 1 ? 0.58'), '650A 上句三成四下句五成八层次');
+check(fsTsx.includes('fs-minimal-head') && fsTsx.includes("lyricsColumn('fs-lyrics-minimal')"), '650A 结构歌手行上下句居中列不变');
+// 649D 岁月冰蓝：只是字体颜色，楷体600、165deg冰蓝渐变原画、
+// 未唱三成八、非当前句五成五、.55s平滑、无阴影；自选/合唱
+// 同构渐变，背景/黑胶/结构/主题色不动。
+check(/\.fs-lyrics-vinyl \.lyric-line\s*\{[^}]*font-weight:\s*600[^}]*text-shadow:\s*none[^}]*transition:\s*opacity \.55s ease, color \.55s ease/.test(css)
+  && /\.fs-lyrics-vinyl \.lyric-line\.active\s*\{[^}]*font-weight:\s*600/.test(css), '649D 岁月字重600无阴影明暗平滑');
+check(css.includes('.fs-lyrics-vinyl.fs-vinyl-649-font .lyric-line') && css.includes('"KaiTi", "STKaiti", "Kaiti SC"'), '649D 楷体（默认字体时）');
+check(fsTsx.includes("const vinyl649Font = layout === 'vinyl' && p.fullscreenLyricStyle.font === 'dengxian'"), '649D 自选字体不覆盖楷体');
+check(fsTsx.includes("'linear-gradient(165deg,#bfe6f7,#7cc3e8 55%,#4a96c9)'")
+  && fsTsx.includes("'linear-gradient(165deg,#eef9ff,#a8dcf7 55%,#5faedb)'"),
+  '649D 已唱当前冰蓝渐变原画');
+check(fsTsx.includes("'rgba(220,242,255,.38)'") && fsTsx.includes("'rgba(220,242,255,.55)'"),
+  '649D 未唱三成八非当前句五成五原画');
+check(fsTsx.includes("iceBlue={layout === 'vinyl' && isActive}")
+  && fsTsx.includes('color-mix(in srgb, ${accent} 45%, #ffffff)'),
+  '649D 自选合唱色同构渐变跟着变');
+check(fsTsx.includes("lyricsColumn('fs-lyrics-vinyl')") && fsTsx.includes('fs-vinyl-wrap') && fsTsx.includes('fs-tonearm'),
+  '649D 黑胶唱臂结构不变只换字体颜色');
 
 
 // 随机播放/字距/精致暂停钮（captain 三项）：全屏控制区有随机
@@ -258,6 +362,13 @@ check(fsTsx.includes("'--fs-letter-spacing'"), '全屏注入字距变量');
 check((css.match(/var\(--fs-letter-spacing/g) || []).length >= 8, '七版式字距变量多处生效（横排/竖排/卡拉OK/极简）');
 check(/\.fs-vcol\s*\{[^}]*gap:\s*calc\(\.40em \+ var\(--fs-letter-spacing/.test(css), '640 原文字距.40em随字距设置');
 check(fsTsx.includes('1.55 + spacingEm'), '竖排长句字号预算含640字距不裁切');
+check(fsTsx.includes('fsVerticalFontPx(mainCount') && fsTsx.includes('fsH - 84 - 150 - fsH * 0.05 - 16')
+  && fsTsx.includes('window.visualViewport?.height')
+  && fsTsx.includes('Math.abs(p.fullscreenLyricOffset.y) * 2'),
+  '竖琴整列扣顶栏底栏安全边距与偏移不裁上下端');
+check(fsTsx.includes('1.7 + spacingEm'), '竖琴下一句字槽按真实1.70+字距不少算');
+check(/\.fs-vertical\s*\{[^}]*max-height:\s*100%[^}]*box-sizing:\s*border-box/.test(css)
+  && /\.fs-vcol\s*\{[^}]*max-height:\s*100%/.test(css), '竖琴列高封顶容器');
 check(fsTsx.includes('PlayPauseButton') && pbTsx.includes('PlayPauseButton'), '全屏与播放条共用精致播放暂停按钮');
 check(ppTsx.includes('icon-play') && ppTsx.includes('icon-pause'), '播放暂停双图标平滑切换');
 check(/\.play-btn\s*\{[^}]*linear-gradient/.test(css) && css.includes('var(--fs-accent'), '播放钮渐变+主题色光晕');
@@ -645,3 +756,13 @@ check(fsNewLayoutFontPx(2) > fsNewLayoutFontPx(8) && fsNewLayoutFontPx(8) > fsNe
 
 const enCells = fsCharCells({ start: 0, end: 2000, text: 'love you', words: [{ start: 0, end: 2000, text: 'love you' }] });
 check(enCells.length === 2 && enCells[0].ch === 'love' && enCells[1].ch === 'you', '新版式英文按单词不拆字母');
+
+// 自选高亮跟随四版（captain 2026-12-16 修）：源码断言
+// 默认定版色判等、自选走 palette.accent。
+const starSrc = readFileSync(new URL('../src/components/newlayouts/StarLetter.tsx', import.meta.url), 'utf8');
+const fallSrc = readFileSync(new URL('../src/components/newlayouts/FallFlower.tsx', import.meta.url), 'utf8');
+const trioSrc = readFileSync(new URL('../src/components/newlayouts/TrioLayouts.tsx', import.meta.url), 'utf8');
+check(starSrc.includes("'#ffd98a'") && starSrc.includes('customAccent ?? [255, 252, 245]'), '星轨自选高亮跟随、默认暖白不变');
+check(fallSrc.includes("'#ff9ec4'") && fallSrc.includes('customAccent'), '落花自选高亮跟随');
+check(trioSrc.includes("'#7d83e8'") && trioSrc.includes('spectrum'), '七色自选高亮跟随');
+check(trioSrc.includes("'#b39dff'") && trioSrc.includes('mixA'), '影随自选高亮跟随');

@@ -486,13 +486,39 @@ a { color: #8ab4ff; }
 .fs-meta.sm h1 { font-size: 16px; }
 .fs-meta.sm p { font-size: 12px; margin-top: 2px; }
 .fs-bigline { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; padding: 72px 64px 88px; text-align: center; min-height: 0; box-sizing: border-box; }
-.fs-bigline-artist { opacity: .88; font-weight: 600; font-size: 14px; letter-spacing: .18em; margin: 0; }
-.fs-bigline-current { font-size: calc(clamp(38px, 6vw, 68px) * var(--fs-font-scale, 1)); font-weight: 700; line-height: 1.35; cursor: pointer; letter-spacing: var(--fs-letter-spacing, 0em); }
+/* 648A 对影珍珠白虹彩（captain 定）：当前句楷体 600、
+   歌手/下一句宋体（只在全屏字体为默认等线时套，自选不覆盖），
+   未唱三成六、已唱/当前珍珠渐变逐词填充，明暗 .55s 平滑，
+   无阴影。结构歌手行+当前大字+下一句+左下封面不变。 */
+.fs-bigline.fs-bigline-648-font .fs-bigline-current { font-family: "KaiTi", "STKaiti", "Kaiti SC", "Songti SC", serif; }
+.fs-bigline.fs-bigline-648-font .fs-bigline-artist, .fs-bigline.fs-bigline-648-font .fs-bigline-next, .fs-bigline.fs-bigline-648-font .fs-bigline-foot p { font-family: "Songti SC", "STSong", "SimSun", serif; }
+.fs-bigline-artist { font-weight: 600; font-size: 14px; letter-spacing: .14em; line-height: 1.6; margin: 0; }
+.fs-bigline-current { font-size: calc(clamp(38px, 6vw, 68px) * var(--fs-font-scale, 1)); font-weight: 600; line-height: 1.35; cursor: pointer; letter-spacing: calc(var(--fs-letter-spacing, 0em) + .03em); text-shadow: none; }
 /* 居中补偿：letter-spacing 末字后多一段，内层右移半个字距回正 */
-.fs-bigline .fs-smooth-inner { margin-left: calc(var(--fs-letter-spacing, 0em) / 2); }
+.fs-bigline .fs-smooth-inner { margin-left: calc((var(--fs-letter-spacing, 0em) + .03em) / 2); }
+.fs-bigline-current.fs-pearl-line .fs-smooth-base { opacity: 1; transition: color .55s ease; }
+.fs-bigline-current.fs-pearl-line .fs-smooth-top > span, .fs-bigline-current.fs-pearl-line .fs-anim-char { transition: color .55s ease, background-position .55s ease; }
 .fs-bigline-current .lyric-sub { font-size: calc(var(--fs-translation-size, 16px) * 1.25); }
-.fs-bigline-next { font-size: calc(clamp(18px, 2.4vw, 26px) * var(--fs-font-scale, 1)); font-weight: 600; color: var(--fs-body, #4da3ff); cursor: pointer; letter-spacing: var(--fs-letter-spacing, 0em); text-indent: calc(var(--fs-letter-spacing, 0em) / 2); }
+.fs-bigline-next { font-size: calc(clamp(18px, 2.4vw, 26px) * var(--fs-font-scale, 1)); font-weight: 600; line-height: 1.6; color: var(--fs-body, #4da3ff); cursor: pointer; letter-spacing: calc(var(--fs-letter-spacing, 0em) + .08em); text-indent: calc((var(--fs-letter-spacing, 0em) + .08em) / 2); }
 .fs-bigline-foot { position: absolute; left: 40px; bottom: 84px; display: flex; align-items: center; gap: 12px; text-align: left; }
+.fs-bigline-foot h1 { letter-spacing: .08em; }
+/* 649D 岁月留声冰蓝（captain 定）：只是字体颜色，楷体 600
+   （默认等线时套，自选字体不覆盖）、明暗 .55s 平滑、无阴影；
+   背景/黑胶/唱臂/结构/字号全不动。 */
+.fs-lyrics-vinyl.fs-vinyl-649-font .lyric-line { font-family: "KaiTi", "STKaiti", "Kaiti SC", "Songti SC", serif; }
+.fs-lyrics-vinyl .lyric-line { font-weight: 600; text-shadow: none; transition: opacity .55s ease, color .55s ease; }
+.fs-lyrics-vinyl .lyric-line.active { font-weight: 600; }
+.fs-lyrics-vinyl .lyric-line.fs-iceblue-line .fs-smooth-base { opacity: 1; transition: color .55s ease; }
+.fs-lyrics-vinyl .lyric-line.fs-iceblue-line .fs-smooth-top > span, .fs-lyrics-vinyl .lyric-line.fs-iceblue-line .fs-anim-char { transition: color .55s ease, background-position .55s ease; }
+/* 665 雾里看花朦胧深邃（captain 定换）：左封面列收小、
+   歌词列上下安全边距不裁、楷体600深邃渐变无阴影。 */
+.fs-body-mist { grid-template-columns: minmax(180px, 260px) minmax(0, 1fr) minmax(180px, 260px); padding: 84px 40px 96px; position: relative; z-index: 2; }
+.fs-cover-sm { max-width: 260px; }
+.fs-lyrics-mist { padding: 8vh 8px 34vh; }
+.fs-lyrics-mist.fs-mist-665-font .lyric-line { font-family: "KaiTi", "STKaiti", "Kaiti SC", "Songti SC", serif; }
+.fs-lyrics-mist .lyric-line { font-weight: 600; text-shadow: none; transition: opacity .55s ease, color .55s ease; }
+.fs-lyrics-mist .lyric-line.active { font-weight: 600; }
+.fs-lyrics-mist .lyric-line.fs-deepmist-line .fs-smooth-base { opacity: 1; transition: color .55s ease; }
 .fs-vinyl-col { align-items: flex-start; }
 .fs-vinyl-wrap { position: relative; width: min(340px, 100%); aspect-ratio: 1; }
 .fs-vinyl {
@@ -523,7 +549,7 @@ a { color: #8ab4ff; }
 .fs-vertical {
   position: relative; display: flex; flex-direction: row;
   justify-content: center; align-items: center; gap: 56px;
-  padding: 2vh 0 3vh; min-height: 0; overflow: hidden;
+  padding: 2vh 0 3vh; min-height: 0; max-height: 100%; box-sizing: border-box; overflow: hidden;
   background: transparent; scrollbar-width: none;
 }
 .fs-vertical::-webkit-scrollbar { display: none; }
@@ -532,7 +558,7 @@ a { color: #8ab4ff; }
    （overflow-y:auto+深底+padding），竖列曾被渲染成黑底
    双滚动条滚动框（captain 截图实证），与 64 渲染图严重不符。 */
 .fs-vcol {
-  position: relative; display: flex; flex-direction: column; align-items: center; gap: calc(.40em + var(--fs-letter-spacing, 0em));
+  position: relative; display: flex; flex-direction: column; align-items: center; max-height: 100%; gap: calc(.40em + var(--fs-letter-spacing, 0em));
   background: transparent; overflow: visible; scrollbar-width: none;
 }
 .fs-vcol::-webkit-scrollbar { display: none; }
@@ -555,17 +581,28 @@ a { color: #8ab4ff; }
   background: linear-gradient(to bottom, transparent, rgba(165,216,255,.38) 22%, rgba(165,216,255,.38) 78%, transparent);
   pointer-events: none;
 }
-/* 640 明暗：未唱三成、已唱近白（.94）、当前纯白，
-   .55s 平滑过渡不跳变；当前字放大 1.09 + 冰蓝柔光，
-   无黑阴影（captain 批准 640，取代旧无光晕定版）。 */
-.fs-vchar { position: relative; line-height: 1.15; color: var(--fs-body, #4da3ff); transition: transform .45s cubic-bezier(.22,1,.36,1), color .55s ease, opacity .55s ease, text-shadow .55s ease; }
+/* 640 明暗：未唱三成、已唱 .94、当前全亮（色走定版/自选），
+   .55s 平滑过渡不跳变；当前字放大 1.09，无阴影。
+   644B 渐变柔光：当前字顶层字身渐变填充（TSX 按高亮色
+   给 backgroundImage，默认白→冰蓝原画）缓慢流动 + .4px
+   笔画描边光泽，不用 text-shadow，边缘锐利不发糊。 */
+.fs-vchar { position: relative; line-height: 1.15; color: var(--fs-body, #4da3ff); transition: transform .45s cubic-bezier(.22,1,.36,1), color .55s ease, opacity .55s ease; }
 .fs-vchar.todo { opacity: .34; }
 .fs-vchar.sung { opacity: .94; }
-.fs-vchar.current { transform: scale(1.09); opacity: 1; text-shadow: 0 0 14px rgba(190,215,255,.45), 0 0 34px rgba(150,190,255,.18); }
+.fs-vchar.current { transform: scale(1.09); opacity: 1; text-shadow: none; }
+.fs-vchar.current .fs-vchar-top {
+  background-size: 220% 220%;
+  -webkit-background-clip: text; background-clip: text;
+  -webkit-text-stroke: .4px rgba(255,255,255,.55);
+  animation: fs-vgloss 2.6s ease-in-out infinite;
+}
+@keyframes fs-vgloss { 0%, 100% { background-position: 18% 18%; } 50% { background-position: 82% 82%; } }
 /* 竖排平滑填充顶层：同字叠放纵向 clip 羽化，父层放大时对齐 */
 .fs-vchar-top { position: absolute; inset: 0; pointer-events: none; }
+/* 角标缩到 .36em 并外移：左缘离字盒 .30em、底缘在字顶上方，
+   呼吸放大也不压当前字笔画（captain 截图月亮遮「的」）。 */
 .fs-vbadge {
-  position: absolute; right: -.58em; top: -.4em; width: .46em; height: .46em;
+  position: absolute; right: -.66em; top: -.5em; width: .36em; height: .36em;
   pointer-events: none; /* 角标也不要阴影光晕 */
   animation: fs-badge-breathe 1.6s ease-in-out infinite;
 }
@@ -657,7 +694,8 @@ a { color: #8ab4ff; }
 .fs-bubble-unit { display: inline-block; max-width: 100%; overflow-wrap: anywhere; word-break: break-word; }
 .fs-bubble-time { flex-shrink: 0; font-size: 14px; color: rgba(255,255,255,.62); padding-bottom: 6px; font-variant-numeric: tabular-nums; }
 .fs-bubble-text .lyric-sub { font-size: calc(var(--fs-translation-size, 16px) * 1.125); color: rgba(255,255,255,.78); font-weight: 600; }
-.fs-minimal-head { text-align: center; opacity: .85; font-weight: 600; font-size: 13px; letter-spacing: .22em; margin: 68px 0 0; }
+.fs-minimal-head { text-align: center; opacity: .85; font-weight: 600; font-size: 13px; letter-spacing: .18em; line-height: 1.6; margin: 68px 0 0; text-shadow: none; }
+.fs-minimal-head.fs-minimal-650-font { font-family: "KaiTi", "STKaiti", "Kaiti SC", "Songti SC", serif; }
 
 /* 262 侧倾时光：左唱片、右歌词 3D 透视内嵌（右端透视
    收），一句一列当前句最大最亮。captain 实测歌词不水平
@@ -753,10 +791,16 @@ a { color: #8ab4ff; }
 .fs-scatter .fs-smooth-inner { margin-left: calc(var(--fs-letter-spacing, 0em) / 2); }
 .fs-scatter-text .lyric-sub { font-size: calc(var(--fs-translation-size, 16px) * 1.125); }
 
+/* 650A 素心白字光泽（captain 定）：楷体 600（默认等线时套，
+   自选字体不覆盖）、白字渐变光泽、明暗 .55s 平滑、无阴影；
+   结构歌手行+上下句居中列+当前大字不变。 */
 .fs-lyrics-minimal { flex: 1; min-height: 0; text-align: center; padding-left: 12vw; padding-right: 12vw; }
-.fs-lyrics-minimal .lyric-line { font-weight: 550; letter-spacing: calc(.14em + var(--fs-letter-spacing, 0em)); font-size: calc(26px * var(--fs-font-scale, 1)); }
-.fs-lyrics-minimal .fs-smooth-inner { margin-left: calc((.14em + var(--fs-letter-spacing, 0em)) / 2); }
-.fs-lyrics-minimal .lyric-line.active { font-weight: 650; font-size: calc(32px * var(--fs-font-scale, 1)); }
+.fs-lyrics-minimal.fs-minimal-650-font .lyric-line { font-family: "KaiTi", "STKaiti", "Kaiti SC", "Songti SC", serif; }
+.fs-lyrics-minimal .lyric-line { font-weight: 600; letter-spacing: calc(.06em + var(--fs-letter-spacing, 0em)); font-size: calc(26px * var(--fs-font-scale, 1)); line-height: 1.5; text-shadow: none; transition: opacity .55s ease, color .55s ease; }
+.fs-lyrics-minimal .fs-smooth-inner { margin-left: calc((.06em + var(--fs-letter-spacing, 0em)) / 2); }
+.fs-lyrics-minimal .lyric-line.active { font-weight: 600; font-size: calc(32px * var(--fs-font-scale, 1)); line-height: 1.35; }
+.fs-lyrics-minimal .lyric-line.fs-plainwhite-line .fs-smooth-base { opacity: 1; transition: color .55s ease; }
+.fs-lyrics-minimal .lyric-line.fs-plainwhite-line .fs-smooth-top > span, .fs-lyrics-minimal .lyric-line.fs-plainwhite-line .fs-anim-char { transition: color .55s ease, background-position .55s ease; }
 .fs-lyrics-minimal .lyric-line:hover { background: none; }
 .fs-spectrum-toggle {
   position: absolute; right: 22px; bottom: 14px; z-index: 70; pointer-events: auto;
@@ -2106,13 +2150,9 @@ a { color: #8ab4ff; }
 @media (max-width: 1100px) { .fs-quality-top .dd-trig { font-size: 11px; padding: 3px 8px; } }
 @media (max-width: 900px) { .fs-quality-top .dd-trig { font-size: 10.5px; padding: 3px 7px; } }
 
-/* 窗棂流光 610 / 七色归一 611 / 影随声至 608（captain 定留） */
-@keyframes fs-neon-drift { from { transform: translate3d(-11px,-4px,0); } to { transform: translate3d(11px,4px,0); } }
-@keyframes fs-neon-weave { from { transform: translate3d(-10px,6px,0); } to { transform: translate3d(10px,-6px,0); } }
-.fs-neon-bands { animation: fs-neon-drift 18s ease-in-out infinite alternate; will-change: transform; }
-.fs-neon-weave { animation: fs-neon-weave 26s ease-in-out infinite alternate; will-change: transform; }
+/* 窗棂流光 659 雨后玻璃 / 七色归一 611 / 影随声至 608 */
 @keyframes fs-trio-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
 .fs-trio-line-in { animation: fs-trio-in .55s ease both; }
 @media (prefers-reduced-motion: reduce) {
-  .fs-neon-bands, .fs-neon-weave, .fs-trio-line-in { animation: none; }
+  .fs-trio-line-in { animation: none; }
 }

@@ -55,6 +55,16 @@ const VERSE_STYLE: {
   { wmPos: { x: 0.0, y: 0.0, size: 0.68, baseRot: 0 }, accent: [236, 206, 162], muted: [152, 138, 158] },
 ];
 
+// 自选高亮跟随（captain 2026-12-16 修）：accent 非定版
+// 星金 #ffd98a 时四幕统一用自选色，唱到字 muted→自选色；
+// 默认时四幕轮换原画不变。
+function hexRgb(hex: string): RGB | null {
+  const m = /^#([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) return null;
+  const n = parseInt(m[1], 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
 function lerpRgb(c1: RGB, c2: RGB, t: number): RGB {
   return [
     Math.round(Ease.lerp(c1[0], c2[0], t)),
@@ -216,7 +226,9 @@ export default function StarLetter(props: {
       const blend = Ease.inOutSine(Ease.clamp((localT - 0.65) / 0.35));
       const palA = VERSE_STYLE[activeIdx];
       const palB = VERSE_STYLE[(activeIdx + 1) % 4];
-      const accent = lerpRgb(palA.accent, palB.accent, blend);
+      const customAccent = p.palette.accent.toLowerCase() === '#ffd98a'
+        ? null : hexRgb(p.palette.accent);
+      const accent = customAccent ?? lerpRgb(palA.accent, palB.accent, blend);
       const muted = lerpRgb(palA.muted, palB.muted, blend);
       const accentCss = (a: number) => `rgba(${accent[0]}, ${accent[1]}, ${accent[2]}, ${a})`;
 
@@ -446,9 +458,10 @@ export default function StarLetter(props: {
           if (slotIdx === 2 && p.nextColor) {
             el.style.color = p.nextColor;
           } else {
-            const r = Math.round(Ease.lerp(muted[0], 255, activePulse));
-            const g = Math.round(Ease.lerp(muted[1], 252, activePulse));
-            const b = Math.round(Ease.lerp(muted[2], 245, activePulse));
+            const sungRgb: RGB = customAccent ?? [255, 252, 245];
+            const r = Math.round(Ease.lerp(muted[0], sungRgb[0], activePulse));
+            const g = Math.round(Ease.lerp(muted[1], sungRgb[1], activePulse));
+            const b = Math.round(Ease.lerp(muted[2], sungRgb[2], activePulse));
             el.style.color = `rgb(${r}, ${g}, ${b})`;
           }
           if (activePulse > 0.5) {

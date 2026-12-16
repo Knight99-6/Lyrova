@@ -37,14 +37,18 @@ export default function LayoutPreview({ layout }: { layout: FsLayout }) {
     : layout === 'starcluster' ? '#0d1024'
     : layout === 'twilightrise' ? '#1a1020'
     : layout === 'tidedust' ? '#08141c'
-    : layout === 'neonblinds' ? '#0c1022'
+    : layout === 'ambience' ? '#182228'
+    : layout === 'neonblinds' ? '#2c3a48'
     : layout === 'prism' ? '#0a0b16'
     : layout === 'shadowduet' ? '#0e1024'
     : 'rgba(10,12,24,0.85)';
   switch (layout) {
-    case 'ambience': // 左封面方块 + 右三行歌词
+    case 'ambience': // 665 朦胧深邃：雾团+花影+小封面+右歌词
       inner = (<>
-        <rect x="6" y="10" width="22" height="22" rx="3" fill={faint} />
+        <ellipse cx="30" cy="38" rx="34" ry="10" fill="#b8c8d0" opacity="0.18" />
+        <ellipse cx="74" cy="14" rx="30" ry="9" fill="#c8d4dc" opacity="0.15" />
+        <circle cx="82" cy="30" r="6" fill="#dcc8ce" opacity="0.35" />
+        <rect x="6" y="12" width="18" height="18" rx="3" fill={faint} />
         <Chars pts={row(16, 5, 40)} body={body} accent={accent} size={8} />
         <Chars pts={row(26, 5, 40)} body={body} accent={accent} size={8} />
         <Chars pts={row(36, 4, 40)} body={body} accent={accent} size={8} />
@@ -256,10 +260,13 @@ export default function LayoutPreview({ layout }: { layout: FsLayout }) {
         ))}
       </>);
       break;
-    case 'neonblinds': // 窗棂流光：粉青金斜切光带+字拖同色叠影
+    case 'neonblinds': // 窗棂流光：雨后玻璃水珠雨痕+粉白字
       inner = (<>
-        {['#ff5c96', '#48d6ff', '#ffc45c', '#ff5c96', '#48d6ff'].map((c, i) => (
-          <rect key={i} x={-10 + i * 24} y="-8" width="11" height="62" fill={c} opacity="0.22" transform="rotate(22 48 23)" />
+        {[[14, 8], [30, 30], [52, 12], [68, 34], [84, 16], [42, 38], [76, 6]].map(([x, y], i) => (
+          <ellipse key={i} cx={x} cy={y} rx="1.6" ry="2.2" fill="#c4d6e6" opacity="0.5" />
+        ))}
+        {[[22, 4], [60, 2], [88, 10]].map(([x, y], i) => (
+          <line key={`r${i}`} x1={x} y1={y} x2={x - 1} y2={y + 14} stroke="#121b25" strokeWidth="1.6" opacity="0.35" strokeLinecap="round" />
         ))}
         <Chars pts={row(27, 6, 20, 11)} body={body} accent={accent} size={10} />
       </>);

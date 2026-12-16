@@ -58,7 +58,7 @@ check(nd.layout === 'minimal' && nd.decor.length === 0 && nd.opacity === cfg.opa
 // 桌面样式本身不换（cfg 为冰晶凝霜，高亮冰蓝）。
 const pinkGlobal = normalizeSongMemory({ ...cfg, fsColor: '#ff6b9d', fsHighlightColor: '#ff2e7e', fsColorCustom: true, fsHighlightCustom: true, dlColor: '#ff6b9d', dlHighlightColor: '#ff2e7e', dlColorCustom: true, dlHighlightCustom: true });
 const ndPink = withDefaultLayoutDecor(pinkGlobal);
-check(ndPink.fsColor === '#ffffff' && ndPink.fsHighlightColor === '#4dabf7'
+check(ndPink.fsColor === '#ffffff' && ndPink.fsHighlightColor === '#eef1f6'
   && !ndPink.fsColorCustom && !ndPink.fsHighlightCustom, '无记忆新歌清全局粉色自定义、套版式定版双色');
 check(ndPink.dlVariant === 'v-ice' && ndPink.dlColor === '#ffffff' && ndPink.dlHighlightColor === '#74c0fc'
   && !ndPink.dlColorCustom && !ndPink.dlHighlightCustom, '无记忆新歌桌面清粉色、正文白高亮样式色、样式不换');

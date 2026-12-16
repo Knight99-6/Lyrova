@@ -266,8 +266,8 @@ export default function FallFlower(props: {
   const wmRefs = useRef(new Map<string, HTMLDivElement>());
   const charRefs = useRef(new Map<string, HTMLDivElement>());
   const sizeRef = useRef({ W: 0, H: 0 });
-  const stateRef = useRef({ verses, tMs: props.tMs, watermarkOpacity: props.watermarkOpacity });
-  stateRef.current = { verses, tMs: props.tMs, watermarkOpacity: props.watermarkOpacity };
+  const stateRef = useRef({ verses, tMs: props.tMs, watermarkOpacity: props.watermarkOpacity, accent: props.palette.accent });
+  stateRef.current = { verses, tMs: props.tMs, watermarkOpacity: props.watermarkOpacity, accent: props.palette.accent };
 
   useEffect(() => {
     const root = rootRef.current;
@@ -293,7 +293,10 @@ export default function FallFlower(props: {
       const { W, H } = sizeRef.current;
       if (!W || !H) return;
       const minDim = Math.min(W, H);
-      const { verses: vs, tMs, watermarkOpacity } = stateRef.current;
+      const { verses: vs, tMs, watermarkOpacity, accent } = stateRef.current;
+      // 自选高亮跟随（captain 2026-12-16 修）：非定版樱粉
+      // #ff9ec4 时唱到字/未唱字/水印跟自选色，默认原样。
+      const customAccent = accent.toLowerCase() === '#ff9ec4' ? null : accent;
       const elapsed = tMs / 1000; // 歌词进度只跟 tMs（原画 elapsed）
       ctx.clearRect(0, 0, W, H);
 
@@ -400,7 +403,9 @@ export default function FallFlower(props: {
             el.style.display = 'block';
             el.style.fontSize = `${(c.size * minDim).toFixed(1)}px`;
             el.style.opacity = (wordOp * (0.35 + 0.65 * active)).toFixed(3);
-            el.style.color = active > 0.55 ? '#fff7fa' : 'rgba(238, 198, 212, 0.85)';
+            el.style.color = customAccent
+              ? (active > 0.55 ? customAccent : `color-mix(in srgb, ${customAccent} 55%, #ffffff)`)
+              : (active > 0.55 ? '#fff7fa' : 'rgba(238, 198, 212, 0.85)');
             el.style.transform = `translate3d(calc(-50% + ${baseX.toFixed(1)}px), calc(-50% + ${(baseY - scatterT * 18).toFixed(1)}px), 0) scale(${scale.toFixed(3)})`;
           }
         });
@@ -439,7 +444,7 @@ export default function FallFlower(props: {
             aria-hidden="true"
             style={{
               position: 'absolute', top: '44%', left: '50%',
-              fontWeight: 700, lineHeight: 1, color: '#f2ccd7',
+              fontWeight: 700, lineHeight: 1, color: palette.accent.toLowerCase() === '#ff9ec4' ? '#f2ccd7' : palette.accent,
               mixBlendMode: 'screen', textShadow: 'none',
               willChange: 'transform, opacity', pointerEvents: 'none', display: 'none',
             }}

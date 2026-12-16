@@ -67,13 +67,13 @@ export const FS_DEFAULT_LAYOUT: FsLayout = 'minimal';
 // 点版式默认色块清标记即回定版。桌面歌词双色存储值不动。
 export interface FsColorPair { body: string; highlight: string }
 export const FS_LAYOUT_DEFAULT_COLORS: Record<FsLayout, FsColorPair> = {
-  ambience: { body: '#ffffff', highlight: '#2e7eff' }, // 氛围蓝
-  bigline: { body: '#ffffff', highlight: '#2e7eff' }, // 双行蓝
+  ambience: { body: '#ffffff', highlight: '#dfe7ec' }, // 雾里朦胧深邃（665 captain 定换，渐变代表色）
+  bigline: { body: '#ffffff', highlight: '#e8e4f5' }, // 对影珍珠白虹彩（648A captain 定，渐变中点代表色）
   petals: { body: '#ffffff', highlight: '#ff2e7e' }, // 粒子樱粉
-  vinyl: { body: '#ffffff', highlight: '#2e7eff' }, // 唱片蓝
-  vertical: { body: '#ffffff', highlight: '#00a8ff' }, // 竖排冰蓝
+  vinyl: { body: '#ffffff', highlight: '#7cc3e8' }, // 岁月冰蓝（649D captain 定，渐变中点代表色，只改字体颜色）
+  vertical: { body: '#ffffff', highlight: '#ffffff' }, // 竖琴白字（captain 拍板，圆点/角标同源）
   karaoke: { body: '#ffffff', highlight: '#f5b95f' }, // 卡拉OK电影金（143）
-  minimal: { body: '#ffffff', highlight: '#4dabf7' }, // 极简浅蓝白（饱和版）
+  minimal: { body: '#ffffff', highlight: '#eef1f6' }, // 素心白字光泽（650A captain 定，渐变代表色）
   wordsea: { body: '#ffffff', highlight: '#efe9ff' }, // 字海薰衣草白中间档柔光（639B captain 定，原金填太跳）
   lightriver: { body: '#ffffff', highlight: '#39c6ff' }, // 光河白字冰蓝填（173）
   bubble: { body: '#ffffff', highlight: '#fff0d6' }, // 浮生若梦聊天气泡群唱（568，白亮高亮 captain 定）
@@ -87,7 +87,7 @@ export const FS_LAYOUT_DEFAULT_COLORS: Record<FsLayout, FsColorPair> = {
   starcluster: { body: '#ffffff', highlight: '#b39dff' }, // 星团环绕星云紫
   twilightrise: { body: '#ffffff', highlight: '#ffb08a' }, // 暮光旋升暮光橙
   tidedust: { body: '#ffffff', highlight: '#7fd8c8' }, // 潮汐星尘潮汐青
-  neonblinds: { body: '#ffffff', highlight: '#ff5c96' }, // 窗棂流光霓虹粉
+  neonblinds: { body: '#ffffff', highlight: '#fce0e8' }, // 窗棂流光雨后玻璃粉白（659+661A captain 定，渐变中点代表色）
   prism: { body: '#ffffff', highlight: '#7d83e8' }, // 七色归一光谱靛
   shadowduet: { body: '#ffffff', highlight: '#b39dff' }, // 影随声至影紫
 };
@@ -150,13 +150,44 @@ export function fsScatterPos(index: number): { x: number; y: number } {
   return { x: 4 + rnd() * 52, y: 14 + rnd() * 54 };
 }
 
+// 竖琴旧定版蓝迁移（captain 2026-12-16 截图实报字仍蓝）：
+// 白字拍板前存下的自选标记+旧蓝（全局默认蓝 #4da3ff /
+// 旧定版冰蓝 #00a8ff，含歌曲记忆）不算真自选，回定版白；
+// 其他自选色照常覆盖。圆点/填充/主题共用此判定同源。
+export function fsHighlightCustomEffective(
+  layout: FsLayout,
+  stored: { highlightColor: string },
+  custom: { highlight: boolean },
+): boolean {
+  if (!custom.highlight) return false;
+  if (layout === 'vertical'
+    && ['#4da3ff', '#00a8ff'].includes(stored.highlightColor.toLowerCase())) return false;
+  // 雾里 665 换版同理：旧氛围蓝 #2e7eff/全局默认蓝
+  // #4da3ff 自选标记不算真自选，回深邃定版，其他色照常。
+  if (layout === 'ambience'
+    && ['#2e7eff', '#4da3ff'].includes(stored.highlightColor.toLowerCase())) return false;
+  return true;
+}
+
 export function fsThemeAccent(
   layout: FsLayout,
   stored: { color: string; highlightColor: string },
   custom: { body: boolean; highlight: boolean },
 ): string {
-  if (custom.highlight) return stored.highlightColor;
+  if (fsHighlightCustomEffective(layout, stored, custom)) return stored.highlightColor;
   if (custom.body) return stored.color;
+  // 竖琴字定版纯白，主题色（按钮/进度/律动）保留冰蓝不连带变白。
+  if (layout === 'vertical') return '#00a8ff';
+  // 对影珍珠虹彩只改歌词字质感，主题色保留原双行蓝不连带变淡。
+  if (layout === 'bigline') return '#2e7eff';
+  // 素心白字光泽只改歌词字质感，主题色保留原浅蓝不连带变淡。
+  if (layout === 'minimal') return '#4dabf7';
+  // 岁月冰蓝只是字体颜色，主题色保留原唱片蓝，背景/黑胶不动。
+  if (layout === 'vinyl') return '#2e7eff';
+  // 窗棂雨后玻璃粉白，主题色用渐变深端粉不连带变淡。
+  if (layout === 'neonblinds') return '#ecc0ce';
+  // 雾里朦胧深邃字色淡，主题色用深雾青不连带变淡。
+  if (layout === 'ambience') return '#8fb4c4';
   return FS_LAYOUT_DEFAULT_COLORS[layout].highlight;
 }
 
@@ -168,7 +199,7 @@ export function fsDisplayColors(
   const def = FS_LAYOUT_DEFAULT_COLORS[layout];
   return {
     body: custom.body ? stored.color : def.body,
-    highlight: custom.highlight ? stored.highlightColor : def.highlight,
+    highlight: fsHighlightCustomEffective(layout, stored, custom) ? stored.highlightColor : def.highlight,
   };
 }
 
@@ -227,6 +258,18 @@ export function fsVerticalFontVh(charCount: number, slotEm: number, budgetVh = 7
   const n = Math.max(1, Math.floor(charCount) || 1);
   const slot = slotEm > 0 ? slotEm : 1.57;
   return budgetVh / (n * slot);
+}
+
+// 竖琴整列 fit（captain 纠正遮字是竖列上下端被裁）：字号
+// 按可用高度像素算，extraEm 计入 padding-top/角标等列外
+// 占高，整列（字槽×字数+extra）不超可用高。旧 72vh 预算
+// 没扣顶栏/底栏固定安全边距，窗口矮时整列超高、居中上下
+// 一起被 overflow hidden 裁掉。
+export function fsVerticalFontPx(charCount: number, slotEm: number, availablePx: number, extraEm = 0): number {
+  const n = Math.max(1, Math.floor(charCount) || 1);
+  const slot = slotEm > 0 ? slotEm : 1.57;
+  const extra = Math.max(0, extraEm || 0);
+  return Math.max(0, availablePx) / (n * slot + extra);
 }
 
 // 长句 fit（captain 2026-12-16 实报影随声至英文长句左右

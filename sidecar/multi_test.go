@@ -764,13 +764,23 @@ func TestMergePlatformCookieCoexists(t *testing.T) {
 		"netease":  {"MUSIC_U=qr; __csrf=a", "MUSIC_U=web; NMTID=b"},
 		"bilibili": {"SESSDATA=qr; DedeUserID=7; bili_jct=a", "SESSDATA=web; DedeUserID=7; buvid3=b"},
 		"kuwo":     {"uid=7; kw_token=a", "uid=7; websid=b"},
-		"soda":     {"sessionid=a; uid=7", "sessionid_ss=b; uid=7"},
 		"bodian":   {"uid=7; token=a; dev_id=d", "uid=7; token=b"},
 	} {
 		m := parseCookieFields(mergePlatformCookie(platform, pair[0], pair[1]))
 		if len(m) < 3 {
 			t.Fatalf("%s 合并后字段应保留两边: %v", platform, m)
 		}
+	}
+	// 汽水例外：新 session 整组替换旧 session 字段，旧的
+	// 过期 sessionid/sid_tt 不能留着继续被接口认（重扫仍
+	// 报登录失效）；非 session 字段保留。
+	sodaMerged := parseCookieFields(mergePlatformCookie("soda",
+		"sessionid=old; sid_tt=old; sid_guard=old; uid=7",
+		"sessionid_ss=new; uid=7"))
+	if sodaMerged["sessionid"] != "" || sodaMerged["sid_tt"] != "" ||
+		sodaMerged["sid_guard"] != "" || sodaMerged["sessionid_ss"] != "new" ||
+		sodaMerged["uid"] != "7" {
+		t.Fatalf("汽水新 session 应清旧 session 字段: %v", sodaMerged)
 	}
 	// 换号整串替换，不混旧号字段。
 	switched := mergePlatformCookie("bilibili", "SESSDATA=old; DedeUserID=7; bili_jct=a", "SESSDATA=new; DedeUserID=9")

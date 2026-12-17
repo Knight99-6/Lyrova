@@ -150,7 +150,11 @@ function SideLine({ line, color, env }: { line?: LyricLine; color: string; env: 
   if (!line?.text.trim()) return <div style={{ height: '1.6em', fontSize: 18 }} aria-hidden="true" />;
   const cells = fsCharCells(line);
   // 上下小句固定 0.3em 字距：长句同样按真实宽度缩字留边，
-  // 不再 nowrap 顶到 96% 被裁；短句原字号不变。
+  // 不再 nowrap 顶到 96% 被裁；短句原字号不变。注意
+  // maxWidth:96% 必须以整宽 Shell 为基准：外层若是收缩宽
+  // 包裹，96% 会按小字自身宽算，末字右半被 overflow 裁掉
+  // （captain 2026-12-17 截图《童话》下一句末字「你」），
+  // 故各版小字包裹一律 width:100%+flex 居中。
   const basePx = fontPx(cells, 26) * 0.62;
   const actualPx = Math.min(Math.max(20, (basePx / 10 / 100) * env.w), basePx * 1.6) * env.fontScale;
   const scale = fsFitScale(line.text, actualPx, env.w * 0.92, fsCanvasTextMeasurer(env.fontFamily, 600), {
@@ -328,7 +332,7 @@ export function NeonBlinds(props: TrioProps & { customBg?: boolean }) {
   return (
     <Shell {...props} shellRef={shellRef}>
       <RainGlassCanvas customBg={props.customBg} />
-      <div style={{ position: 'relative', zIndex: 4, fontFamily }}>
+      <div style={{ position: 'relative', zIndex: 4, fontFamily, width: '100%', display: 'flex', justifyContent: 'center' }}>
         <SideLine line={props.prevLine} color={sideColor} env={env} />
       </div>
       <div key={props.lineIndex} className="fs-trio-line-in" style={{
@@ -351,7 +355,7 @@ export function NeonBlinds(props: TrioProps & { customBg?: boolean }) {
           );
         })}
       </div>
-      <div style={{ position: 'relative', zIndex: 4, fontFamily }}>
+      <div style={{ position: 'relative', zIndex: 4, fontFamily, width: '100%', display: 'flex', justifyContent: 'center' }}>
         <SideLine line={props.nextLine} color={props.nextColor ?? sideColor} env={env} />
       </div>
     </Shell>
@@ -478,7 +482,7 @@ export function ShadowDuet(props: TrioProps) {
   return (
     <Shell {...props} shellRef={shellRef}>
       <div aria-hidden="true" style={{ position: 'absolute', inset: 0, pointerEvents: 'none', background: 'radial-gradient(44% 22% at 50% 38%, rgba(255,226,196,.06), rgba(11,12,26,0) 70%), radial-gradient(44% 22% at 50% 64%, rgba(167,139,250,.07), rgba(11,12,26,0) 70%)' }} />
-      <div style={{ marginBottom: 'clamp(20px,5vh,44px)' }}>
+      <div style={{ marginBottom: 'clamp(20px,5vh,44px)', width: '100%', display: 'flex', justifyContent: 'center' }}>
         <SideLine line={props.prevLine} color="rgba(205,212,242,1)" env={env} />
       </div>
       <div key={`m${props.lineIndex}`} className="fs-trio-line-in" style={rowStyle}>
@@ -534,7 +538,7 @@ export function ShadowDuet(props: TrioProps) {
           );
         })}
       </div>
-      <div style={{ marginTop: 'clamp(20px,5vh,44px)' }}>
+      <div style={{ marginTop: 'clamp(20px,5vh,44px)', width: '100%', display: 'flex', justifyContent: 'center' }}>
         <SideLine line={props.nextLine} color="rgba(205,212,242,1)" env={env} />
       </div>
     </Shell>

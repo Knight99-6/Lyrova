@@ -273,6 +273,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("/api/cache/item", s.handleCacheItem)
 	mux.HandleFunc("/api/cache/clear", s.handleCacheClear)
 	mux.HandleFunc("/api/settings", s.handleSettings)
+	mux.HandleFunc("/api/update-check", s.handleUpdateCheck)
 	mux.HandleFunc("/api/fonts", s.handleFonts)
 	mux.HandleFunc("/api/fonts/file", s.handleFontFile)
 	mux.HandleFunc("/api/song-memory", s.handleSongMemory)

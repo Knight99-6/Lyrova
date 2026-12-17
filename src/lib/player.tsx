@@ -1066,11 +1066,14 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     // 拼，免得这首歌的样式污染全局。
     const coveredPatch: Partial<SongMemoryConfig> = {};
     if ('variant' in patch) coveredPatch.dlVariant = nextStyle.variant;
-    if ('color' in patch || 'colorCustom' in patch) {
+    // 切样式会清双色自定义回定版（mergeDlStylePatch），清掉的
+    // 双色/标记必须一并记入覆盖项，不然歌曲记忆/全局存档里
+    // 旧自定义色还在，切回这首歌又串回来。
+    if ('color' in patch || 'colorCustom' in patch || 'variant' in patch) {
       coveredPatch.dlColor = nextStyle.color;
       coveredPatch.dlColorCustom = nextStyle.colorCustom;
     }
-    if ('highlightColor' in patch || 'highlightCustom' in patch) {
+    if ('highlightColor' in patch || 'highlightCustom' in patch || 'variant' in patch) {
       coveredPatch.dlHighlightColor = nextStyle.highlightColor;
       coveredPatch.dlHighlightCustom = nextStyle.highlightCustom;
     }
@@ -1218,6 +1221,20 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   const setFullscreenLayout = useCallback((layout: FsLayout) => {
     const next = normalizeFsLayout(layout);
+    // 切版式清双色自定义回新版式定版色（captain 2026-12-17
+    // 定方案 1，同桌面切样式）：自定义色全局一份会串版。
+    // 只在版式真变时清，重选同一版式不清；歌曲记忆套用走
+    // applySongConfig 整套自带双色、不走这里；氛围预设在
+    // 切版式后随即套预设双色，不受影响。清掉的双色走
+    // setFullscreenLyricStyle 记入歌曲记忆/全局，不留旧色。
+    if (next !== coveredRef.current.layout) {
+      setFullscreenLyricStyle({
+        color: FS_LYRIC_DEFAULT_STYLE.color,
+        highlightColor: FS_LYRIC_DEFAULT_STYLE.highlightColor,
+        colorCustom: false,
+        highlightCustom: false,
+      });
+    }
     setFullscreenLayoutState(next);
     // 最近使用排前（第 2 批）：手动切版式才记，切歌套
     // 歌曲记忆不算使用，免得最近列表被自动推荐刷掉。
@@ -1229,7 +1246,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     recordCovered({ layout: next }, () => {
       void api.saveSettings({ fullscreen_layout: next }).catch(() => undefined);
     });
-  }, [recordCovered]);
+  }, [recordCovered, setFullscreenLyricStyle]);
 
   // 歌词时间轴微调：记歌曲记忆分流同字号缩放；全屏/桌面/
   // 多屏都读同一偏移（推送 tMs 已含偏移）。
@@ -3210,6 +3227,14 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
                 setDesktopLyricStyle({ color: event.payload.slice('color:'.length) });
               } else if (event.payload.startsWith('highlight:')) {
                 setDesktopLyricStyle({ highlightColor: event.payload.slice('highlight:'.length) });
+              } else if (event.payload.startsWith('preset-card:')) {
+                // 预设色卡一键套：一条消息原子写双色，自定义
+                // 标记/歌曲记忆/同步关停走 setDesktopLyricStyle
+                // 同一路，不分两条发免得中间态串色。
+                const [body, highlight] = event.payload.slice('preset-card:'.length).split(',');
+                if (/^#[0-9a-f]{6}$/i.test(body ?? '') && /^#[0-9a-f]{6}$/i.test(highlight ?? '')) {
+                  setDesktopLyricStyle({ color: body, highlightColor: highlight });
+                }
               } else if (event.payload.startsWith('color-deepen-level:')) {
                 setDesktopLyricStyle({ colorDeepenLevel: parseInt(event.payload.slice('color-deepen-level:'.length), 10) || 0 });
               } else if (event.payload.startsWith('volume:')) {

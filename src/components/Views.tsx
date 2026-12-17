@@ -15,12 +15,14 @@ import { TRANSLATION_FONT_MAX, TRANSLATION_FONT_MIN } from '../lib/lyrics';
 import { FS_FONT_SCALE_MAX, FS_FONT_SCALE_MIN } from '../lib/fullscreenLayout';
 import { LYRIC_ANIM_STYLES } from '../lib/lyricAnim';
 import type { LyricAnimStyle } from '../lib/lyricAnim';
-import { DL_COLOR_SWATCHES, DL_DEFAULT_STYLE, DL_FONTS, DL_FONT_SIZE_MAX, DL_FONT_SIZE_MIN, DL_HIGHLIGHT_SWATCHES, DL_LETTER_SPACING_MAX, DL_LETTER_SPACING_MIN, DL_BADGES, DL_VARIANTS, DL_VARIANT_DEFAULT_COLORS, dlCustomColors, dlDisplayColors, dlFontFamily } from '../lib/desktopLyricStyle';
+import { DL_COLOR_SWATCHES, DL_DEFAULT_STYLE, DL_FONTS, DL_PRESET_CARDS, DL_FONT_SIZE_MAX, DL_FONT_SIZE_MIN, DL_HIGHLIGHT_SWATCHES, DL_LETTER_SPACING_MAX, DL_LETTER_SPACING_MIN, DL_BADGES, DL_VARIANTS, DL_VARIANT_DEFAULT_COLORS, dlCustomColors, dlDisplayColors, dlFontFamily } from '../lib/desktopLyricStyle';
 import type { Artist, AuthStatus, CacheStatus, CachedItem, FavoriteItem, HistoryItem, LocalPlaylist, Playlist, Song, TopList } from '../lib/types';
 import { DISCLAIMER_PARAGRAPHS } from '../lib/disclaimer';
+import { AUTO_UPDATE_KEY, CURRENT_VERSION, autoUpdateEnabled, checkForUpdate } from '../lib/updateCheck';
+import type { UpdateResult } from '../lib/updateCheck';
 import { filterDislikedSongs, filterRecommended } from '../lib/disliked';
 import { getDislikedCache, markDisliked, useDisliked } from '../lib/dislikedStore';
-import { FM_HISTORY_KEEP, FM_REFILL_REMAINING, fmRetryDelayMs, recycleFmBatch, selectFmFresh } from '../lib/fm';
+import { FM_FETCH_BATCHES, FM_HISTORY_KEEP, FM_MODES, FM_REFILL_REMAINING, FM_SEEN_STORAGE_KEY, FM_TARGET_FRESH, fmRetryDelayMs, mergeFmSeen, parseFmSeen, pickFmFallback, recycleFmBatch, selectFmFresh } from '../lib/fm';
 import { parsePlaylistCoverSelection, pickPlaylistCovers, playlistCoverSelectionKey, togglePlaylistCoverSelection } from '../lib/playlistCover';
 import { ALBUM_SORTS, sortAlbums } from '../lib/batch7';
 import type { AlbumSort } from '../lib/batch7';
@@ -600,7 +602,7 @@ const PLATFORM_PLAYLIST_SECTIONS = [
   { platform: 'soda', name: '汽水' },
 ] as const;
 
-export function MyView({ go, onLogin }: { go: (v: View) => void; onLogin: () => void }) {
+export function MyView({ go, onLogin, refreshKey = 0 }: { go: (v: View) => void; onLogin: () => void; refreshKey?: number }) {
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
   const [auth, setAuth] = useState<AuthStatus | null>(null);
   const [error, setError] = useState('');
@@ -639,6 +641,9 @@ export function MyView({ go, onLogin }: { go: (v: View) => void; onLogin: () => 
         const logged = !!states[sec.platform]?.logged_in;
         setPlatformLoggedIn((prev) => ({ ...prev, [sec.platform]: logged }));
         if (!logged) continue;
+        // 重拉前清旧报错：重扫登录后成功时不能还挂着
+        // 「登录已失效」旧错误（captain 重扫仍没歌单）。
+        setPlatformErrors((prev) => ({ ...prev, [sec.platform]: '' }));
         void (async () => {
           const all: Playlist[] = [];
           const seen = new Set<string>();
@@ -658,7 +663,9 @@ export function MyView({ go, onLogin }: { go: (v: View) => void; onLogin: () => 
     }).catch(() => undefined);
   };
 
-  useEffect(refresh, []);
+  // 登录/退出后 authTick 变化也要重拉：页面不卸载时只挂载
+  // 拉一次，重扫完还显示旧报错/空歌单。
+  useEffect(refresh, [refreshKey]);
 
   return (
     <div className="view">
@@ -1609,6 +1616,9 @@ function CustomFontImport({ p }: { p: ReturnType<typeof usePlayerSettings> }) {
 
 export const SettingsView = memo(function SettingsView() {
   const p = usePlayerSettings(); // 不随歌词/进度重渲染，布局稳定
+  const [autoUpdate, setAutoUpdate] = useState(() => autoUpdateEnabled(localStorage));
+  const [updateChecking, setUpdateChecking] = useState(false);
+  const [updateResult, setUpdateResult] = useState<UpdateResult | null>(null);
   const [settings, setSettings] = useState<Record<string, string>>({});
   const [downloadDirErr, setDownloadDirErr] = useState('');
   const [cache, setCache] = useState<CacheStatus | null>(null);
@@ -2237,6 +2247,23 @@ export const SettingsView = memo(function SettingsView() {
           <span>{dlDisplayColors(p.desktopLyricStyle).highlight}{dlCustomColors(p.desktopLyricStyle).highlight ? '（自定义）' : '（样式默认）'}</span>
         </div>
         <div className="setting-row">
+          <label>预设色卡</label>
+          {DL_PRESET_CARDS.map((card) => (
+            <button
+              key={card.name}
+              className={`dl-preset-card ${dlCustomColors(p.desktopLyricStyle).body && dlCustomColors(p.desktopLyricStyle).highlight && p.desktopLyricStyle.color === card.body && p.desktopLyricStyle.highlightColor === card.highlight ? 'selected' : ''}`}
+              title={`${card.name} 正文 ${card.body} · 高亮 ${card.highlight}`}
+              onClick={() => p.setDesktopLyricStyle({ color: card.body, highlightColor: card.highlight })}
+            >
+              <span className="dl-preset-card-dots">
+                <span style={{ background: card.body }} />
+                <span style={{ background: card.highlight }} />
+              </span>
+              {card.name}
+            </button>
+          ))}
+        </div>
+        <div className="setting-row">
           <label>背景透明度</label>
           <input
             type="range" min={0} max={100} step={1}
@@ -2426,7 +2453,38 @@ export const SettingsView = memo(function SettingsView() {
         </details>
       </section>
       <section className="setting-block">
-        <h2>关于</h2>
+        <h2>关于与更新</h2>
+        <div className="setting-row">
+          <label>检查更新</label>
+          <button className="btn" disabled={updateChecking} onClick={() => {
+            setUpdateChecking(true); setUpdateResult(null);
+            void checkForUpdate().then(setUpdateResult).finally(() => setUpdateChecking(false));
+          }}>{updateChecking ? '检查中…' : '检查更新'}</button>
+          {updateResult?.kind === 'update' && (
+            <button className="btn" onClick={() => { if (!window.open(updateResult.info.downloadUrl, '_blank', 'noopener')) setMsg('打开下载页失败，手动去 GitHub 的 Lyrova 发布页下载。'); }}>
+              下载新版安装包
+            </button>
+          )}
+        </div>
+        {updateResult && (
+          <p className="hint">{updateResult.kind === 'error' ? updateResult.message
+            : updateResult.kind === 'update'
+              ? (updateResult.reason === 'version'
+                ? `有新版本 v${updateResult.info.version}（当前 v${CURRENT_VERSION}），点「下载新版安装包」下载后覆盖安装即可，设置和登录不丢。`
+                : `v${updateResult.info.version} 安装包已更新（修 bug 覆盖发布，当前 v${CURRENT_VERSION}），点「下载新版安装包」下载后覆盖安装即可，设置和登录不丢。`)
+              : `已是最新版 v${CURRENT_VERSION}。`}</p>
+        )}
+        <div className="setting-row">
+          <label>自动检查更新</label>
+          <button className="btn" onClick={() => {
+            const next = !autoUpdate; setAutoUpdate(next);
+            try { localStorage.setItem(AUTO_UPDATE_KEY, next ? 'on' : 'off'); } catch { /* 存不了只影响开关记忆 */ }
+          }}>{autoUpdate ? '已开启，点击关闭' : '已关闭，点击开启'}</button>
+        </div>
+        <p className="hint">
+          更新从 GitHub 的 Lyrova 发布页来。自动检查开启时，启动后每天最多查一次，
+          有新版会在主界面顶部提示，不会自动下载或安装；手动点「检查更新」随时可查。
+        </p>
         <p className="hint">
           Lyrova v0.1.0-mvp · 音源：酷狗音乐（第三方封装的私有接口，非官方开放 API，随时可能因官方改接口而失效）
           <br />本地没音乐时，首页靠推荐和榜单填充；登录状态、播放历史、收藏、歌词缓存存在本机 SQLite。
@@ -3084,26 +3142,79 @@ export function FmView({ go, active }: { go: (v: View) => void; active: boolean 
   const attemptRef = useRef(0);
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const loadedRef = useRef(false);
+  // 已播/已入队记忆（持久化 300 键）：去重不只看当前队列，
+  // 重启/换一批也不再把刚播过的歌推回来打转。
+  const seenRef = useRef<string[] | null>(null);
+  if (seenRef.current === null) {
+    seenRef.current = parseFmSeen(
+      typeof localStorage !== 'undefined' ? localStorage.getItem(FM_SEEN_STORAGE_KEY) : null);
+  }
+  const rememberFm = (list: Song[]) => {
+    if (list.length === 0) return;
+    seenRef.current = mergeFmSeen(seenRef.current || [], list);
+    try { localStorage.setItem(FM_SEEN_STORAGE_KEY, JSON.stringify(seenRef.current)); } catch { /* 存不了只影响去重记忆 */ }
+  };
   // 续拉回来时核对还是不是 FM 队列（中途切去别的歌单，
   // 别把 FM 歌塞进人家队列）。
   const playerRef = useRef(p);
   playerRef.current = p;
 
-  const fmBody = (action: string, remain: number) => ({
+  const fmBody = (action: string, remain: number, seed?: Song | null, mode = 'normal') => ({
     action,
     remain,
-    hash: p.current?.id || '',
-    songid: p.current ? songIdOf(p.current) : '',
-    playtime: Math.floor(p.currentTime || 0),
-    mode: 'normal',
+    hash: seed ? seed.id : (p.current?.id || ''),
+    songid: seed ? songIdOf(seed) : (p.current ? songIdOf(p.current) : ''),
+    playtime: seed && seed.id !== p.current?.id
+      ? Math.floor(seed.duration || 0)
+      : Math.floor(p.currentTime || 0),
+    mode,
   });
+
+  // 扩池拉歌：最多 FM_FETCH_BATCHES 批，normal/small/peak
+  // 轮换、种子歌逐批推进到上一批最后一首、remain 恒 0 要
+  // 整批（旧逻辑 remain=剩余数，服务端只补几首小池反复回）。
+  // 凑够 FM_TARGET_FRESH 首全新歌（挡已播记忆+黑名单）才停；
+  // 拉到的全部候选也带回，拉不到全新时供最久没播回炉。
+  const fetchFmExpanded = async (
+    queue: Song[], index: number, seed: Song | null,
+  ): Promise<{ fresh: Song[]; returned: Song[] }> => {
+    const fresh: Song[] = [];
+    const returned: Song[] = [];
+    let curSeed = seed;
+    let lastError: unknown = null;
+    for (let i = 0; i < FM_FETCH_BATCHES && fresh.length < FM_TARGET_FRESH; i++) {
+      let list: Song[];
+      try {
+        list = await api.fm(fmBody(
+          i === 0 && !curSeed ? 'login' : 'play', 0, curSeed, FM_MODES[i % FM_MODES.length]));
+      } catch (e) {
+        lastError = e;
+        if (fresh.length > 0) break;
+        if (i === FM_FETCH_BATCHES - 1) throw e;
+        continue;
+      }
+      if (list.length === 0) break;
+      returned.push(...list);
+      const batch = filterRecommended(
+        selectFmFresh(list, [...queue, ...fresh], index, seenRef.current || []),
+        getDislikedCache());
+      fresh.push(...batch);
+      const last = list[list.length - 1];
+      if (last && last.id !== curSeed?.id) curSeed = last;
+    }
+    if (fresh.length === 0 && returned.length === 0 && lastError) throw lastError;
+    return { fresh, returned };
+  };
 
   const loadInitial = async () => {
     loadedRef.current = true;
     setLoading(true);
     setError('');
     try {
-      const list = await api.fm({ action: 'play', remain: 0, hash: '', songid: '', playtime: 0, mode: 'normal' });
+      const { fresh, returned } = await fetchFmExpanded([], 0, null);
+      const list = fresh.length > 0 ? fresh
+        : filterRecommended(pickFmFallback(returned, [], 0, seenRef.current || [], FM_TARGET_FRESH), getDislikedCache());
+      rememberFm(list);
       setSongs(list);
     } catch (e) {
       setError(e instanceof Error ? e.message : '私人 FM 加载失败');
@@ -3140,6 +3251,12 @@ export function FmView({ go, active }: { go: (v: View) => void; active: boolean 
     retryTimerRef.current = setTimeout(() => setRetryTick((t) => t + 1), delay);
   };
 
+  // 当前播到的记进已播记忆（手动点播/重启恢复的也算）。
+  useEffect(() => {
+    if (fmActive && p.current) rememberFm([p.current]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fmActive, p.current?.id]);
+
   // 自动续拉：FM 在播且队列剩余 <=4，失败退避重试不放弃。
   useEffect(() => {
     if (!fmActive || remaining > FM_REFILL_REMAINING || fetchingRef.current) return;
@@ -3151,15 +3268,20 @@ export function FmView({ go, active }: { go: (v: View) => void; active: boolean 
     fetchingRef.current = true;
     const queueAtFetch = p.queue;
     const indexAtFetch = p.index;
-    void api.fm(fmBody('play', Math.max(0, remaining)))
-      .then((list) => {
+    void fetchFmExpanded(queueAtFetch, indexAtFetch, playerRef.current.current)
+      .then(({ fresh: expanded, returned }) => {
         if (playerRef.current.queueSource !== 'fm') return;
-        const fresh = filterRecommended(selectFmFresh(list, queueAtFetch, indexAtFetch), getDislikedCache());
+        // 全新歌拉不到就挑最久没播的回炉，不立刻循环刚播的。
+        const fresh = expanded.length > 0 ? expanded
+          : filterRecommended(
+            pickFmFallback(returned, queueAtFetch, indexAtFetch, seenRef.current || []),
+            getDislikedCache());
         if (fresh.length === 0) {
           scheduleRetry('FM 没拉到新歌');
           return;
         }
         attemptRef.current = 0;
+        rememberFm(fresh);
         const cur = playerRef.current;
         if (!cur.playing && !cur.loading && cur.index === cur.queue.length - 1
           && cur.duration > 0 && cur.currentTime >= cur.duration - 1.5
@@ -3170,7 +3292,7 @@ export function FmView({ go, active }: { go: (v: View) => void; active: boolean 
         } else {
           p.appendQueue(fresh, FM_HISTORY_KEEP);
         }
-        setSongs((prev) => [...prev, ...fresh.filter((s) => !prev.some((x) => x.id === s.id))].slice(-60));
+        setSongs((prev) => [...prev, ...fresh.filter((s) => !prev.some((x) => x.id === s.id))].slice(-120));
         setMsg(`已续拉 ${fresh.length} 首进队列，无限连播中。`);
       })
       .catch((e) => {
@@ -3211,13 +3333,17 @@ export function FmView({ go, active }: { go: (v: View) => void; active: boolean 
     try {
       const list = await api.fm(fmBody('garbage', Math.max(0, remaining)));
       const prefix = p.queue.slice(0, p.index + 1);
-      const fresh = filterRecommended(selectFmFresh(list, prefix, p.index), getDislikedCache());
+      const fresh0 = filterRecommended(
+        selectFmFresh(list, prefix, p.index, seenRef.current || []), getDislikedCache());
+      const fresh = fresh0.length > 0 ? fresh0
+        : filterRecommended(pickFmFallback(list, prefix, p.index, seenRef.current || []), getDislikedCache());
       if (fresh.length === 0) {
         setMsg('不喜欢已上报，但没拉到新歌，先切下一首。');
         void p.next();
         return;
       }
       attemptRef.current = 0;
+      rememberFm(fresh);
       const curPos = songs.findIndex((s) => s.id === p.current?.id);
       setSongs(curPos >= 0 ? [...songs.slice(0, curPos + 1), ...fresh] : fresh);
       void p.playSong(fresh[0], [...prefix, ...fresh], { source: 'fm' });

@@ -46,6 +46,10 @@ check(trioTsx.includes('/DengXian/i.test(env.fontFamily)') && trioTsx.includes('
 check(trioTsx.includes('customBg') && trioTsx.includes('var(--fs-bg-opacity, 1)'), '659 自定义背景不铺底+透桌面跟背景滑杆');
 check(!trioTsx.includes('棱镜三角') && trioTsx.includes('settled * 0.16'), '棱镜无实体、唱过留 16% 色边（611）');
 check(trioTsx.includes('width: 76, height: 20') && trioTsx.includes("scaleY(-1)"), '对唱细长透镜光+影子镜像翻正（608）');
+// captain 2026-12-17 截图：窗棂流光下一句小字末字右半被裁。
+// 根因 SideLine maxWidth:96% 以收缩宽包裹为基准；四处小字
+// 包裹（窗棂/影随上下句）须整宽 flex 居中，96% 才按整宽算。
+check((trioTsx.match(/width: '100%', display: 'flex', justifyContent: 'center'/g) ?? []).length === 4, '三版上下小字包裹整宽居中，末字不被 96% 裁切');
 const newLayoutsTsx = readFileSync('src/components/FullscreenNewLayouts.tsx', 'utf8');
 check(newLayoutsTsx.includes("case 'neonblinds'") && newLayoutsTsx.includes("case 'prism'") && newLayoutsTsx.includes("case 'shadowduet'"), '三版分发接线');
 const trioPreviewTsx = readFileSync("src/components/LayoutPreview.tsx", "utf8");
@@ -354,6 +358,13 @@ check(vcTsx.includes('toggleMute') && vcTsx.includes('取消静音') && vcTsx.in
   '音量组件喇叭静音切换加滑杆');
 check(playerSrc.includes('lastVolumeRef') && playerSrc.includes('toggleMute'),
   '静音记住原音量恢复');
+// 切版式清双色自定义回定版（captain 2026-12-17 方案 1）：
+// setFullscreenLayout 版式真变时清全屏双色标记，桌面切样式
+// 在 mergeDlStylePatch 清且覆盖项一并记双色防旧色串回。
+check(playerSrc.includes('next !== coveredRef.current.layout')
+  && playerSrc.includes('colorCustom: false,\n        highlightCustom: false,')
+  && playerSrc.includes("'variant' in patch) {\n      coveredPatch.dlColor"),
+  '切全屏版式/桌面样式清自定义双色回定版接线');
 check(fsTsx.includes('p.toggleShuffle()') && fsTsx.includes("p.shuffle ? 'active'"), '全屏随机播放按钮同 shuffle 状态激活高亮');
 check(fsTsx.includes('距−') && fsTsx.includes('距+'), '全屏顶栏有字距步进');
 check(fsTsx.includes('letterSpacing: p.fullscreenLyricStyle.letterSpacing - 2')
@@ -621,7 +632,7 @@ check(perspTsx.includes('Math.max(endMs, lastCellEndMs)')
   && perspTsx.includes('perspectiveLineFade(pl.startMs, pl.endMs, pl.lastCellEndMs, p.tMs)'),
   '透视句淡出不早于末字结束');
 check(perspTsx.includes('Math.max(0.5, depthA) * (base + (1 - base) * clamp(emph))')
-  && perspTsx.includes('const base = on ? 0.82 : 0.62'),
+  && perspTsx.includes('const base = 0.62 + (0.82 - 0.62) * sungK'),
   '暮光字透明度抬下限句内不淡没');
 check(perspTsx.includes("mode === 2 ? 0.55 : 0.18")
   && perspTsx.includes('perspectiveSquishX(MODE, rotY)'),
@@ -635,7 +646,7 @@ execFileSync(process.execPath, ['node_modules/typescript/bin/tsc',
   '--module', 'esnext', '--target', 'es2020',
   '--moduleResolution', 'bundler', '--skipLibCheck', '--ignoreConfig',
 ], { stdio: 'inherit' });
-const { perspectiveFitScale, perspectiveEdgeMarginPx, perspectiveOrbitZ, perspectiveOrbitPoint, perspectiveOrbitU, perspectiveStarClusterLayout, resolvePerspectiveOverlaps, perspectiveEmphasis, perspectiveSlotBlend, perspectiveInterpolatedTimeMs, perspectiveCharAlpha, perspectiveSquishX, perspectiveSmoothDisp } =
+const { perspectiveFitScale, perspectiveEdgeMarginPx, perspectiveOrbitZ, perspectiveOrbitPoint, perspectiveOrbitU, perspectiveStarClusterLayout, resolvePerspectiveOverlaps, perspectiveEmphasis, perspectiveEmphasisMotion, perspectiveSlotBlend, perspectiveInterpolatedTimeMs, perspectiveCharAlpha, perspectiveSquishX, perspectiveSmoothDisp, perspectiveSungBlend, perspectiveSeparationWeight, perspectiveSlotFade } =
   await import(pathToFileURL(path.join(os.tmpdir(), 'perspective-out', 'perspective.js')).href);
 check(perspectiveFitScale(10) === 1 && perspectiveFitScale(22) === 1, '透视正常句不缩');
 check(Math.abs(perspectiveFitScale(30) - Math.sqrt(22 / 30)) < 1e-9
@@ -669,9 +680,54 @@ check(perspectiveEmphasis(1000, 1000, 1600) === 0
   && perspectiveEmphasis(1600, 1000, 1600) === 0
   && perspectiveEmphasis(1060, 1000, 1600) > 0 && perspectiveEmphasis(1060, 1000, 1600) < 1,
   '深空当前字强调120ms平滑进出不瞬跳');
+// captain 2026-12-17 定四版当前字只要高亮不要抖动
+// （暮光/星团先定，潮汐/深空追加）：形变分量（放大/
+// 转正）四版恒0，强调全120ms平滑不瞬切色。
+check([0, 1, 2, 3].every((m) => perspectiveEmphasisMotion(m, 1) === 0
+  && perspectiveEmphasisMotion(m, 0.5) === 0),
+  '透视四版当前字形变恒0只高亮不放大不转正');
+check(perspTsx.includes('(1 + 0.35 * motionEmph)')
+  && perspTsx.includes('const rotY = ry * (1 - motionEmph)')
+  && perspTsx.includes('const rotY = it.ry * (1 - motionEmph)')
+  && perspTsx.includes('const emph = slot === 1'),
+  '透视四版字号朝向不吃强调且强调全平滑接线');
+// 句切换连续性（captain 报暮光星团修了还是乱抖）：
+// 上一句分层/淡出从切换时刻起算，切换帧与当前句
+// 连续不瞬跳；压暗随分层进度渐入渐出；分离位移
+// 四版全平滑、权重连续；唱完透明度基数渐变。
+check(perspectiveSlotBlend(0, 10000, 10000).zPush === 0
+  && perspectiveSlotBlend(0, 10000, 10000).alphaScale === 1
+  && perspectiveSlotFade(0, 1, 10000, 10000) === 1
+  && perspectiveSlotFade(0, 1, 10520, 10000) === 0,
+  '上一句分层淡出切换时刻连续渐退不瞬跳');
+// captain 2026-12-17 指星团/暮光上一句没消失下一句
+// 就出来：上一句 300ms 退净、下一句只提前 150ms 露头，
+// 句长 1000ms 时三句绝不同屏；入场曲线 slot2/slot1
+// 共用，开唱时刻翻转连续。
+check(perspectiveSlotFade(0, 1, 10300, 10000, 9000) === 0
+  && perspectiveSlotFade(2, 1, 10849, 11000) === 0
+  && perspectiveSlotFade(2, 1, 11000, 11000) === perspectiveSlotFade(1, 1, 11000, 11000)
+  && perspectiveSlotFade(1, 1, 11200, 11000) === 1
+  && perspectiveSlotFade(0, 1, 10000, 10000, 9900) < 1,
+  '上一句300ms退净下一句提前150ms才露头三句不同屏');
+check(perspectiveSungBlend(1000, 1000) === 0 && perspectiveSungBlend(1150, 1000) === 1
+  && perspectiveSungBlend(1075, 1000) === 0.5
+  && Math.abs(perspectiveCharAlpha(2, false, true, 1, 1, 0, 0) - 0.62) < 1e-9
+  && Math.abs(perspectiveCharAlpha(2, false, true, 1, 1, 0, 1) - 0.82) < 1e-9,
+  '唱完透明度基数150ms渐变不瞬跳');
+check(perspectiveSeparationWeight(1, 0, 0) === 1
+  && Math.abs(perspectiveSeparationWeight(1, 1, 0) - 0.1) < 1e-9
+  && perspectiveSeparationWeight(0, 0, 0) === 1
+  && Math.abs(perspectiveSeparationWeight(2, 0, 1) - 2.2) < 1e-9,
+  '分离权重随强调分层连续不翻转');
+check(perspTsx.includes('const blend = perspectiveSlotBlend(slot, p.tMs, anchor);')
+  && !perspTsx.includes('星团分层原版瞬切')
+  && perspTsx.includes('clamp(it.blendY)')
+  && perspTsx.includes('dispKey: `${MODE}:${si}:${gi}`'),
+  '星团分层平滑压暗渐入分离位移四版平滑接线');
 check(perspectiveSlotBlend(0, 9700, 10000).zPush === 0
-  && perspectiveSlotBlend(0, 10200, 10000).zPush === 280
-  && perspectiveSlotBlend(2, 9650, 10000).zPush === 380
+  && perspectiveSlotBlend(0, 10520, 10000).zPush === 280
+  && perspectiveSlotBlend(2, 9520, 10000).zPush === 380
   && perspectiveSlotBlend(2, 10000, 10000).zPush === 0,
   '句切换分层量平滑过渡不瞬跳');
 check(perspTsx.includes('return cells.length + Math.min(3,')
@@ -841,10 +897,10 @@ check(trioSrc.includes("'#b39dff'") && trioSrc.includes('mixA'), '影随自选�
     && !perspTsx.includes('(hash(gi * 5 + si * 37) - 0.5) * H * 0.22')
     && perspTsx.includes('zThreshold: Number.POSITIVE_INFINITY'),
     '星团还原原扁轨道+抖动按句种子再收小0.02H字贴轨道+分离不看深度差');
-  check(perspTsx.includes('MODE === 1\n          ? { zPush: perspectiveSlotZPush(slot)')
+  check(perspTsx.includes('const blend = perspectiveSlotBlend(slot, p.tMs, anchor);')
     && perspTsx.includes('starMax?.padFactor')
     && perspTsx.includes('maxDisp: ref * (starMax?.maxDispFactor ?? 0.22)'),
-    '星团分层原版+长句字距保底分离');
+    '星团分层平滑过渡+长句字距保底分离');
   const sl12 = perspectiveStarClusterLayout(12);
   const sl24 = perspectiveStarClusterLayout(24);
   const sl40 = perspectiveStarClusterLayout(40);
@@ -871,14 +927,28 @@ check(trioSrc.includes("'#b39dff'") && trioSrc.includes('mixA'), '影随自选�
   const snap = perspectiveSmoothDisp(null, { dx: 90, dy: 0 }, 1 / 60);
   const glide = perspectiveSmoothDisp({ dx: 0, dy: 0 }, { dx: 90, dy: 0 }, 1 / 60);
   const seekSnap = perspectiveSmoothDisp({ dx: 0, dy: 0 }, { dx: 90, dy: 0 }, 1);
-  check(snap.dx === 90 && glide.dx > 0 && glide.dx <= 480 / 60 + 1e-9 && seekSnap.dx === 90,
+  check(snap.dx === 90 && glide.dx > 0 && glide.dx <= 180 / 60 + 1e-9 && seekSnap.dx === 90,
     '暮光分离位移平滑滑行速度封顶首帧seek吸附');
+  // 2026-12-17 暮光/星团仍抖重查：分离二阶弹簧限加速度，
+  // 目标翻转速度不能当帧反向（旧一阶低通加速度 p99 5-6px/帧²）。
+  {
+    let st = { dx: 0, dy: 0, vx: 0, vy: 0 };
+    let maxVelJump = 0; let prevVx = 0;
+    for (let f = 0; f < 240; f++) {
+      const target = f < 60 ? { dx: 80, dy: 0 } : { dx: -80, dy: 0 };
+      st = perspectiveSmoothDisp(st, target, 1 / 60);
+      maxVelJump = Math.max(maxVelJump, Math.abs(st.vx - prevVx));
+      prevVx = st.vx;
+    }
+    check(maxVelJump <= 1400 / 60 + 1e-6 && Math.abs(st.dx + 80) < 2,
+      '分离弹簧加速度封顶目标翻转不窜且收敛');
+  }
   check(perspectiveCharAlpha(2, true, false, 1, 1, 0) < perspectiveCharAlpha(2, true, false, 1, 1, 0.5)
     && perspectiveCharAlpha(2, true, false, 1, 1, 1) === 1
     && Math.abs(perspectiveCharAlpha(2, false, true, 1, 1, 0) - 0.82) < 1e-9,
     '暮光当前字透明度随强调平滑不瞬跳');
-  check(perspTsx.includes('(MODE === 0 || MODE === 2) && slot === 1')
+  check(perspTsx.includes('const emph = slot === 1')
     && perspTsx.includes('perspectiveSmoothDisp(')
-    && perspTsx.includes('MODE === 2 ? size.toFixed(1)'),
-    '暮光平滑接线强调位移字号三处');
+    && perspTsx.includes('size.toFixed(1)'),
+    '透视平滑接线强调位移字号三处');
 }

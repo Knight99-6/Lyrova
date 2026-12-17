@@ -1,8 +1,8 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import type { DesktopLyricUpdate } from '../lib/types';
-import { DL_COLOR_SWATCHES, DL_DEFAULT_STYLE, DL_HIGHLIGHT_SWATCHES, DL_VARIANTS, dlAutoFadeDelayMs, dlAutoFadeOpacity, dlChromeVisible, dlFlowChars, dlLaserCharColor, dlLaserUnifiedColor, dlFontFamily, dlFontMaxWeight, dlHighlightClip, dlHighlightClipVertical, dlIsVerticalVariant, dlLaserCharMotion, dlLineSungWidth, dlCustomColors, dlDeepenHex, dlDeepenStrength, dlDisplayColors, DL_VARIANT_DEFAULT_COLORS, dlNeonCharMotion, dlNeonChars, dlNearScreenEdge, dlVariantColors, dlVerticalCharColor, dlVerticalTheme, dlWindowSize, dlFitHorizontalLine, dlSplitWordsTwoLines, dlVerticalFitFontSize, dlFitVerticalLine, dlSubFontSize, normalizeDlStyle, resolveDlBadge, resolveDlLocked } from '../lib/desktopLyricStyle';
-import type { DlBadgeKind, DlVerticalTheme } from '../lib/desktopLyricStyle';
+import { DL_COLOR_SWATCHES, DL_DEFAULT_STYLE, DL_HIGHLIGHT_SWATCHES, DL_PRESET_CARDS, DL_VARIANTS, dlAutoFadeDelayMs, dlAutoFadeOpacity, dlChromeVisible, dlFlowChars, dlLaserCharColor, dlLaserUnifiedColor, dlFontFamily, dlFontMaxWeight, dlHighlightClip, dlHighlightClipVertical, dlIsVerticalVariant, dlLaserCharMotion, dlIsMaterialVariant, dlMaterialCharMotion, dlLineSungWidth, dlCustomColors, dlDeepenHex, dlDeepenStrength, dlDisplayColors, DL_VARIANT_DEFAULT_COLORS, dlNeonCharMotion, dlNeonChars, dlNearScreenEdge, dlVariantColors, dlVerticalCharColor, dlVerticalTheme, dlWindowSize, dlFitHorizontalLine, dlSplitWordsTwoLines, dlVerticalFitFontSize, dlFitVerticalLine, dlSubFontSize, normalizeDlStyle, resolveDlBadge, resolveDlLocked } from '../lib/desktopLyricStyle';
+import type { DlBadgeKind, DlMaterialVariant, DlVerticalTheme } from '../lib/desktopLyricStyle';
 import { verticalSubTokens } from '../lib/lyrics';
 import { lyricAnimChars, lyricAnimCharColor, lyricAnimCharState, lyricAnimCurrentIndex, normalizeLyricAnim } from '../lib/lyricAnim';
 import type { LyricAnimStyle } from '../lib/lyricAnim';
@@ -30,11 +30,13 @@ function Icon({ children, filled }: { children: React.ReactNode; filled?: boolea
     </svg>
   );
 }
+// 上一首/下一首的竖线须是实心竖条：无宽度的线 path 又 stroke="none"
+// 画不出来，只剩三角会跟播放键长得一样（captain 2026-12-17 实报）。
 const IconPrev = () => (
-  <Icon filled><path d="M6 5v14" stroke="none" /><path d="M19 5v14L9 12z" stroke="none" /></Icon>
+  <Icon filled><path d="M5 5h2.4v14H5z" stroke="none" /><path d="M19 5v14L9 12z" stroke="none" /></Icon>
 );
 const IconNext = () => (
-  <Icon filled><path d="M18 5v14" stroke="none" /><path d="M5 5v14l10-7z" stroke="none" /></Icon>
+  <Icon filled><path d="M16.6 5H19v14h-2.4z" stroke="none" /><path d="M5 5v14l10-7z" stroke="none" /></Icon>
 );
 const IconPlay = () => (
   <Icon filled><path d="M7 4.5v15l13-7.5z" stroke="none" /></Icon>
@@ -223,10 +225,38 @@ function DlBadgeIcon({ kind }: { kind: DlBadgeKind }) {
   return <BadgeSnow />;
 }
 
+// 画布尺寸跟随（captain 2026-12-17 实报横竖切换 bug）：
+// 切横/竖样式时新粒子层先按旧窗尺寸挂载，窗口随后才
+// setSize 到新朝向；画布 CSS 是 100%×100%， backing store
+// 若只在挂载时量一次，就会被拉伸成扁的（暗夜星尘菱片压
+// 成横条、霜窗冰晶被放大、余烬烟缕糊成幕）。ResizeObserver
+// 盯住画布实际尺寸，变了就递增 tick 让绘制 effect 按新
+// 尺寸重建 backing store 与粒子分布。
+function useCanvasResizeTick(ref: React.RefObject<HTMLCanvasElement | null>): number {
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    let lastW = el.clientWidth;
+    let lastH = el.clientHeight;
+    const ro = new ResizeObserver(() => {
+      const w = el.clientWidth;
+      const h = el.clientHeight;
+      if (w === lastW && h === lastH) return;
+      lastW = w; lastH = h;
+      setTick((t) => t + 1);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [ref]);
+  return tick;
+}
+
 // 竖排主题粒子层：樱花瓣飘落/银粉尘埃/双层雪花，canvas
 // rAF 驱动，粒子数克制；暂停只画一帧静止、隐藏不画。
 function DlParticles({ theme, playing, highlightColor, highlightCustom }: { theme: DlVerticalTheme; playing: boolean; highlightColor: string; highlightCustom: boolean }) {
   const ref = useRef<HTMLCanvasElement | null>(null);
+  const resizeTick = useCanvasResizeTick(ref);
   useEffect(() => {
     const canvas = ref.current;
     if (!canvas) return;
@@ -252,6 +282,7 @@ function DlParticles({ theme, playing, highlightColor, highlightCustom }: { them
     const flakes = theme === 'ice'
       ? Array.from({ length: 7 }, () => ({ x: rnd(10, W - 10), y: rnd(0, H), r: rnd(7, 13), vy: rnd(5, 11), rot: rnd(0, 6.28), vr: rnd(-0.25, 0.25), ph: rnd(0, 6.28) }))
       : [];
+
     let raf = 0; let last = performance.now();
     const drawFlake = (x: number, y: number, r: number, rot: number, alpha: number) => {
       ctx.save(); ctx.translate(x, y); ctx.rotate(rot);
@@ -268,6 +299,7 @@ function DlParticles({ theme, playing, highlightColor, highlightCustom }: { them
       }
       ctx.restore();
     };
+
     const frame = (now: number) => {
       const dt = Math.min(0.05, (now - last) / 1000); last = now;
       if (!document.hidden) {
@@ -298,7 +330,7 @@ function DlParticles({ theme, playing, highlightColor, highlightCustom }: { them
     };
     raf = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(raf);
-  }, [theme, playing, highlightColor, highlightCustom]);
+  }, [theme, playing, highlightColor, highlightCustom, resizeTick]);
   return <canvas ref={ref} className="dl-particles" aria-hidden="true" />;
 }
 
@@ -311,10 +343,11 @@ function DlRainGalaxy({ variant, playing, highlightColor, highlightCustom }: {
   variant: 'rain' | 'galaxy'; playing: boolean; highlightColor: string; highlightCustom: boolean;
 }) {
   const ref = useRef<HTMLCanvasElement | null>(null);
+  const resizeTick = useCanvasResizeTick(ref);
   useEffect(() => {
     const cv = ref.current; if (!cv) return;
     const ctx = cv.getContext('2d'); if (!ctx) return;
-    const dpr = Math.min(1.5, window.devicePixelRatio || 1);
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
     const W = cv.clientWidth || 900; const H = cv.clientHeight || 160;
     cv.width = W * dpr; cv.height = H * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const hi = highlightCustom ? highlightColor.match(/^#([0-9a-f]{6})$/i) : null;
@@ -329,7 +362,9 @@ function DlRainGalaxy({ variant, playing, highlightColor, highlightCustom }: {
       x: rnd(0, W), y: rnd(0, H), r: rnd(0.5, 1.9), ph: rnd(0, 6.28),
       drift: rnd(2.5, 7), warm: Math.random(), depth: Math.random(),
     }));
+
     let raf = 0; let last = performance.now();
+
     const frame = (now: number) => {
       const dt = Math.min(0.05, (now - last) / 1000); last = now;
       if (!document.hidden) {
@@ -370,16 +405,522 @@ function DlRainGalaxy({ variant, playing, highlightColor, highlightCustom }: {
     };
     raf = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(raf);
-  }, [variant, playing, highlightColor, highlightCustom]);
+  }, [variant, playing, highlightColor, highlightCustom, resizeTick]);
   return <canvas ref={ref} className="dl-rain-galaxy" aria-hidden="true" />;
+}
+
+
+// 材质七版右上角小角标：captain 定丝绒微光、全息珍珠母、
+// 熔岩余烬保留角标，其余版式跟随样式时不渲染；唱到出现、脉动后淡出。
+function DlMaterialBadge({ variant }: { variant: DlMaterialVariant }) {
+  const common = { viewBox: '0 0 24 24', 'aria-hidden': true } as const;
+  switch (variant) {
+    case 'velvet': return <svg {...common}><path d="M12 2c1 6 3 9 9 10-6 1-8 4-9 10-1-6-3-9-9-10 6-1 8-4 9-10Z" fill="currentColor" opacity=".9"/></svg>;
+    case 'pearl': return <svg {...common}><path d="M12 2 19 12 12 22 5 12Z" fill="currentColor" opacity=".9"/><path d="M5 12h14M12 2v20" stroke="#fff" strokeOpacity=".5"/></svg>;
+    case 'ember': return <svg {...common}><path d="M12 2c1 6 3 9 9 10-6 1-8 4-9 10-1-6-3-9-9-10 6-1 8-4 9-10Z" fill="currentColor" opacity=".9"/></svg>;
+    default: return null;
+  }
+}
+
+// 材质七版特效层：粒子形状/运动每版不同，可见但克制，
+// 暂停画一帧、隐藏不画。流光 captain 2026-12-17 定直接删。
+// 熔岩余烬用
+// 正文/高亮双色做灰烬片+余烬碎块+火星+烟缕；丝绒微光
+// 做光滑缎面光泽（captain 2026-12-17 定不要毛毛的，
+// 绒毛纤维全删，只留羽化光泽片、片间透明，captain
+// 2026-12-17 定删底晕/褶皱带/扫光，透明背景壁纸透出）；
+// 全息珍珠母、凝脂白瓷退回最初版特效（captain 2026-12-17
+// 定：贝母片/釉池/扫光束都不行，用最初版只换颜色）：
+// 珍珠母菱形粒子旋转漂移、凝脂圆点浮尘，颜色走已定的
+// 暖灰珍珠白 / 奶白整版；霜窗雾印是雪花冰晶粒子
+// （captain 截图指认动的雪花要优化、不是背景）：真实
+// 六角枝晶多形态精灵慢落翻面，冰蓝整版；其余版跟高亮色。
+function DlMaterialParticles({ variant, playing, color, bodyColor }: {
+  variant: DlMaterialVariant; playing: boolean; color: string; bodyColor: string;
+}) {
+  const ref = useRef<HTMLCanvasElement | null>(null);
+  const resizeTick = useCanvasResizeTick(ref);
+  useEffect(() => {
+    const cv = ref.current; if (!cv) return;
+    const ctx = cv.getContext('2d'); if (!ctx) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const W = cv.clientWidth || 900; const H = cv.clientHeight || 170;
+    cv.width = W * dpr; cv.height = H * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const parseRgb = (hex: string, fallback: number[]) => {
+      const m = hex.match(/^#([0-9a-f]{6})$/i);
+      return m ? [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16)) : fallback;
+    };
+    const rgb = parseRgb(color, [255, 255, 255]);
+    const bodyRgb = parseRgb(bodyColor, rgb);
+    const rgba = (a: number) => `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${a})`;
+    const mix = (a: number[], b: number[], t: number) => a.map((v, i) => Math.round(v + (b[i] - v) * t));
+    const rgbaOf = (c: number[], a: number) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
+    const rnd = (a: number, b: number) => a + Math.random() * (b - a);
+    const count = 34;
+    const ps = Array.from({ length: count }, () => ({
+      x: rnd(0, W), y: rnd(0, H), r: rnd(1.2, 3.6), ph: rnd(0, 6.28),
+      vx: rnd(-7, 7), vy: rnd(7, 22), rot: rnd(0, 6.28), vr: rnd(-0.7, 0.7),
+    }));
+    // 熔岩余烬背景优化（captain 定 B 烟灰烬，要像真余烬、真实
+    // 自然）：不再是灰色椭圆点。灰烬片不规则多边形翻滚上浮、
+    // 余烬碎块深色炭壳包着明灭的热芯（越升越冷却变暗缩小）、
+    // 细火星带短拖尾窜升、底层 faint 烟缕缓慢升腾。字/角标仍
+    // B 烟灰烬整版色；只有最热的芯带一点去饱和暖灰，不回橙色。
+    const emberCore = mix(rgb, [216, 190, 165], 0.42);
+    const emberHot = mix(emberCore, [255, 244, 230], 0.45);
+    const emberCrust = mix(bodyRgb, [0, 0, 0], 0.45);
+    const emberMid = mix(bodyRgb, emberCore, 0.65);
+    const emberBits = variant === 'ember'
+      ? [
+          ...Array.from({ length: 22 }, () => ({
+            kind: 'ash', x: rnd(0, W), y: rnd(0, H), r: rnd(2, 4.8),
+            ph: rnd(0, 6.28), vy: rnd(6, 15), sway: rnd(5, 14),
+            rot: rnd(0, 6.28), vr: rnd(-0.9, 0.9), depth: rnd(0.25, 1),
+            seed: Array.from({ length: 6 }, () => rnd(0.55, 1.25)),
+            f1: 0, f2: 0,
+          })),
+          ...Array.from({ length: 26 }, () => ({
+            kind: 'ember', x: rnd(0, W), y: rnd(0, H), r: rnd(1.5, 3.6),
+            ph: rnd(0, 6.28), vy: rnd(13, 34), sway: rnd(6, 18),
+            rot: rnd(0, 6.28), vr: rnd(-1.6, 1.6), depth: rnd(0.3, 1),
+            seed: Array.from({ length: 5 }, () => rnd(0.5, 1.3)),
+            f1: rnd(2.1, 4.3), f2: rnd(5.7, 9.1),
+          })),
+          ...Array.from({ length: 18 }, () => ({
+            kind: 'spark', x: rnd(0, W), y: rnd(0, H), r: rnd(0.6, 1.3),
+            ph: rnd(0, 6.28), vy: rnd(30, 62), sway: rnd(4, 12),
+            rot: 0, vr: 0, depth: rnd(0.4, 1),
+            seed: [] as number[],
+            f1: rnd(3, 6), f2: rnd(8, 13),
+          })),
+        ].sort((a, b) => a.depth - b.depth)
+      : [];
+    const emberWisps = variant === 'ember'
+      ? Array.from({ length: 6 }, (_, i) => ({
+          x: (i + rnd(0.1, 0.9)) * W / 6, y: rnd(0, H),
+          rx: rnd(90, 190), ry: rnd(26, 55),
+          ph: rnd(0, 6.28), vy: rnd(4, 9),
+        }))
+      : [];
+    // 流光夜话去毛（captain 2026-12-17 定：不要毛毛的）：
+    // 毛纤维全删，不再一根根画毛。只留光滑的
+    // 丝绒光泽——几片彼此分离的柔光缎面，边缘羽化到全
+    // 透明，片与片之间、歌词四周大面积透明，壁纸直接透
+    // 出来；不垫底、不满铺、不扫光。光泽片独立漂移，动
+    // 得明显（captain 定丝绒会动、要看得见动）。
+    const velvetDeep = mix(rgb, [52, 14, 34], 0.82);
+    const velvetMid = mix(rgb, [122, 42, 72], 0.55);
+    const velvetLight = mix(rgb, [255, 255, 255], 0.5);
+    const velvetTuftSprite = (rx: number, ry: number, seed: number) => {
+      const pad = 34;
+      const width = rx * 2 + pad * 2;
+      const height = ry * 2 + pad * 2;
+      const sprite = document.createElement('canvas');
+      sprite.width = width * dpr; sprite.height = height * dpr;
+      const pc = sprite.getContext('2d');
+      if (!pc) return { sprite, width, height };
+      pc.setTransform(dpr, 0, 0, dpr, width / 2, height / 2);
+      pc.lineCap = 'round';
+      // 光滑缎面：一条缓弯的宽光带，深—中—亮三层叠出
+      // 丝绒受光的明暗过渡，全部羽化，没有一根毛、没有
+      // 锐边。弯向随 seed 变，每片形状不同。
+      const bend = Math.sin(seed) * ry * 0.9;
+      const band = (dy: number, lw: number, col: number[], a: number, blur: number) => {
+        pc.save();
+        pc.filter = `blur(${blur}px)`;
+        const g = pc.createLinearGradient(-rx, 0, rx, 0);
+        g.addColorStop(0, rgbaOf(col, 0));
+        g.addColorStop(0.28, rgbaOf(col, a));
+        g.addColorStop(0.72, rgbaOf(col, a));
+        g.addColorStop(1, rgbaOf(col, 0));
+        pc.strokeStyle = g;
+        pc.lineWidth = lw;
+        pc.beginPath();
+        pc.moveTo(-rx, dy + bend * 0.4);
+        pc.bezierCurveTo(-rx * 0.35, dy - bend, rx * 0.35, dy + bend, rx, dy - bend * 0.4);
+        pc.stroke();
+        pc.restore();
+      };
+      band(ry * 0.35, ry * 1.9, velvetDeep, 0.26, 12);
+      band(0, ry * 1.5, velvetMid, 0.3, 10);
+      band(-ry * 0.38, ry * 0.7, velvetLight, 0.24, 7);
+      return { sprite, width, height };
+    };
+    const velvetTuftCount = Math.max(12, Math.min(22, Math.round(W / 58)));
+    const velvetTufts = variant === 'velvet'
+      ? Array.from({ length: velvetTuftCount }, () => {
+          const rx = rnd(36, 82); const ry = rnd(8, 17);
+          const { sprite, width, height } = velvetTuftSprite(rx, ry, rnd(0, 6.28));
+          return {
+            sprite, width, height,
+            x: rnd(W * 0.08, W * 0.92), y: rnd(H * 0.14, H * 0.86),
+            ph: rnd(0, 6.28), ph2: rnd(0, 6.28),
+            driftX: rnd(11, 18), driftY: rnd(4.5, 8),
+            speed: rnd(0.48, 0.68), rot: rnd(0.025, 0.045),
+          };
+        })
+      : [];
+    // 小点点加回（captain 2026-12-17 定：去毛版小点没了，
+    // 加）：散布的微光小点是流光夜话的一部分，去毛只删
+    // 毛纤维、不删小点。上一版 48 颗、半径 0.7–1.5、亮度
+    // 归零式明暗，预览里几乎看不见；现按窗宽给足密度、
+    // 半径放大一档、亮度留底不归零，慢明慢暗跟着漂，
+    // 不闪星、不成底。
+    const velvetGlints = variant === 'velvet'
+      ? Array.from({ length: Math.max(80, Math.min(150, Math.round(W / 8))) }, () => ({
+          x: rnd(0, W), y: rnd(0, H), r: rnd(0.9, 2.1),
+          ph: rnd(0, 6.28), f: rnd(0.25, 0.6),
+        }))
+      : [];
+    // 霜窗雾印雪花冰晶粒子（captain 2026-12-17 截图指认：
+    // 说的不是背景，是那些动的雪花冰晶要优化）。旧版是规整
+    // 星形雪花（六根等长直线+小叉），太假。真雪晶是六角
+    // 对称的枝晶：主臂带约 60° 侧枝、侧枝再分细枝，越靠
+    // 尖端越细越淡；形态分星状枝晶、蕨状枝晶、
+    // 淞附（臂上粘着雾凇小滴）、针簇；六角板像蜘蛛网，captain 定删。所以预渲染一图集真实
+    // 雪晶精灵（3 倍超采样保证边缘干净），每颗形态/大小/
+    // 景深不同：远的小而淡、近的大而柔焦，慢落、横摆、缓
+    // 转、翻面压扁（雪花飘落时会翻），间隙有细小冰尘。
+    // 不做背景霜层，桌面本身透明，只有雪晶粒子透出来。
+    const frostDeep = mix(bodyRgb, [58, 92, 122], 0.55);
+    const frostMid = mix(bodyRgb, rgb, 0.45);
+    const frostLight = mix(rgb, [255, 255, 255], 0.55);
+    type FrostKind = 'dendrite' | 'fern' | 'rimed' | 'needle';
+    const frostBranch = (
+      c: CanvasRenderingContext2D, x: number, y: number, ang: number,
+      len: number, width: number, depth: number, alpha: number, fern: number,
+    ) => {
+      if (len < 3 || depth > 3) return;
+      const steps = Math.max(3, Math.round(len / 6));
+      let cx = x; let cy = y;
+      for (let s = 0; s < steps; s++) {
+        const t = s / steps;
+        const nx = cx + Math.cos(ang) * len / steps;
+        const ny = cy + Math.sin(ang) * len / steps;
+        const w = Math.max(0.7, width * (1 - t * 0.78));
+        const a = alpha * (1 - t * 0.35);
+        // 晕边+冰体+亮芯三层，雪晶才有冰的厚度不是线条画。
+        c.strokeStyle = rgbaOf(frostDeep, a * 0.28); c.lineWidth = w + 3.2;
+        c.beginPath(); c.moveTo(cx, cy); c.lineTo(nx, ny); c.stroke();
+        c.strokeStyle = rgbaOf(frostMid, a * 0.75); c.lineWidth = w + 0.8;
+        c.beginPath(); c.moveTo(cx, cy); c.lineTo(nx, ny); c.stroke();
+        c.strokeStyle = rgbaOf(frostLight, a); c.lineWidth = Math.max(0.6, w * 0.55);
+        c.beginPath(); c.moveTo(cx, cy); c.lineTo(nx, ny); c.stroke();
+        // 60° 侧枝：中段最长、隔段长，不对称才真，不成毛球。
+        if (depth < 2 && s % 2 === 0 && t > 0.12 && t < 0.92 && Math.random() < 0.85) {
+          const profile = Math.sin(Math.PI * (0.15 + 0.75 * t));
+          for (const side of [-1, 1]) {
+            if (Math.random() < 0.12) continue;
+            frostBranch(c, nx, ny, ang + side * (0.96 + Math.random() * 0.17),
+              len * 0.34 * profile * fern * rnd(0.8, 1.1),
+              width * 0.58, depth + 1, alpha * 0.92, fern);
+          }
+        }
+        cx = nx; cy = ny;
+      }
+      c.strokeStyle = rgbaOf(frostLight, alpha * 0.9); c.lineWidth = 1;
+      c.beginPath(); c.moveTo(cx, cy);
+      c.lineTo(cx + Math.cos(ang) * len * 0.06, cy + Math.sin(ang) * len * 0.06);
+      c.stroke();
+    };
+    const frostSprite = (kind: FrostKind, radius: number) => {
+      const SS = 3;
+      const size = Math.ceil(radius * 2 * SS) + 12;
+      const cv2 = document.createElement('canvas');
+      cv2.width = size; cv2.height = size;
+      const c = cv2.getContext('2d');
+      if (!c) return cv2;
+      c.lineCap = 'round';
+      const ctr = size / 2; const R = radius * SS;
+      const base = rnd(0, Math.PI / 3);
+      if (kind === 'dendrite' || kind === 'fern') {
+        const fern = kind === 'fern' ? 1.15 : 0.85;
+        for (let k = 0; k < 6; k++) {
+          frostBranch(c, ctr, ctr, base + k * Math.PI / 3,
+            R * rnd(0.9, 1), Math.max(1.6, R * 0.055), 0, 0.92, fern);
+        }
+        c.beginPath();
+        for (let k = 0; k < 6; k++) {
+          const px = ctr + Math.cos(base + k * Math.PI / 3) * R * 0.14;
+          const py = ctr + Math.sin(base + k * Math.PI / 3) * R * 0.14;
+          if (k === 0) c.moveTo(px, py); else c.lineTo(px, py);
+        }
+        c.closePath();
+        c.fillStyle = rgbaOf(frostMid, 0.47); c.fill();
+        c.strokeStyle = rgbaOf(frostLight, 0.86); c.lineWidth = 1.4; c.stroke();
+      } else if (kind === 'rimed') {
+        for (let k = 0; k < 6; k++) {
+          frostBranch(c, ctr, ctr, base + k * Math.PI / 3,
+            R * rnd(0.72, 0.9), Math.max(2.4, R * 0.11), 1, 0.92, 0.55);
+        }
+        // 淞附小滴：雾滴冻在臂上，大小不一贴着臂分布。
+        for (let i = 0; i < 46; i++) {
+          const ang = base + Math.floor(rnd(0, 6)) * Math.PI / 3 + rnd(-0.16, 0.16);
+          const dist = R * rnd(0.1, 0.85);
+          c.fillStyle = rgbaOf(frostLight, rnd(0.47, 0.88));
+          c.beginPath();
+          c.arc(ctr + Math.cos(ang) * dist, ctr + Math.sin(ang) * dist,
+            rnd(0.6, 1.7) * SS / 2 + 0.6, 0, 6.29);
+          c.fill();
+        }
+      } else {
+        for (let k = 0; k < 3; k++) {
+          const ang = base + k * Math.PI / 3 + rnd(-0.1, 0.1);
+          const L = R * rnd(0.85, 1);
+          frostBranch(c, ctr, ctr, ang, L, Math.max(1.5, R * 0.05), 2, 0.92, 0.4);
+          frostBranch(c, ctr, ctr, ang + Math.PI, L, Math.max(1.5, R * 0.05), 2, 0.92, 0.4);
+        }
+        c.fillStyle = rgbaOf(frostLight, 0.78);
+        c.beginPath(); c.arc(ctr, ctr, R * 0.09, 0, 6.29); c.fill();
+      }
+      return cv2;
+    };
+    const frostKinds: FrostKind[] = [
+      'dendrite', 'dendrite', 'dendrite', 'dendrite', 'dendrite', 'dendrite',
+      'fern', 'fern', 'fern', 'fern', 'rimed', 'rimed', 'needle', 'needle',
+    ];
+    const frostFlakes = variant === 'frost'
+      ? Array.from({ length: 40 }, () => {
+          const depth = Math.pow(Math.random(), 1.15);
+          // captain 2026-12-17 实报冰晶太大：半径由 5.5–22.5
+          // 缩到 2.6–12.4（直径最大约 25px，不再盖过歌词字），
+          // 形态/数量/落速/颜色全不变。
+          const radius = 3.2 + depth * 8 + rnd(-0.6, 1.2);
+          const kind = radius < 4.5
+            ? (['dendrite', 'needle', 'rimed'] as FrostKind[])[Math.floor(rnd(0, 3))]
+            : frostKinds[Math.floor(rnd(0, frostKinds.length))];
+          return {
+            sprite: frostSprite(kind, radius), radius,
+            x: rnd(-20, W + 20), y: rnd(-20, H + 20), depth,
+            vy: 5 + depth * 15, sway: rnd(6, 18), ph: rnd(0, 6.28),
+            rot: rnd(0, 6.28), vr: rnd(-0.16, 0.16), tumble: rnd(0.25, 0.6),
+            alpha: 0.49 + depth * 0.51,
+          };
+        }).sort((a, b) => a.depth - b.depth)
+      : [];
+    const frostDust = variant === 'frost'
+      ? Array.from({ length: 70 }, () => ({
+          x: rnd(0, W), y: rnd(0, H), r: rnd(0.6, 1.8),
+          vy: rnd(4, 12), ph: rnd(0, 6.28),
+        }))
+      : [];
+    let raf = 0; let last = performance.now();
+    const shard = (x: number, y: number, r: number, rot: number, seed: number[], squash: number) => {
+      ctx.beginPath();
+      seed.forEach((sv, k) => {
+        const a = rot + k * Math.PI * 2 / seed.length;
+        const px = x + Math.cos(a) * r * sv;
+        const py = y + Math.sin(a) * r * sv * squash;
+        if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      });
+      ctx.closePath(); ctx.fill();
+    };
+    const drawEmber = (now: number, dt: number) => {
+      const t = now / 1000;
+      // 烟缕：大团低浓度灰雾缓慢升腾漂移，呼吸形变，不成圈。
+      for (const w of emberWisps) {
+        if (playing) {
+          w.y -= w.vy * dt;
+          w.x += Math.sin(t / 2.8 + w.ph) * 7 * dt;
+        }
+        if (w.y < -70) { w.y = H + 70; w.x = rnd(0, W); }
+        const breathe = 0.85 + 0.15 * Math.sin(t / 2.2 + w.ph);
+        ctx.save();
+        ctx.translate(w.x, w.y);
+        ctx.scale(w.rx * breathe, w.ry * (2 - breathe));
+        const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+        g.addColorStop(0, rgbaOf(bodyRgb, 0.055));
+        g.addColorStop(0.55, rgbaOf(bodyRgb, 0.028));
+        g.addColorStop(1, rgbaOf(bodyRgb, 0));
+        ctx.fillStyle = g;
+        ctx.beginPath(); ctx.arc(0, 0, 1, 0, 6.29); ctx.fill();
+        ctx.restore();
+      }
+      for (const p of emberBits) {
+        if (playing) {
+          p.y -= p.vy * dt;
+          p.x += (Math.sin(t * 1.4 + p.ph) * p.sway
+            + Math.sin(t * 0.37 + p.ph * 2) * 3) * dt;
+          p.rot += p.vr * dt;
+        }
+        if (p.y < -12) { p.y = H + 12; p.x = rnd(0, W); }
+        if (p.x < -12) p.x = W + 12;
+        if (p.x > W + 12) p.x = -12;
+        // 冷却：升得越高越暗（热源在下方），不靠整齐正弦呼吸。
+        const cool = Math.max(0.25, Math.min(1, (p.y + 30) / (H * 0.75)));
+        if (p.kind === 'ash') {
+          // 灰烬片翻滚：纵向压扁随翻滚变化，像薄片在热气流里打转。
+          const squash = 0.35 + 0.65 * Math.abs(Math.cos(t * 0.9 + p.ph));
+          ctx.fillStyle = rgbaOf(mix(bodyRgb, rgb, 0.35 * p.depth),
+            (0.28 + 0.47 * p.depth) * cool);
+          shard(p.x, p.y, p.r, p.rot, p.seed, squash);
+        } else if (p.kind === 'ember') {
+          // 明灭：双频叠加不规则闪烁，偶发一次窜亮（flare）。
+          const flick = 0.55 + 0.45 * Math.sin(t * p.f1 + p.ph)
+            * Math.sin(t * p.f2 + p.ph * 1.7);
+          const flare = Math.sin(t * 0.53 + p.ph * 3.1) > 0.93 ? 1.9 : 1;
+          const heat = Math.max(0, Math.min(1, flick * flare)) * cool;
+          const r = p.r * (0.75 + 0.45 * cool);
+          const hr = r * (2.6 + 1.6 * heat);
+          const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, hr);
+          g.addColorStop(0, rgbaOf(emberCore, 0.05 + 0.13 * heat * p.depth));
+          g.addColorStop(1, rgbaOf(emberCore, 0));
+          ctx.fillStyle = g;
+          ctx.beginPath(); ctx.arc(p.x, p.y, hr, 0, 6.29); ctx.fill();
+          // 深色炭壳 + 偏心的热芯裂口，不画规整圆点/白高光。
+          ctx.fillStyle = rgbaOf(emberCrust, 0.6 + 0.3 * p.depth);
+          shard(p.x, p.y, r, p.rot, p.seed, 0.82);
+          const cx = p.x + Math.cos(p.rot) * r * 0.18;
+          const cy = p.y + Math.sin(p.rot) * r * 0.18;
+          ctx.fillStyle = rgbaOf(emberMid, 0.47 + 0.5 * heat);
+          shard(cx, cy, r * 0.58, p.rot + 0.5, p.seed, 0.8);
+          if (heat > 0.55) {
+            ctx.fillStyle = rgbaOf(emberHot, 0.78 * heat);
+            ctx.beginPath(); ctx.arc(cx, cy, r * 0.22, 0, 6.29); ctx.fill();
+          }
+        } else {
+          const flick = 0.4 + 0.6 * Math.abs(
+            Math.sin(t * p.f1 + p.ph) * Math.sin(t * p.f2));
+          const heat = flick * cool;
+          // 火星拖尾在下方（运动方向向上），逐段收淡。
+          const tl = p.vy * 0.16;
+          ctx.lineCap = 'round'; ctx.lineWidth = 1;
+          for (let k = 0; k < 4; k++) {
+            ctx.strokeStyle = rgbaOf(emberCore, 0.47 * heat * (1 - k / 4));
+            ctx.beginPath();
+            ctx.moveTo(p.x + Math.sin(t * 2 + p.ph + k) * 1.2, p.y + tl * k / 4);
+            ctx.lineTo(p.x + Math.sin(t * 2 + p.ph + k + 1) * 1.2, p.y + tl * (k + 1) / 4);
+            ctx.stroke();
+          }
+          ctx.fillStyle = rgbaOf(mix(rgb, emberHot, heat), 0.35 + 0.63 * heat);
+          ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, 6.29); ctx.fill();
+        }
+      }
+    };
+    const drawVelvet = (now: number) => {
+      const t = now / 1000;
+      // 每簇独立漂移：横向 ±11–18px 再叠 ±5px 慢波，纵向
+      // ±4.5–8px 起伏，带轻微转角与呼吸缩放。几秒内位移
+      // 就有几十像素，动得明显，但不整层平移、不成底。
+      for (const tuft of velvetTufts) {
+        const x = tuft.x
+          + Math.sin(t * tuft.speed + tuft.ph) * tuft.driftX
+          + Math.sin(t * 0.21 + tuft.ph2) * 5;
+        const y = tuft.y
+          + Math.cos(t * tuft.speed * 0.78 + tuft.ph2) * tuft.driftY;
+        const scale = 1 + 0.045 * Math.sin(t * 0.62 + tuft.ph);
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(Math.sin(t * 0.5 + tuft.ph2) * tuft.rot);
+        ctx.scale(scale, 1 + 0.03 * Math.cos(t * 0.55 + tuft.ph2));
+        ctx.globalAlpha = 0.88 + 0.12 * Math.sin(t * 0.45 + tuft.ph);
+        ctx.drawImage(tuft.sprite, -tuft.width / 2, -tuft.height / 2,
+          tuft.width, tuft.height);
+        ctx.restore();
+      }
+      // 小点点也跟着漂，亮度留底（0.35 起）不归零，
+      // 大颗带一圈淡晕，小颗就是干净的点。
+      for (const gl of velvetGlints) {
+        const a = 0.35 + Math.max(0, Math.sin(t * gl.f + gl.ph)) ** 2 * 0.55;
+        const x = gl.x + Math.sin(t * 0.52 + gl.ph) * 9;
+        const y = gl.y + Math.cos(t * 0.4 + gl.ph * 1.3) * 4;
+        if (gl.r > 1.5) {
+          const halo = ctx.createRadialGradient(x, y, 0, x, y, gl.r * 2.6);
+          halo.addColorStop(0, rgbaOf(velvetLight, a * 0.22));
+          halo.addColorStop(1, rgbaOf(velvetLight, 0));
+          ctx.fillStyle = halo;
+          ctx.beginPath(); ctx.arc(x, y, gl.r * 2.6, 0, 6.29); ctx.fill();
+        }
+        ctx.fillStyle = rgbaOf(velvetLight, a);
+        ctx.beginPath(); ctx.arc(x, y, gl.r, 0, 6.29); ctx.fill();
+      }
+    };
+    const drawFrost = (now: number, dt: number) => {
+      const t = now / 1000;
+      // 冰尘：雪晶间隙的细小冰粒，慢落微闪，不抢雪晶。
+      for (const p of frostDust) {
+        if (playing) p.y += p.vy * dt;
+        if (p.y > H + 6) { p.y = -6; p.x = rnd(0, W); }
+        const tw = 0.35 + 0.65 * Math.abs(Math.sin(t * 0.9 + p.ph));
+        ctx.fillStyle = rgbaOf(frostLight, 0.3 * tw);
+        ctx.beginPath();
+        ctx.arc(p.x + Math.sin(t * 0.7 + p.ph) * 6, p.y, p.r, 0, 6.29);
+        ctx.fill();
+      }
+      // 雪晶粒子：慢落+横摆+缓转+翻面压扁，景深决定大小/
+      // 速度/浓度；近层大雪晶靠精灵本身柔边不硬切。透明底，
+      // 没有背景霜层——动的只有这些雪花冰晶本身。
+      for (const p of frostFlakes) {
+        if (playing) {
+          p.y += p.vy * dt;
+          p.rot += p.vr * dt;
+        }
+        if (p.y > H + 40) { p.y = -40; p.x = rnd(0, W); }
+        const x = p.x + Math.sin(t * 0.55 + p.ph) * p.sway
+          + Math.sin(t * 0.13 + p.ph) * 8;
+        const squash = 0.68 + 0.32 * Math.abs(Math.cos(t * p.tumble + p.ph));
+        const size = p.radius * 2 + 4;
+        ctx.save();
+        ctx.translate(x, p.y);
+        ctx.rotate(p.rot);
+        ctx.scale(1, squash);
+        ctx.globalAlpha = p.alpha;
+        ctx.drawImage(p.sprite, -size / 2, -size / 2, size, size);
+        ctx.restore();
+      }
+    };
+    const frame = (now: number) => {
+      const dt = Math.min(0.05, (now - last) / 1000); last = now;
+      if (!document.hidden) {
+        ctx.clearRect(0, 0, W, H);
+        if (variant === 'ember') drawEmber(now, dt);
+        else if (variant === 'velvet') drawVelvet(now);
+        else if (variant === 'frost') drawFrost(now, dt);
+        else for (const p of ps) {
+          const tw = 0.45 + 0.55 * Math.abs(Math.sin(now / 850 + p.ph));
+          if (playing) {
+            p.rot += p.vr * dt;
+            if (variant === 'abyss') { p.y -= p.vy * dt; p.x += Math.sin(now / 700 + p.ph) * 10 * dt; }
+            else if (variant === 'obsidian') { p.x += (W / 2 - p.x) * 0.035 * dt + p.vx * dt; p.y += (H / 2 - p.y) * 0.035 * dt; }
+            else { p.x += p.vx * dt; p.y += Math.sin(now / 1100 + p.ph) * 7 * dt; }
+          }
+          if (p.y < -10) { p.y = H + 10; p.x = rnd(0, W); }
+          if (p.y > H + 10) { p.y = -10; p.x = rnd(0, W); }
+          if (p.x < -12) p.x = W + 12;
+          if (p.x > W + 12) p.x = -12;
+          const a = 0.28 + 0.5 * tw;
+          if (variant === 'abyss') { ctx.strokeStyle = rgba(a); ctx.lineWidth = 1.1; ctx.beginPath(); ctx.arc(p.x, p.y, p.r * 1.35, 0, 6.29); ctx.stroke(); }
+          else if (variant === 'obsidian' || variant === 'pearl') {
+            ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot); ctx.fillStyle = rgba(a);
+            ctx.beginPath(); ctx.moveTo(0, -p.r * 1.8); ctx.lineTo(p.r, 0); ctx.lineTo(0, p.r * 1.8); ctx.lineTo(-p.r, 0); ctx.closePath(); ctx.fill(); ctx.restore();
+          } else { ctx.fillStyle = rgba(a * 0.85); ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, 6.29); ctx.fill(); }
+        }
+      }
+      if (playing) raf = requestAnimationFrame(frame);
+    };
+    raf = requestAnimationFrame(frame);
+    return () => cancelAnimationFrame(raf);
+  }, [variant, playing, color, bodyColor, resizeTick]);
+  return <canvas ref={ref} className="dl-material-particles" aria-hidden="true" />;
 }
 
 export default function DesktopLyric() {
   const [update, setUpdate] = useState<DesktopLyricUpdate | null>(null);
   // 色块排当前给哪个颜色选：正文 color / 高亮 highlight，null 收起。
   const [paletteTarget, setPaletteTarget] = useState<'color' | 'highlight' | null>(null);
+  // 正文/高亮调色板（系统取色窗）打开中：取色时鼠标必然移出歌词窗，
+  // 期间保活工具条与色块排，不然 input 被卸载、取色窗被取消。
+  // 取色窗关闭后窗口重新获焦，清掉保活恢复移出收起。
+  const [colorPickerOpen, setColorPickerOpen] = useState(false);
+  useEffect(() => {
+    const onFocus = () => setColorPickerOpen(false);
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, []);
   // 工具条样式菜单开关：与色块排互斥，点选/移出/锁定即收起。
   const [styleMenuOpen, setStyleMenuOpen] = useState(false);
+  // 预设色卡面板开关：与色块排/样式菜单互斥，点选/移出/锁定即收起。
+  const [presetOpen, setPresetOpen] = useState(false);
   // 换行转场：旧行淡出浮层（新行靠 key 重挂载淡入上浮，
   // CSS 动画 320ms）。只留上一行，快速切歌不叠影。
   const [fading, setFading] = useState<{ id: number; text: string; vertical: boolean } | null>(null);
@@ -454,6 +995,8 @@ export default function DesktopLyric() {
   // 与 neonChars 同序（含空格占位）；镭射/竖排主题走原 ref。
   const badgeElsRef = useRef<(HTMLSpanElement | null)[]>([]);
   const badgeKindRef = useRef<DlBadgeKind | null>(null);
+  const materialCharElsRef = useRef<(HTMLSpanElement | null)[]>([]);
+  const materialBadgeElsRef = useRef<(HTMLSpanElement | null)[]>([]);
 
   // 星芒一帧：正文白未唱 40%、已唱冰蓝全浓度（预览 560，
   // 星河背景在字下层）、当前字跳起 11px 放大
@@ -598,8 +1141,44 @@ export default function DesktopLyric() {
     });
   };
 
+
+  // 材质七版一帧：已唱高亮色、未唱正文淡显，当前字专属
+  // 动作（丝绒/珍珠母/熔岩余烬另有右上角角标脉动）；高亮不圈字、无阴影。
+  const applyMaterial = () => {
+    const variant = variantRef.current;
+    if (!dlIsMaterialVariant(variant)) return;
+    const base = baseRef.current;
+    const wall = performance.now();
+    const tMs = base.playing ? base.tMs + (wall - base.at) : base.tMs;
+    const deepenT = dlDeepenStrength(flowStateRef.current.colorDeepenLevel);
+    const body = dlDeepenHex(flowStateRef.current.baseColor, deepenT);
+    const hi = dlDeepenHex(
+      flowStateRef.current.highlightCustom ? highlightColorRef.current : DL_VARIANT_DEFAULT_COLORS[variant].highlight,
+      deepenT);
+    neonCharsRef.current.forEach((c, i) => {
+      const el = materialCharElsRef.current[i];
+      const m = dlMaterialCharMotion(variant, tMs, c.start, c.end);
+      if (el) {
+        const sung = tMs >= c.start;
+        const unsungPct = (variant === 'ember' || variant === 'pearl' || variant === 'porcelain' || variant === 'frost') && !flowStateRef.current.colorCustom
+          ? 92 : Math.min(100, Math.round(48 + 34 * deepenT));
+        el.style.color = sung ? hi : `color-mix(in srgb, ${body} ${unsungPct}%, transparent)`;
+        el.style.transform = m.glow > 0
+          ? `translate(${m.xEm.toFixed(3)}em, ${m.yEm.toFixed(3)}em) scale(${m.scaleX.toFixed(3)}, ${m.scaleY.toFixed(3)}) rotate(${m.rotateDeg.toFixed(2)}deg)` : '';
+        el.style.filter = m.blurEm > 0.003 ? `blur(${m.blurEm.toFixed(3)}em)` : '';
+      }
+      const badge = materialBadgeElsRef.current[i];
+      if (badge) {
+        badge.style.color = hi;
+        badge.style.opacity = m.glow > 0.02 ? String(Math.min(1, 0.2 + m.glow)) : '0';
+        badge.style.transform = `scale(${(0.65 + 0.5 * m.glow).toFixed(2)}) rotate(${(Math.sin(wall / 520 + i) * 10).toFixed(0)}deg)`;
+      }
+    });
+  };
+
   const applyProgress = () => {
     if (variantRef.current === 'neon') { applyLaser(); return; }
+    if (dlIsMaterialVariant(variantRef.current)) { applyMaterial(); return; }
     if (themeRef.current) { applyVerticalTheme(); return; }
     if (!dlIsVerticalVariant(variantRef.current) && animRef.current !== 'light') { applyAnim(); applyBadge(); return; }
     applyBadge();
@@ -681,7 +1260,7 @@ export default function DesktopLyric() {
   // 不重渲染）；暂停时不空转，填充停在推送位置。镭射/竖排
   // 主题暂停也要跑（星光旋转/倒影波纹），常开 rAF。
   useEffect(() => {
-    if (!update?.playing && variantRef.current !== 'neon' && !themeRef.current) return;
+    if (!update?.playing && variantRef.current !== 'neon' && !themeRef.current && !dlIsMaterialVariant(variantRef.current)) return;
     let raf = 0;
     const loop = () => {
       applyProgress();
@@ -732,7 +1311,7 @@ export default function DesktopLyric() {
   const contextNext = multiLineEnabled && update?.nextLine && !displaySubs.includes(update.nextLine)
     ? update.nextLine : '';
   const locked = resolveDlLocked(localLocked, update?.locked);
-  const chromeVisible = dlChromeVisible(hover, locked);
+  const chromeVisible = dlChromeVisible(hover || colorPickerOpen, locked);
   const isVertical = dlIsVerticalVariant(style.variant);
   const vTheme = dlVerticalTheme(style.variant);
   const badgeKind = resolveDlBadge(style.variant, style.badge);
@@ -746,7 +1325,7 @@ export default function DesktopLyric() {
   // 横排长句 fit（captain 定）：先缩字号、缩到下限还装不下
   // 自动两行；基础字距按版式（极简 .28/双行 .18/星芒 .1）。
   const mainBaseSpacing = style.variant === 'minimal' ? 0.28
-    : style.variant === 'double' ? 0.18 : style.variant === 'neon' ? 0.1 : 0.02;
+    : style.variant === 'double' ? 0.18 : style.variant === 'neon' ? 0.1 : dlIsMaterialVariant(style.variant) ? 0.04 : 0.02;
   const mainFit = dlFitHorizontalLine(mainTextEarly, style.fontSize, style.letterSpacing, mainBaseSpacing);
   const mainRows = line && mainFit.lines > 1
     ? dlSplitWordsTwoLines(line.words)
@@ -868,7 +1447,9 @@ export default function DesktopLyric() {
   useEffect(() => {
     setHover(false);
     setPaletteTarget(null);
+    setColorPickerOpen(false);
     setStyleMenuOpen(false);
+    setPresetOpen(false);
     setVolumeOpen(false);
     setDeepenOpen(false);
   }, [locked]);
@@ -1041,7 +1622,7 @@ export default function DesktopLyric() {
     '--dl-letter-spacing': `${style.letterSpacing / 100}em`,
     '--dl-color': colors.color,
     '--dl-highlight': colors.highlightColor,
-    // 镭射统一色：扫描光带/初始字色/次行跟它走，与逐字色同源。
+    // 镭射统一色：初始字色/次行跟它走，与逐字色同源。
     '--dl-laser-color': dlLaserUnifiedColor({
       color: style.color, highlightColor: style.highlightColor,
       colorCustom: style.colorCustom, highlightCustom: style.highlightCustom,
@@ -1144,18 +1725,18 @@ export default function DesktopLyric() {
       style={wrapStyle}
       onMouseEnter={() => { if (!locked) setHover(true); }}
       onMouseMove={() => { if (!locked) setHover(true); }}
-      onMouseLeave={() => { setHover(false); setPaletteTarget(null); setStyleMenuOpen(false); setDeepenOpen(false); }}
+      onMouseLeave={() => { setHover(false); if (!colorPickerOpen) setPaletteTarget(null); setStyleMenuOpen(false); setPresetOpen(false); setDeepenOpen(false); }}
     >
       {style.variant === 'neon' ? (
-        // 镭射角标（40 版定版）：整行统一色、镜面倒影、扫描
-        // 光带、当前字跳起发光、右上角四角星光。
+        // 镭射角标（40 版定版）：整行统一色、镜面倒影、
+        // 当前字跳起发光、右上角四角星光。会闪的扫描光束
+        // captain 2026-12-17 定不要，已删，其余不动。
         <div className="dl-laser" data-tauri-drag-region>
           {/* 星河背景层（星河独立样式已删并入星芒，预览 560） */}
           <DlRainGalaxy variant="galaxy" playing={!!update?.playing}
             highlightColor={style.highlightColor} highlightCustom={style.highlightCustom} />
-          <div className="dl-scan" aria-hidden="true" />
-          {/* stage 按行 key 重挂载做淡入转场；扫描光在
-              stage 外不重启。倒影是独立一行常驻渲染（高度按
+          {/* stage 按行 key 重挂载做淡入转场。倒影是独立
+              一行常驻渲染（高度按
               字号预留、容器 mask 渐隐），不再绝对定位挂在每字
               下靠逐字 mask——那条路换行/重绘时有概率整行丢失。 */}
           <div key={lineKey} className="dl-laser-stage dl-line-enter" data-tauri-drag-region>
@@ -1196,6 +1777,42 @@ export default function DesktopLyric() {
           })}
           {displaySubs.map((t, i) => renderSub(t, `sub-${i}`))}
           {contextNext && renderSub(contextNext, 'ctx-next', 'dl-context')}
+          </div>
+        </div>
+      ) : dlIsMaterialVariant(style.variant) ? (
+        <div className="dl-material" data-tauri-drag-region>
+          <DlMaterialParticles variant={style.variant} playing={!!update?.playing}
+            color={displayColors.highlight} bodyColor={displayColors.body} />
+          <div key={lineKey} className="dl-material-stage dl-line-enter" data-tauri-drag-region>
+            {contextPrev && renderSub(contextPrev, 'ctx-prev', 'dl-context')}
+            {line ? mainRows.map((rowWords, ri) => {
+              const charOffset = dlNeonChars(mainRows.slice(0, ri).flat()).length;
+              return (
+                <div key={ri} className="dl-material-line" data-tauri-drag-region>
+                  {dlNeonChars(rowWords).map((c, i) => (
+                    <span key={i} className="dl-material-char" data-tauri-drag-region
+                      ref={(el) => { materialCharElsRef.current[charOffset + i] = el; }}>
+                      {c.text === ' ' ? '\u00a0' : c.text}
+                      {(style.variant === 'velvet' || style.variant === 'pearl' || style.variant === 'ember') && style.badge !== 'none' && c.text.trim() !== '' && (
+                        <span className={`dl-material-badge dl-material-badge-${style.variant}`} aria-hidden="true"
+                          ref={(el) => { materialBadgeElsRef.current[charOffset + i] = el; }}>
+                          {style.badge === 'follow'
+                            ? <DlMaterialBadge variant={style.variant as DlMaterialVariant} />
+                            : badgeKind && <DlBadgeIcon kind={badgeKind} />}
+                        </span>
+                      )}
+                    </span>
+                  ))}
+                </div>
+              );
+            }) : (
+              <div className={`dl-material-line${idleFit.lines > 1 ? ' dl-wrap-lines' : ''}`}
+                style={{ fontSize: `${idleFit.fontSize}px` }} data-tauri-drag-region>
+                <span className="dl-flow-idle" data-tauri-drag-region>{idleText}</span>
+              </div>
+            )}
+            {displaySubs.map((t, i) => renderSub(t, `sub-${i}`))}
+            {contextNext && renderSub(contextNext, 'ctx-next', 'dl-context')}
           </div>
         </div>
       ) : isVertical ? (
@@ -1406,7 +2023,7 @@ export default function DesktopLyric() {
         <button
           title={`音量 ${Math.round(volume * 100)}%（点击调节）`}
           className={volumeOpen ? 'active' : ''}
-          onClick={() => { setVolumeOpen((v) => !v); setPaletteTarget(null); setStyleMenuOpen(false); setDeepenOpen(false); }}
+          onClick={() => { setVolumeOpen((v) => !v); setPaletteTarget(null); setStyleMenuOpen(false); setPresetOpen(false); setDeepenOpen(false); }}
         >
           <IconVolume muted={volume <= 0} />
         </button>
@@ -1430,7 +2047,7 @@ export default function DesktopLyric() {
         <button
           title={`颜色加深 ${colorDeepenLevel}%（点击拉深度条，0=关，歌词太淡时拉深）`}
           className={`dl-font-btn${colorDeepenEnabled || deepenOpen ? ' active' : ''}`}
-          onClick={() => { setDeepenOpen((v) => !v); setPaletteTarget(null); setStyleMenuOpen(false); setVolumeOpen(false); }}>深</button>
+          onClick={() => { setDeepenOpen((v) => !v); setPaletteTarget(null); setStyleMenuOpen(false); setPresetOpen(false); setVolumeOpen(false); }}>深</button>
         <button
           title={multiLineEnabled ? '多行模式：开（上一句+当前句+下一句；点击关闭）' : '多行模式：关（点击开启，显示上一句和下一句）'}
           className={`dl-font-btn${multiLineEnabled ? ' active' : ''}`}
@@ -1438,22 +2055,27 @@ export default function DesktopLyric() {
         <button
           title="切换样式"
           className={`dl-font-btn${styleMenuOpen ? ' active' : ''}`}
-          onClick={() => { setStyleMenuOpen((v) => !v); setPaletteTarget(null); setVolumeOpen(false); setDeepenOpen(false); }}
+          onClick={() => { setStyleMenuOpen((v) => !v); setPaletteTarget(null); setPresetOpen(false); setVolumeOpen(false); setDeepenOpen(false); }}
         >式</button>
         <button
           title={`正文颜色 ${displayColors.body}${customColors.body ? '（自定义）' : '（样式默认）'}`}
           className={paletteTarget === 'color' ? 'active' : ''}
-          onClick={() => { setPaletteTarget((v) => (v === 'color' ? null : 'color')); setStyleMenuOpen(false); setVolumeOpen(false); setDeepenOpen(false); }}
+          onClick={() => { setPaletteTarget((v) => (v === 'color' ? null : 'color')); setStyleMenuOpen(false); setPresetOpen(false); setVolumeOpen(false); setDeepenOpen(false); }}
         >
           <span className="dl-color-dot" style={{ background: displayColors.body }} />
         </button>
         <button
           title={`高亮颜色 ${displayColors.highlight}${customColors.highlight ? '（自定义）' : '（样式默认）'}`}
           className={paletteTarget === 'highlight' ? 'active' : ''}
-          onClick={() => { setPaletteTarget((v) => (v === 'highlight' ? null : 'highlight')); setStyleMenuOpen(false); setVolumeOpen(false); setDeepenOpen(false); }}
+          onClick={() => { setPaletteTarget((v) => (v === 'highlight' ? null : 'highlight')); setStyleMenuOpen(false); setPresetOpen(false); setVolumeOpen(false); setDeepenOpen(false); }}
         >
           <span className="dl-color-dot" style={{ background: displayColors.highlight }} />
         </button>
+        <button
+          title="预设色卡（正文+高亮常用配色一键套）"
+          className={`dl-font-btn${presetOpen ? ' active' : ''}`}
+          onClick={() => { setPresetOpen((v) => !v); setPaletteTarget(null); setStyleMenuOpen(false); setVolumeOpen(false); setDeepenOpen(false); }}
+        >卡</button>
       </div>
       )}
       {/* 音量滑杆：工具条喇叭点开，与播放栏同一音量；
@@ -1509,6 +2131,32 @@ export default function DesktopLyric() {
           ))}
         </div>
       )}
+      {/* 预设色卡：工具条「卡」点开，常用正文+高亮配色
+          一键套（captain 2026-12-17 定）；当前双色正好是
+          某张卡描金圈，点选即套并收起。套用走 preset-card:
+          一条消息原子写双色，与设置页色卡同一组。 */}
+      {chromeVisible && presetOpen && (
+        <div className="dl-preset-cards">
+          {DL_PRESET_CARDS.map((card) => {
+            const selected = customColors.body && customColors.highlight
+              && style.color === card.body && style.highlightColor === card.highlight;
+            return (
+              <button
+                key={card.name}
+                title={`${card.name} 正文 ${card.body} · 高亮 ${card.highlight}`}
+                className={selected ? 'selected' : ''}
+                onClick={() => { void control(`preset-card:${card.body},${card.highlight}`); setPresetOpen(false); }}
+              >
+                <span className="dl-preset-dots">
+                  <span style={{ background: card.body }} />
+                  <span style={{ background: card.highlight }} />
+                </span>
+                {card.name}
+              </button>
+            );
+          })}
+        </div>
+      )}
       {/* 颜色色块排：点工具条正文/高亮圆点展开对应一组色块
           （与设置页同一组），当前色描金圈；选完收起，移出收起。
           锁定后 chromeVisible 为假，色块排一并不渲染。 */}
@@ -1548,6 +2196,19 @@ export default function DesktopLyric() {
                     }}
                   />
                 ))}
+                {/* 正文/高亮调色板（captain 2026-12-17 定，与全屏
+                    色板同款）：预设色块之外自选任意色，取色中
+                    实时生效走同一条 color:/highlight: 路，自定义
+                    标记与设置页同步。 */}
+                <input
+                  type="color"
+                  className={`dl-color-input${isCustom && !swatches.includes(stored) && stored !== variantDefault ? ' selected' : ''}`}
+                  value={isBody ? displayColors.body : displayColors.highlight}
+                  title={isBody ? '调色板（自选正文颜色）' : '调色板（自选高亮颜色）'}
+                  aria-label={isBody ? '调色板（自选正文颜色）' : '调色板（自选高亮颜色）'}
+                  onClick={() => setColorPickerOpen(true)}
+                  onChange={(e) => { void control(`${paletteTarget}:${e.target.value}`); }}
+                />
               </>
             );
           })()}

@@ -13,6 +13,8 @@ import { aiThemeVars, dominantColor, softButtonVars } from './lib/appTheme';
 import { popNav, pushNav } from './lib/navStack';
 import { ViewScrollMemory, viewScrollKey } from './lib/viewScroll';
 import { formatResumeTime } from './lib/batch3';
+import { checkForUpdate, shouldAutoCheck } from './lib/updateCheck';
+import type { UpdateInfo } from './lib/updateCheck';
 import type { CSSProperties } from 'react';
 
 // 自绘顶栏融入主题（captain 定 240）：主窗无框，侧栏渐变
@@ -65,6 +67,13 @@ function Layout() {
   const [sidecarDown, setSidecarDown] = useState(false);
   const [authTick, setAuthTick] = useState(0);
   const [shortcutConflicts, setShortcutConflicts] = useState<string[]>([]);
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  useEffect(() => {
+    // 自动检查更新（设置页可关）：启动查一次，每天最多一次，
+    // 有新版只横幅提示，不自动下载安装。
+    if (!shouldAutoCheck(localStorage, Date.now())) return;
+    void checkForUpdate().then((r) => { if (r.kind === 'update') setUpdateInfo(r.info); });
+  }, []);
   // 私人 FM 常驻挂载（切走只隐藏）：无限连播的自动续拉靠
   // 它里面的 effect，切页/重启恢复 FM 队列都不能断；首批
   // 列表等第一次打开 FM 页才拉，启动不白打接口。
@@ -267,6 +276,13 @@ function Layout() {
             <button className="btn sm ghost" onClick={() => setShortcutConflicts([])}>知道了</button>
           </div>
         )}
+        {updateInfo && !fullscreen && (
+          <div className="banner" role="status">
+            Lyrova 有新版 v{updateInfo.version} 可更新。
+            <button className="btn sm" onClick={() => window.open(updateInfo.downloadUrl, '_blank', 'noopener')}>下载安装包</button>
+            <button className="btn sm ghost" onClick={() => setUpdateInfo(null)}>知道了</button>
+          </div>
+        )}
         {sidecarDown && (
           <div className="banner">
             连不上本地音源服务（sidecar）。先启动 sidecar（开发时跑 scripts/dev.sh），再刷新。
@@ -301,7 +317,7 @@ function Layout() {
           <ListView view={view} go={go} onBack={back} />
         )}
         {view.name === 'artist' && <ArtistView view={view} go={go} onBack={back} />}
-        {view.name === 'my' && <MyView go={go} onLogin={() => setLoginOpen(true)} />}
+        {view.name === 'my' && <MyView go={go} onLogin={() => setLoginOpen(true)} refreshKey={authTick} />}
         {view.name === 'favorites' && <FavoritesView go={go} />}
         {view.name === 'history' && <HistoryView go={go} />}
         {view.name === 'timeline' && <TimelineView go={go} />}

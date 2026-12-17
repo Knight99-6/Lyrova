@@ -18,19 +18,46 @@ import { timedLyricUnits } from './lyrics.js';
 // neon id 保留（老设置值兼容），外观已换成 captain 定版的
 // 40·镭射角标；竖排四版为定版新增（樱花/月影诗行/冰晶；
 // 月亮随机已删、旧值迁移 v-moon，id 保留兼容旧设置）。
+export type DlMaterialVariant =
+  | 'abyss' | 'velvet' | 'obsidian'
+  | 'pearl' | 'ember' | 'porcelain' | 'frost';
 export type DlVariant =
   | 'neon' | 'minimal' | 'double' | 'vertical'
-  | 'v-sakura' | 'v-moon' | 'v-ice';
+  | 'v-sakura' | 'v-moon' | 'v-ice' | DlMaterialVariant;
 
+// 排列 captain 2026-12-17 定：横排排一起、竖排排一起
+// （设置页下拉与工具条样式菜单同走此表，顺序一致）。
+// 组内保持原相对顺序，只调组间位置，id/label 不变，
+// 旧设置与歌曲记忆不受影响。
 export const DL_VARIANTS: { id: DlVariant; label: string }[] = [
+  // 横排十版：旧三版 + 材质七版。
   { id: 'neon', label: '星芒逐字' },
   { id: 'minimal', label: '素心细语' },
   { id: 'double', label: '双行对望' },
+  // 材质七版（captain 2026-12-17 定）：特效可见自然版 +
+  // 当前字动作；流光夜话、沧海遗珠、余烬未熄带角标，高亮不圈字。
+  // 流光 captain 2026-12-17 定太丑直接删，旧设置回素心细语。
+  { id: 'abyss', label: '深海萤火' },
+  { id: 'velvet', label: '流光夜话' },
+  { id: 'obsidian', label: '暗夜星尘' },
+  { id: 'pearl', label: '沧海遗珠' },
+  { id: 'ember', label: '余烬未熄' },
+  { id: 'porcelain', label: '凝脂如玉' },
+  { id: 'frost', label: '霜窗凝雪' },
+  // 竖排四版。
   { id: 'vertical', label: '竖排单列' },
   { id: 'v-sakura', label: '樱雪诗行' },
   { id: 'v-moon', label: '月下听澜' },
   { id: 'v-ice', label: '冰晶凝霜' },
 ];
+
+export const DL_MATERIAL_VARIANTS: DlMaterialVariant[] = [
+  'abyss', 'velvet', 'obsidian',
+  'pearl', 'ember', 'porcelain', 'frost',
+];
+export function dlIsMaterialVariant(v: DlVariant): v is DlMaterialVariant {
+  return (DL_MATERIAL_VARIANTS as string[]).includes(v);
+}
 
 // 竖排家族：窄高窗、双列、横竖位置分开记。
 export function dlIsVerticalVariant(v: DlVariant): boolean {
@@ -89,6 +116,9 @@ export function normalizeDlVariant(v: unknown): DlVariant {
   // （星河→星芒带星河背景，雨落→双行带雨落背景+倒影）。
   if (v === 'galaxy') return 'neon';
   if (v === 'rain') return 'double';
+  // 极寒冰裂蓝宝石/拉丝冷钛/流光 captain 2026-12-17 定删除，
+  // 旧设置/歌曲记忆回素心细语，不报错不丢其他设置。
+  if (v === 'sapphire' || v === 'titanium' || v === 'liquid') return 'minimal';
   return DL_VARIANTS.some((x) => x.id === v) ? (v as DlVariant) : 'minimal';
 }
 
@@ -226,6 +256,22 @@ export const DL_HIGHLIGHT_SWATCHES = [
   '#4da3ff', '#ffd166', '#ffa94d', '#ff6b6b', '#f783ac', '#b197fc', '#69db7c',
 ];
 
+// 预设色卡（captain 2026-12-17 定）：常用正文+高亮配色
+// 一键套，不用两边分别选。套用走自定义双色同一条路
+// （标记置位、歌曲记忆/设置页同步），切样式仍按方案 1
+// 清自定义回定版。墨夜红正文深色给浅色壁纸用。
+export interface DlPresetCard { name: string; body: string; highlight: string }
+export const DL_PRESET_CARDS: DlPresetCard[] = [
+  { name: '月白天蓝', body: '#ffffff', highlight: '#4da3ff' },
+  { name: '樱花粉', body: '#ffe3ec', highlight: '#f783ac' },
+  { name: '薄荷绿', body: '#d3f9d8', highlight: '#2fbf71' },
+  { name: '暮光橙', body: '#ffe8cc', highlight: '#ffa94d' },
+  { name: '星云紫', body: '#e5dbff', highlight: '#b197fc' },
+  { name: '海盐青', body: '#c5f6fa', highlight: '#15aabf' },
+  { name: '珍珠金', body: '#f7f3ea', highlight: '#e0a526' },
+  { name: '墨夜红', body: '#212529', highlight: '#ff6b6b' },
+];
+
 function clampInt(v: unknown, min: number, max: number, fallback: number): number {
   const n = typeof v === 'string' ? Number(v) : typeof v === 'number' ? v : NaN;
   if (!Number.isFinite(n)) return fallback;
@@ -320,11 +366,25 @@ export function normalizeDlStyle(raw: Partial<DesktopLyricStyle> | null | undefi
 // captain 主动选色（含白色/蓝色），自动置自定义标记；只有
 // patch 显式带 colorCustom:false（点版式/样式默认）才清标记
 // 回定版。防白色被哨兵判定吞掉。
+// 切样式（variant 真变）自动清双色自定义回新样式定版色
+// （captain 2026-12-17 定方案 1：自定义色全局一份会串版，
+// 默认不是粉的版式也变粉；代价是统一自选色须每版重选）。
+// patch 同时显式带颜色/标记时以显式为准不清；切回同一样式
+// 不算切、不清。歌曲记忆套用不走此路（整套配置自带双色）。
 export function mergeDlStylePatch(
   current: DesktopLyricStyle,
   patch: Partial<DesktopLyricStyle>,
 ): DesktopLyricStyle {
   const next: Partial<DesktopLyricStyle> = { ...current, ...patch };
+  if ('variant' in patch
+    && normalizeDlVariant(patch.variant) !== normalizeDlVariant(current.variant)
+    && !('color' in patch) && !('highlightColor' in patch)
+    && patch.colorCustom === undefined && patch.highlightCustom === undefined) {
+    next.color = DL_DEFAULT_STYLE.color;
+    next.highlightColor = DL_VARIANT_DEFAULT_COLORS[normalizeDlVariant(patch.variant)].highlight;
+    next.colorCustom = false;
+    next.highlightCustom = false;
+  }
   if ('color' in patch && patch.colorCustom === undefined) next.colorCustom = true;
   if ('highlightColor' in patch && patch.highlightCustom === undefined) next.highlightCustom = true;
   // 只拨旧开关不带深度：关=0，开=沿用现深度、没深度给默认档。
@@ -488,6 +548,8 @@ export function dlWindowSize(
   if (variant === 'neon') return { width: 900, height: dlWindowHeight(fontSize, subLines) + fontSize + 40 + contextH + extraHeight };
   // 双行对望：雨落背景+主行倒影行上下留呼吸空间，窗高加一字高。
   if (variant === 'double') return { width: 900, height: dlWindowHeight(fontSize, subLines) + fontSize + 24 + contextH + extraHeight };
+  // 材质七版：当前字动作/粒子上下留余量，不裁特效。
+  if (dlIsMaterialVariant(variant)) return { width: 900, height: dlWindowHeight(fontSize, subLines) + fontSize + 28 + contextH + extraHeight };
   return { width: 900, height: dlWindowHeight(fontSize, subLines) + contextH + extraHeight };
 }
 
@@ -784,7 +846,7 @@ export function dlHexHue(hex: string): number {
 
 // 星芒高亮色（captain 2026-12-15 定冰蓝，预览 560）：
 // 正文默认白色未唱 40% 淡显，已唱冰蓝全浓度；倒影/星光/
-// 光晕/扫描光带跟高亮色走。主动选过高亮色用高亮色（含
+// 光晕跟高亮色走。主动选过高亮色用高亮色（含
 // 白/灰等无色相色）；正文色只管未唱。定版色与色板里
 // 星芒高亮代表色同源（DL_VARIANT_DEFAULT_COLORS.neon）。
 export const DL_LASER_UNIFIED_COLOR = '#8fd8ff';
@@ -932,7 +994,9 @@ export function dlCustomColors(style: DesktopLyricStyle): { body: boolean; highl
 // 自定义标记即回定版配色与流动层次（白/蓝本身可选）。
 export interface DlColorPair { body: string; highlight: string }
 // captain 2026-12-15 定：样式默认正文一律白色，高亮
-// 保留各样式定版色（同全屏版式默认口径）。
+// 保留各样式定版色（同全屏版式默认口径）；熔岩余烬 B
+// 烟灰烬、全息珍珠母 A 暖灰珍珠白、凝脂白瓷奶白、
+// 霜窗雾印冰蓝为 captain 2026-12-17 定的整版例外。
 export const DL_VARIANT_DEFAULT_COLORS: Record<DlVariant, DlColorPair> = {
   neon: { body: '#ffffff', highlight: DL_LASER_UNIFIED_COLOR },
   // 六样式字质感（captain 2026-12-16 预览定版，星芒不动）：
@@ -945,6 +1009,13 @@ export const DL_VARIANT_DEFAULT_COLORS: Record<DlVariant, DlColorPair> = {
   'v-sakura': { body: '#ffffff', highlight: '#f783ac' },
   'v-moon': { body: '#ffffff', highlight: '#f2ead8' }, // 月下听澜月白（captain 定，不用冰蓝）
   'v-ice': { body: '#ffffff', highlight: '#74c0fc' },
+  abyss: { body: '#ffffff', highlight: '#22d3ee' }, // 深海生物荧光 A 青蓝荧光（captain 定）
+  velvet: { body: '#ffffff', highlight: '#e8a0b4' },
+  obsidian: { body: '#ffffff', highlight: '#b197fc' },
+  pearl: { body: '#9b938a', highlight: '#f7f3ea' }, // 全息珍珠母 A 暖灰底+珍珠白高亮（captain 定：无绿金蓝粉紫，粒子/角标跟高亮）
+  ember: { body: '#5f6468', highlight: '#9aa0a4' }, // 熔岩余烬 B 烟灰烬整版（captain 定：未唱/已唱/粒子/角标同色系）
+  porcelain: { body: '#e9dcc6', highlight: '#fff6e8' }, // 凝脂白瓷奶白整版（captain 定：奶白底+奶白亮高亮，特效同色系）
+  frost: { body: '#93bcd8', highlight: '#eaf7ff' }, // 霜窗雾印冰蓝整版（captain 定换：未唱冰蓝灰、已唱冰白，霜晶雾气同色系）
 };
 
 export function dlDisplayColors(style: DesktopLyricStyle): DlColorPair {
@@ -1003,6 +1074,40 @@ export function dlVerticalCharColor(
   return `hsl(${(((204 + flow * 7 + shift(208)) % 360 + 360) % 360).toFixed(0)} ${Math.min(100, lerp(72, 88)).toFixed(0)}% ${Math.min(94, l).toFixed(0)}%)`;
 }
 
+
+
+// 材质七版当前字动作：只动唱到的字，窗口前后各延 35% 接力。
+// 返回 em 位移/缩放/旋转/模糊/强度，组件直改 DOM；无圈圈高亮。
+export interface DlMaterialMotion {
+  xEm: number; yEm: number; scaleX: number; scaleY: number;
+  rotateDeg: number; blurEm: number; glow: number;
+}
+export function dlMaterialCharMotion(
+  variant: DlMaterialVariant, tMs: number, start: number, end: number,
+): DlMaterialMotion {
+  const idle: DlMaterialMotion = { xEm: 0, yEm: 0, scaleX: 1, scaleY: 1, rotateDeg: 0, blurEm: 0, glow: 0 };
+  const dur = Math.max(1, end - start);
+  const q = (tMs - (start - dur * 0.35)) / (dur * 1.7);
+  if (!(q > 0 && q < 1)) return idle;
+  const s = Math.sin(Math.PI * q);
+  const c = Math.cos(Math.PI * q);
+  switch (variant) {
+    case 'abyss': // 漂浮上涌轻摆
+      return { ...idle, xEm: 0.035 * Math.sin(q * Math.PI * 2), yEm: -0.11 * s, scaleX: 1 + 0.04 * s, scaleY: 1 + 0.04 * s, rotateDeg: 2.5 * Math.sin(q * Math.PI * 2), glow: s };
+    case 'velvet': // 柔焦舒展呼吸
+      return { ...idle, scaleX: 1 + 0.07 * s, scaleY: 1 + 0.03 * s, blurEm: 0.018 * (1 - s) * s * 4, glow: s };
+    case 'obsidian': // 汇聚锁定：横向收紧后定住
+      return { ...idle, scaleX: 1.12 - 0.12 * q + 0.03 * s, scaleY: 0.96 + 0.04 * q, glow: s };
+    case 'pearl': // 翻面展开抬起（横向窄身转正）
+      return { ...idle, yEm: -0.07 * s, scaleX: 0.55 + 0.45 * q, scaleY: 1 + 0.05 * s, rotateDeg: -2 * c, glow: s };
+    case 'ember': // 坠落压扁弹起
+      return { ...idle, yEm: q < 0.55 ? 0.1 * Math.sin(q / 0.55 * Math.PI / 2) : 0.1 - 0.18 * Math.sin((q - 0.55) / 0.45 * Math.PI), scaleX: 1 + 0.06 * s, scaleY: 1 - 0.08 * s + 0.1 * s * s, glow: s };
+    case 'porcelain': // 釉光收拢定形
+      return { ...idle, yEm: 0.03 * s, scaleX: 1.08 - 0.08 * q, scaleY: 1.08 - 0.08 * q, blurEm: 0.012 * (1 - q) * s, glow: s };
+    case 'frost': // 凝霜长大舒展
+      return { ...idle, yEm: -0.03 * s, scaleX: 0.9 + 0.1 * q + 0.03 * s, scaleY: 0.9 + 0.1 * q + 0.03 * s, rotateDeg: 2 * c * s, glow: s };
+  }
+}
 
 // ---- 全屏歌词独立样式（captain 2026-12-12：与桌面歌词设置分开）----
 // 双色/字距与桌面各一套，互不影响；旧共享值迁移：新键缺失时

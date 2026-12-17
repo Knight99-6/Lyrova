@@ -202,6 +202,21 @@ func mergePlatformCookie(platform, existing, incoming string) string {
 		log.Printf("platform login account switch platform=%s: replace stored cookie", platform)
 		return incoming
 	}
+	if platform == "soda" && sodaRealSessionCookie(incoming) {
+		// 汽水 session 是一组字段：新登录只有 sessionid_ss
+		// 时，旧的过期 sessionid/sid_tt 若保留，接口可能先
+		// 认旧字段继续报登录失效（重扫仍没歌单）。新凭据
+		// 到达即整组换掉旧 session 字段，非 session 字段
+		// （uid 等）仍保留合并。
+		f := parseCookieFields(existing)
+		for _, k := range []string{
+			"sessionid", "sessionid_ss", "sid_tt", "sid_guard",
+			"uid_tt", "uid_tt_ss", "sid_ucp_v1", "ssid_ucp_v1",
+		} {
+			delete(f, k)
+		}
+		existing = joinCookieFields(f)
+	}
 	return unionCookieFields(existing, incoming)
 }
 

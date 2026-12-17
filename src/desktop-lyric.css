@@ -249,6 +249,54 @@ body {
   background: rgba(10, 12, 20, 0.65);
 }
 
+/* 预设色卡面板：工具条上方居中四列两行，双圆点+卡名；
+   竖排在工具条右侧两列四行。当前卡描金圈。 */
+.dl-preset-cards {
+  position: absolute;
+  bottom: 38px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: grid;
+  grid-template-columns: repeat(4, auto);
+  gap: 4px;
+  padding: 6px;
+  border-radius: 12px;
+  background: rgba(10, 12, 20, 0.72);
+  z-index: 5;
+}
+.dl-preset-cards button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  border: 1.5px solid transparent;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.88);
+  font-size: 12px;
+  line-height: 1.2;
+  padding: 4px 6px;
+  border-radius: 8px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.dl-preset-cards button:hover { background: rgba(255, 255, 255, 0.18); color: #fff; }
+.dl-preset-cards button.selected { border-color: #ffd166; color: #ffd166; }
+.dl-preset-dots { display: inline-flex; }
+.dl-preset-dots span {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.55);
+  box-sizing: border-box;
+}
+.dl-preset-dots span + span { margin-left: -5px; }
+.dl-vertical-family .dl-preset-cards {
+  grid-template-columns: repeat(2, auto);
+  left: 48px;
+  bottom: auto;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
 .dl-swatch-dot {
   width: 18px;
   height: 18px;
@@ -266,6 +314,33 @@ body {
 .dl-swatch-dot.selected {
   border-color: #ffd166;
   box-shadow: 0 0 0 1.5px #ffd166;
+}
+
+/* 正文/高亮调色板入口：与色块同尺寸圆点，点开系统取色窗自选
+   任意色（同全屏 fs-color-input，尺寸对齐桌面色块）。 */
+.dl-color-input {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1.5px solid rgba(255, 255, 255, 0.55);
+  border-radius: 50%;
+  background: none;
+  cursor: pointer;
+  box-sizing: border-box;
+}
+.dl-color-input:hover {
+  transform: scale(1.15);
+}
+.dl-color-input.selected {
+  border-color: #ffd166;
+  box-shadow: 0 0 0 1.5px #ffd166;
+}
+.dl-color-input::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+.dl-color-input::-webkit-color-swatch {
+  border: none;
+  border-radius: 50%;
 }
 
 /* ---- 版式（captain 看动图挑的，参数照动图） ---- */
@@ -532,17 +607,6 @@ body {
   -webkit-mask-image: linear-gradient(180deg, rgba(0,0,0,0.62), transparent 95%);
   mask-image: linear-gradient(180deg, rgba(0,0,0,0.62), transparent 95%);
 }
-.dl-scan {
-  position: absolute; top: 0; bottom: 0; width: 90px; left: -120px;
-  background: linear-gradient(100deg, transparent, color-mix(in srgb, var(--dl-laser-color, #8fd8ff) 16%, transparent), transparent);
-  transform: skewX(-14deg); pointer-events: none;
-  animation: dl-scan-sweep 4.6s ease-in-out infinite;
-}
-@keyframes dl-scan-sweep {
-  0%, 55% { left: -120px; opacity: 0; }
-  62% { opacity: 1; }
-  92%, 100% { left: calc(100% + 40px); opacity: 0; }
-}
 .dl-laser-char { position: relative; display: inline-block; }
 /* 初始色=正文白未唱 40%（预览 560），第一帧 rAF 前不闪异色。 */
 .dl-laser-main { display: inline-block; color: color-mix(in srgb, var(--dl-color, #ffffff) 40%, transparent); }
@@ -608,6 +672,8 @@ body {
   border-radius: 12px;
   background: rgba(10, 12, 20, 0.72);
   z-index: 5;
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
 }
 .dl-style-menu button {
   border: none;
@@ -843,3 +909,33 @@ body {
   text-overflow: clip;
   word-break: break-word;
 }
+
+
+/* ---- 材质七版（特效可见自然版+当前字动作，丝绒/珍珠母/熔岩余烬角标） ---- */
+.dl-material {
+  position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  width: 100%; max-width: 100%; padding: 18px 36px 42px; box-sizing: border-box;
+}
+.dl-material-particles { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.dl-material-stage { position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; max-width: 100%; }
+.dl-material-line {
+  position: relative; font-size: var(--dl-font-size, 34px);
+  font-weight: min(600, var(--dl-weight-cap, 600));
+  letter-spacing: calc(0.04em + var(--dl-letter-spacing, 0em));
+  margin-left: calc((0.04em + var(--dl-letter-spacing, 0em)) / 2);
+  line-height: 1.35; text-align: center; white-space: nowrap; overflow: visible; max-width: 100%;
+  padding-top: 0.32em;
+}
+.dl-material-char {
+  position: relative; display: inline-block;
+  color: color-mix(in srgb, var(--dl-color, #ffffff) 48%, transparent);
+  text-shadow: none;
+}
+.dl-material-badge {
+  position: absolute; top: -0.34em; right: -0.42em;
+  width: 0.5em; height: 0.5em; opacity: 0; pointer-events: none;
+}
+.dl-material-badge svg { width: 100%; height: 100%; display: block; }
+/* 珍珠母角标贴当前字右上角（captain 2026-12-17 定：不要悬在字头顶上方）。 */
+.dl-material-badge-pearl { top: -0.18em; right: -0.4em; }
+.dl-material .dl-sub { color: var(--dl-highlight, #ffffff); }

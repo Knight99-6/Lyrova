@@ -326,7 +326,7 @@ export default function LoginModal({ open, onClose, onLoggedIn, loggedIn: logged
           setPlatforms((prev) => ({ ...prev, [target]: { logged_in: true, supported: true } }));
           void api.platforms().then(setPlatforms).catch(() => undefined);
           if (target === 'kugou') { onLoggedIn(); onClose(); }
-          else setKuwoImported('网页登录成功，凭据已加密存本机');
+          else { setKuwoImported('网页登录成功，凭据已加密存本机'); onLoggedIn(); }
         } else {
           setError(event.payload.slice(id.length + 1));
         }

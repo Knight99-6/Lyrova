@@ -428,6 +428,15 @@ fn web_login_popup_allowed(url: &tauri::Url) -> bool {
         .any(|suffix| host == *suffix || host.ends_with(&format!(".{suffix}")))
 }
 
+/// 汽水抖音登录窗必须无痕：普通窗保留上次抖音登录态，
+/// 重扫时轮询 2 秒就命中旧 session 并保存关窗，根本没等
+/// 新扫码，汽水接口仍报登录失效（captain 2026-12-17 实报
+/// 重扫歌单仍没有，knight 日志 round=0 即 marker hit）。
+/// 无痕窗每次都是未登录状态，必须真扫码才有 session。
+fn web_login_incognito(platform: &str) -> bool {
+    platform == "soda"
+}
+
 /// 内嵌官方网页登录（酷狗/酷我）：应用内开官方站登录窗，
 /// 登录成功后自动抓网页 Cookie 直送本机 sidecar 加密存。
 /// 凭据不进前端、不写日志、不进聊天文件。波点官网只有 App
@@ -488,7 +497,8 @@ async fn open_platform_web_login(
             // （汽水与抖音同一账号体系）。标记只认真 session
             // 字段，匿名 sid_guard 不算登录。
             "soda" => (
-                "douyin-login",
+                // 新标签避开旧版普通窗（带旧登录态）残留。
+                "douyin-login-fresh",
                 "https://www.douyin.com/",
                 "抖音扫码登录汽水（用抖音 App 扫码，登录后自动保存）",
                 &[&["sessionid"], &["sessionid_ss"], &["sid_tt"]],
@@ -499,6 +509,12 @@ async fn open_platform_web_login(
             }
             _ => return Err("该平台不支持网页登录".to_string()),
         };
+    if platform == "soda" {
+        // 旧版普通抖音窗带旧登录态，留着会误导重扫，关掉。
+        if let Some(old) = app.get_webview_window("douyin-login") {
+            let _ = old.close();
+        }
+    }
     if let Some(window) = app.get_webview_window(label) {
         // 窗已开着也要继续往下挂轮询：旧版直接返回，上一轮
         // 轮询超时/结束后再点网页登录就永远没人抓 Cookie，
@@ -510,6 +526,7 @@ async fn open_platform_web_login(
     WebviewWindowBuilder::new(&app, label, WebviewUrl::External(url))
         .title(title)
         .inner_size(1100.0, 760.0)
+        .incognito(web_login_incognito(&platform))
         // 第三方登录（QQ/微信/微博）靠 window.open 弹授权窗，
         // 不设这个处理器 Tauri 默认拒绝、点了没反应。Allow 走
         // webview 默认弹窗，与登录窗同 profile/opener 关系，
@@ -3153,6 +3170,16 @@ mod tests {
             "file:///etc/passwd",
         ] {
             assert!(!web_login_popup_allowed(&url.parse().unwrap()), "{url}");
+        }
+    }
+
+    #[test]
+    fn soda_web_login_is_incognito() {
+        // 汽水重扫被旧抖音登录态短路（round=0 命中旧
+        // session），必须无痕真扫码；其他平台保持原样。
+        assert!(web_login_incognito("soda"));
+        for p in ["kugou", "kuwo", "qq", "netease", "bilibili"] {
+            assert!(!web_login_incognito(p), "{p}");
         }
     }
 

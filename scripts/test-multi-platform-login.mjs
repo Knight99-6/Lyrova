@@ -7,6 +7,8 @@ const api = readFileSync('src/lib/api.ts', 'utf8');
 const main = readFileSync('src-tauri/src/main.rs', 'utf8');
 const multi = readFileSync('sidecar/multi.go', 'utf8');
 const css = readFileSync('src/index.css', 'utf8');
+const views = readFileSync('src/components/Views.tsx', 'utf8');
+const app = readFileSync('src/App.tsx', 'utf8');
 
 let failures = 0;
 function check(cond, msg) {
@@ -116,6 +118,14 @@ check(modal.includes('汽水 App 扫码（备用）'), '汽水 App 扫码留备�
 check(modal.includes('去汽水官网下载 App'), '汽水入口如实标下载 App');
 check(main.includes('https://www.douyin.com/') && main.includes('抖音扫码登录汽水'), '主进程汽水内嵌抖音官网');
 check(!main.includes('"soda-login"'), '主进程不再开汽水下载页登录窗');
+// 汽水重扫仍没歌单回归：普通抖音窗保留旧登录态，轮询
+// round=0 就命中旧 session 保存关窗，没等新扫码。必须无痕。
+check(main.includes('web_login_incognito') && main.includes('.incognito(web_login_incognito(&platform))'), '汽水抖音登录窗无痕真扫码');
+check(main.includes('"douyin-login-fresh"'), '汽水抖音登录窗用新标签避旧窗');
+// 登录后我的音乐必须重拉并清旧报错，不能还挂旧失效错误。
+check(views.includes('refreshKey') && views.includes('useEffect(refresh, [refreshKey])'), '我的音乐登录后重拉歌单');
+check(app.includes('refreshKey={authTick}'), 'App 把登录变化传给我的音乐');
+check(views.includes("setPlatformErrors((prev) => ({ ...prev, [sec.platform]: '' }))"), '平台歌单重拉前清旧报错');
 for (const [label, site, marker] of [
   ['netease-login', 'https://music.163.com/', '&["MUSIC_U"]'],
   ['bilibili-login', 'https://www.bilibili.com/', '&["SESSDATA"]'],

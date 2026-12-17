@@ -19,11 +19,11 @@ const {
   DL_DEFAULT_STYLE, normalizeDlStyle, parseDlStyle, dlStyleToSettings,
   dlSubFontSize, dlWindowHeight, resolveDlLocked, dlChromeVisible,
   dlWordFill, dlLineSungWidth, dlHighlightClip, DL_FONTS, normalizeDlFont, dlFontFamily, dlFontMaxWeight,
-  DL_VARIANTS, normalizeDlVariant, dlVariantColors,
+  DL_VARIANTS, DL_MATERIAL_VARIANTS, dlIsMaterialVariant, dlMaterialCharMotion, normalizeDlVariant, dlVariantColors,
   dlVerticalFontSize, dlVerticalWindowSize, dlWindowSize, dlHighlightClipVertical,
   dlFlowChars, dlHexHue, dlSpectrumHeight, dlLaserCharColor, dlLaserUnifiedColor, DL_LASER_UNIFIED_COLOR,
   dlVerticalLayout, dlFitHorizontalLine, dlSplitWordsTwoLines, dlVerticalFitFontSize, dlFitVerticalLine, dlNeonChars, dlNeonCharMotion, dlAutoFadeOpacity, dlAutoFadeDelayMs, dlNearScreenEdge, DL_AUTO_FADE_OPACITY, DL_AUTO_FADE_EDGE_OPACITY,
-  dlIsVerticalVariant, dlVerticalTheme, DL_BADGES, normalizeDlBadge, resolveDlBadge, dlLaserCharMotion, dlVerticalCharColor, parseFsLyricStyle, fsLyricStyleToSettings, dlCustomColors, dlDeepenHex, dlDeepenAmount, dlDeepenStrength, dlHexHsl, DL_DEEPEN_LEGACY_FULL_LEVEL, dlDisplayColors, DL_VARIANT_DEFAULT_COLORS, mergeDlStylePatch, DL_AUTO_FADE_DEEPEN_OPACITY, DL_AUTO_FADE_DEEPEN_EDGE_OPACITY, DL_AUTO_FADE_DEEPEN_MAX_OPACITY, DL_AUTO_FADE_DEEPEN_EDGE_MAX_OPACITY,
+  dlIsVerticalVariant, dlVerticalTheme, DL_BADGES, normalizeDlBadge, resolveDlBadge, dlLaserCharMotion, dlVerticalCharColor, parseFsLyricStyle, fsLyricStyleToSettings, dlCustomColors, dlDeepenHex, dlDeepenAmount, dlDeepenStrength, dlHexHsl, DL_DEEPEN_LEGACY_FULL_LEVEL, dlDisplayColors, DL_VARIANT_DEFAULT_COLORS, mergeDlStylePatch, DL_PRESET_CARDS, DL_AUTO_FADE_DEEPEN_OPACITY, DL_AUTO_FADE_DEEPEN_EDGE_OPACITY, DL_AUTO_FADE_DEEPEN_MAX_OPACITY, DL_AUTO_FADE_DEEPEN_EDGE_MAX_OPACITY,
 } = await import(pathToFileURL(path.join(os.tmpdir(), 'desktop-lyric-style-out', 'desktopLyricStyle.js')).href);
 
 let failures = 0;
@@ -152,7 +152,10 @@ check(dlHighlightClip(10, 160, 50).maskImage.includes('#000 0.0px'), '刚开始�
 // 版式：七种可选（星河/雨落独立样式已删并入星芒/双行，
 // 旧值迁移对应合并版；月亮随机已删迁移固定；现版纯色/
 // 逐字跳动已删迁移极简），非法/缺失回极简；设置表往返。
-check(DL_VARIANTS.length === 7, '版式七种');
+check(DL_VARIANTS.length === 14, '版式十四种（旧七+材质七，流光已删）');
+// captain 2026-12-17 定横竖分组：横排十版在前排一起、竖排四版在后排一起，组内原相对顺序。
+check(DL_VARIANTS.map((v) => v.label).join('、') === '星芒逐字、素心细语、双行对望、深海萤火、流光夜话、暗夜星尘、沧海遗珠、余烬未熄、凝脂如玉、霜窗凝雪、竖排单列、樱雪诗行、月下听澜、冰晶凝霜', '桌面样式横排一起竖排一起');
+check(DL_VARIANTS.slice(0, 10).every((v) => !dlIsVerticalVariant(v.id)) && DL_VARIANTS.slice(10).every((v) => dlIsVerticalVariant(v.id)), '前十横排后四竖排无混排');
 check(!DL_VARIANTS.some((v) => v.id === 'rain' || v.id === 'galaxy'), '星河雨落独立样式已删');
 check(normalizeDlVariant('galaxy') === 'neon', '星河旧值迁移星芒合并版');
 check(normalizeDlVariant('rain') === 'double', '雨落旧值迁移双行合并版');
@@ -166,9 +169,8 @@ check(!DL_VARIANTS.some((v) => v.id === 'flow'), '逐字跳动已从下拉删除
 check(DL_DEFAULT_STYLE.variant === 'minimal', '默认版式极简细字');
 // 工具条样式菜单五列两行：菜单高（2 行按钮+间隙+内边距）
 // + bottom 40 必须小于最小横排窗高 118，不被窗顶裁。
-check(Math.ceil(DL_VARIANTS.length / 5) === 2, '样式菜单五列两行');
-check(2 * (12 * 1.2 + 10) + 4 + 12 + 40 < 118, '样式菜单装进最小窗高');
-for (const v of ['neon', 'minimal', 'double', 'vertical', 'v-sakura', 'v-moon', 'v-ice']) {
+check(Math.ceil(DL_VARIANTS.length / 5) === 3, '样式菜单五列三行可滚动');
+for (const v of DL_VARIANTS.map((x) => x.id)) {
   check(normalizeDlVariant(v) === v, `版式 ${v} 可选`);
 }
 check(normalizeDlVariant('current') === 'minimal', '老值 current 迁移极简细字');
@@ -185,13 +187,13 @@ check(dlStyleToSettings({ ...DL_DEFAULT_STYLE, variant: 'vertical' }).desktop_ly
 // 正文白色、高亮样式定版色，实际渲染与色板同口径；主动
 // 选色（custom 标记）立即跟随所选色；存档残留粉色只要
 // 标记已清就不再盖过默认。
-for (const v of ['neon', 'minimal', 'double', 'vertical', 'v-sakura', 'v-moon', 'v-ice']) {
+for (const v of DL_VARIANTS.map((x) => x.id)) {
   const c = dlVariantColors({ ...DL_DEFAULT_STYLE, variant: v });
-  check(c.color === '#ffffff' && c.highlightColor === DL_VARIANT_DEFAULT_COLORS[v].highlight, `${v} 默认正文白高亮样式色`);
+  check(c.color === DL_VARIANT_DEFAULT_COLORS[v].body && c.highlightColor === DL_VARIANT_DEFAULT_COLORS[v].highlight, `${v} 默认正文高亮样式色`);
   const changed = dlVariantColors({ ...DL_DEFAULT_STYLE, variant: v, color: '#ffc9c9', highlightColor: '#ff6b6b', colorCustom: true, highlightCustom: true });
   check(changed.color === '#ffc9c9' && changed.highlightColor === '#ff6b6b', `${v} 自定义改色跟随所选色`);
   const stalePink = dlVariantColors({ ...DL_DEFAULT_STYLE, variant: v, color: '#ff6b9d', highlightColor: '#ff2e7e', colorCustom: false, highlightCustom: false });
-  check(stalePink.color === '#ffffff' && stalePink.highlightColor === DL_VARIANT_DEFAULT_COLORS[v].highlight, `${v} 残留粉色清标记后回默认`);
+  check(stalePink.color === DL_VARIANT_DEFAULT_COLORS[v].body && stalePink.highlightColor === DL_VARIANT_DEFAULT_COLORS[v].highlight, `${v} 残留粉色清标记后回默认`);
 }
 
 // 竖排：字号按比例缩放钳 20–36（横排 34→竖排 25，照动图），
@@ -349,6 +351,22 @@ check(bluePicked.highlightCustom && dlCustomColors(bluePicked).highlight
   && dlDisplayColors({ ...bluePicked, variant: 'v-sakura' }).highlight === '#4da3ff', '主动选蓝色真蓝色');
 const restored = mergeDlStylePatch(whitePicked, { color: '#ffffff', colorCustom: false });
 check(!restored.colorCustom && dlDisplayColors(restored).body === '#ffffff', '点样式默认清标记回正文白');
+// 切样式清双色自定义回新样式定版（captain 2026-12-17 方案 1，
+// 粉色串版根治）：粉色自定义切到冰晶回冰蓝定版；重选同一
+// 样式不清；patch 显式带颜色时以显式为准。
+const pinkCustom = mergeDlStylePatch(
+  { ...DL_DEFAULT_STYLE, variant: 'v-sakura' },
+  { color: '#ffc9c9', highlightColor: '#f783ac' });
+const switched = mergeDlStylePatch(pinkCustom, { variant: 'v-ice' });
+check(switched.variant === 'v-ice' && !switched.colorCustom && !switched.highlightCustom
+  && dlDisplayColors(switched).body === '#ffffff'
+  && dlDisplayColors(switched).highlight === '#74c0fc', '切桌面样式清粉色自定义回冰晶定版');
+const sameVariant = mergeDlStylePatch(pinkCustom, { variant: 'v-sakura' });
+check(sameVariant.colorCustom && sameVariant.highlightCustom
+  && dlDisplayColors(sameVariant).highlight === '#f783ac', '重选同一桌面样式不清自定义');
+const explicitColor = mergeDlStylePatch(pinkCustom, { variant: 'v-ice', highlightColor: '#69db7c' });
+check(explicitColor.highlightCustom && dlDisplayColors(explicitColor).highlight === '#69db7c'
+  && explicitColor.colorCustom, '切样式同时显式带颜色以显式为准不清');
 check(parseDlStyle({ desktop_lyric_color: '#ffffff', desktop_lyric_color_custom: '1' }).colorCustom,
   '设置表白色+标记1解析自定义');
 check(!parseDlStyle({ desktop_lyric_color: '#ffffff' }).colorCustom
@@ -391,7 +409,9 @@ check(dlDisplayColors(bodyOnly).body === '#ffc9c9'
   && dlDisplayColors(bodyOnly).highlight === '#f783ac', '桌面只改正文高亮仍定版');
 for (const v of DL_VARIANTS) {
   const d = DL_VARIANT_DEFAULT_COLORS[v.id];
-  check(d && d.body === '#ffffff' && /^#[0-9a-f]{6}$/.test(d.highlight), `${v.id} 桌面默认正文白高亮样式色`);
+  check(d && /^#[0-9a-f]{6}$/.test(d.body) && /^#[0-9a-f]{6}$/.test(d.highlight)
+    && (v.id === 'ember' ? d.body === '#5f6468' : v.id === 'pearl' ? d.body === '#9b938a' : v.id === 'porcelain' ? d.body === '#e9dcc6' : v.id === 'frost' ? d.body === '#93bcd8' : d.body === '#ffffff'),
+  `${v.id} 桌面默认正文高亮样式色`);
 }
 
 // 144·四角星芒角标（captain 挑定）：白芯+伴星点在位、
@@ -400,6 +420,20 @@ import { readFileSync } from 'node:fs';
 const dlSrc = readFileSync('src/components/DesktopLyric.tsx', 'utf8');
 check(dlSrc.includes('144·四角星芒') && dlSrc.includes('cx="23.5"'), '镭射角标为144四角星芒带伴星点');
 check(dlSrc.includes('Math.sin(wall / 420 + i) * 14'), '星芒柔和摆动不整圈旋转');
+// 星芒逐字去会闪的扫描光束（captain 2026-12-17 定）：
+// 元素与 CSS 动画都删，星河背景/倒影/角标原样保留。
+const dlCssForScan = readFileSync('src/desktop-lyric.css', 'utf8');
+check(!dlSrc.includes('dl-scan') && !dlCssForScan.includes('dl-scan'), '星芒无扫描光束');
+check(dlSrc.includes('DlRainGalaxy variant="galaxy"') && dlSrc.includes('dl-laser-reflect-row'), '星芒星河倒影保留');
+// 桌面正文/高亮调色板（captain 2026-12-17 定）：工具条两组
+// 色块排末尾自选任意色走 color:/highlight: 同路，取色窗打开
+// 保活工具条不被移出收起卸载。
+check(dlSrc.includes('dl-color-input') && dlSrc.includes('调色板（自选正文颜色）')
+  && dlSrc.includes('调色板（自选高亮颜色）')
+  && dlSrc.includes('control(`${paletteTarget}:${e.target.value}`)'), '桌面正文高亮色块排带调色板自选色');
+check(dlSrc.includes('hover || colorPickerOpen') && dlSrc.includes('if (!colorPickerOpen) setPaletteTarget(null)'),
+  '取色窗打开期间工具条保活');
+check(dlCssForScan.includes('.dl-color-input'), '桌面调色板样式在位');
 
 check(dlWindowHeight(34, 2) > dlWindowHeight(34, 1), '翻译罗马音双开窗高多一行');
 check(dlWindowSize('v-ice', 34, 16, 0, 0, 2).width === dlWindowSize('v-ice', 34).width + 30, '竖排双开窗宽多一列');
@@ -535,3 +569,71 @@ if (failures > 0) {
 }
 console.log('全部通过');
 
+
+
+// 材质七版（流光已删）：名称/顺序、当前字动作、窗高余量、旧样式保留。
+check(DL_MATERIAL_VARIANTS.join(',') === 'abyss,velvet,obsidian,pearl,ember,porcelain,frost', '材质七版顺序流光已删');
+check(DL_MATERIAL_VARIANTS.map((id) => DL_VARIANTS.find((v) => v.id === id)?.label).join('、') === '深海萤火、流光夜话、暗夜星尘、沧海遗珠、余烬未熄、凝脂如玉、霜窗凝雪', '材质七版诗意名captain定');
+check(normalizeDlVariant('liquid') === 'minimal', '流光已删旧设置歌曲记忆回素心');
+check(normalizeDlVariant('sapphire') === 'minimal' && normalizeDlVariant('titanium') === 'minimal', '已删极寒/拉丝旧设置回素心');
+check(DL_VARIANT_DEFAULT_COLORS.abyss.highlight === '#22d3ee', '深海生物荧光 A 青蓝荧光');
+check(!dlSrc.includes('drawCurtain') && !dlSrc.includes('curtainRays') && !dlSrc.includes('curtainWash') && !dlSrc.includes('流光光幕'), '流光特效代码全删');
+check(!dlSrc.includes('drawRibbon') && !dlSrc.includes('ribbons') && !dlSrc.includes('ribbonMotes') && !dlSrc.includes('liquidDrops') && !dlSrc.includes('水银珠') && !dlSrc.includes('液滴融合'), '流光无丝带无金属液滴');
+check(dlSrc.includes("bodyColor={displayColors.body}") && dlSrc.includes("(variant === 'ember' || variant === 'pearl' || variant === 'porcelain' || variant === 'frost') && !flowStateRef.current.colorCustom"), '余烬/珍珠母/凝脂/霜窗双色特效与未唱浓度接线');
+for (const v of DL_MATERIAL_VARIANTS) {
+  check(dlIsMaterialVariant(v) && !dlIsVerticalVariant(v), `${v} 材质横排判定`);
+  const mid = dlMaterialCharMotion(v, 500, 0, 1000);
+  check(mid.glow > 0.9 && (Math.abs(mid.xEm) > 0.001 || Math.abs(mid.yEm) > 0.001 || Math.abs(mid.scaleX - 1) > 0.001 || Math.abs(mid.scaleY - 1) > 0.001 || mid.blurEm > 0), `${v} 当前字有动作`);
+  check(dlMaterialCharMotion(v, -1000, 0, 1000).glow === 0, `${v} 未唱无动作`);
+  check(dlWindowSize(v, 34).height > dlWindowSize('minimal', 34).height, `${v} 窗高留特效余量`);
+}
+check(dlSrc.includes('DlMaterialParticles') && dlSrc.includes('DlMaterialBadge') && dlSrc.includes('dlMaterialCharMotion'), '材质七版特效动作接线');
+check(dlSrc.includes("(style.variant === 'velvet' || style.variant === 'pearl' || style.variant === 'ember') && style.badge !== 'none'"), '材质版式仅丝绒/全息珍珠母/熔岩余烬有角标');
+check(DL_VARIANT_DEFAULT_COLORS.ember.body === '#5f6468' && DL_VARIANT_DEFAULT_COLORS.ember.highlight === '#9aa0a4', '熔岩余烬 B 烟灰烬整版色');
+check(dlSrc.includes("case 'ember': return <svg"), '熔岩余烬角标保留');
+check(dlSrc.includes('drawEmber') && dlSrc.includes('emberBits') && dlSrc.includes('灰烬片翻滚') && dlSrc.includes('深色炭壳') && dlSrc.includes('火星拖尾') && dlSrc.includes('emberWisps'), '熔岩余烬背景灰烬片炭壳热芯火星烟缕');
+check(!dlSrc.includes("variant === 'abyss' || variant === 'ember'"), '熔岩余烬不再走通用灰椭圆粒子');
+check(dlSrc.includes('drawVelvet') && dlSrc.includes('velvetTufts') && dlSrc.includes('velvetTuftSprite') && dlSrc.includes('不要毛毛的') && dlSrc.includes('光滑缎面') && !dlSrc.includes('绒毛倒向') && !dlSrc.includes('长绒梢') && dlSrc.includes('driftX: rnd(11, 18)') && dlSrc.includes('每簇独立漂移') && !dlSrc.includes('velvetPile') && !dlSrc.includes('W * H / 9') && !dlSrc.includes('绒面底晕') && !dlSrc.includes('褶皱明暗带：') && dlSrc.includes('小点点加回') && dlSrc.includes('Math.round(W / 8)') && dlSrc.includes('r: rnd(0.9, 2.1)') && dlSrc.includes('0.35 + Math.max(0, Math.sin(t * gl.f + gl.ph))'), '流光夜话去毛光滑缎面光泽独立漂移小点点加回无满铺无底晕无扫光');
+check(dlSrc.includes("case 'pearl': return <svg") && dlSrc.includes('M12 2 19 12 12 22 5 12Z'), '全息珍珠母原菱光角标保留');
+check(DL_VARIANT_DEFAULT_COLORS.pearl.body === '#9b938a' && DL_VARIANT_DEFAULT_COLORS.pearl.highlight === '#f7f3ea', '全息珍珠母 A 暖灰底珍珠白高亮无绿金蓝粉紫');
+check(dlCssSrc.includes('.dl-material-badge-pearl { top: -0.18em; right: -0.4em; }') && dlSrc.includes('dl-material-badge-${style.variant}'), '全息珍珠母角标贴当前字右上角不悬头顶');
+check(dlSrc.includes("variant === 'obsidian' || variant === 'pearl'") && !dlSrc.includes('drawPearl') && !dlSrc.includes('nacrePlates') && !dlSrc.includes('sheenSweep'), '全息珍珠母退回最初版菱形粒子只换暖灰珍珠白色无贝母片扫光束');
+check(DL_VARIANT_DEFAULT_COLORS.porcelain.body === '#e9dcc6' && DL_VARIANT_DEFAULT_COLORS.porcelain.highlight === '#fff6e8', '凝脂白瓷奶白整版色');
+check(!dlSrc.includes('drawPorcelain') && !dlSrc.includes('glazePools') && !dlSrc.includes('glazeDrips') && !dlSrc.includes('creamDrops'), '凝脂白瓷退回最初版圆点浮尘只换奶白色无釉池釉滴扫光束');
+check(DL_VARIANT_DEFAULT_COLORS.frost.body === '#93bcd8' && DL_VARIANT_DEFAULT_COLORS.frost.highlight === '#eaf7ff', '霜窗雾印冰蓝整版色');
+check(dlSrc.includes('drawFrost') && dlSrc.includes('frostFlakes') && dlSrc.includes('frostSprite') && dlSrc.includes('frostBranch') && dlSrc.includes('60° 侧枝'), '霜窗雪花冰晶粒子真实六角枝晶精灵');
+check(dlSrc.includes("'dendrite'") && dlSrc.includes("'fern'") && !dlSrc.includes("'plate'") && dlSrc.includes("'rimed'") && dlSrc.includes("'needle'") && dlSrc.includes('淞附小滴') && dlSrc.includes('六角板像蜘蛛网'), '霜窗雪晶四形态星状蕨状淞附针簇六角板已删');
+check(!dlSrc.includes('frostFog') && !dlSrc.includes('frostCrystals') && !dlSrc.includes('frostSprouts') && !dlSrc.includes("variant === 'frost') star("), '霜窗去掉背景霜层与旧星形雪花只留雪晶粒子');
+check(dlSrc.includes('frostDust') && dlSrc.includes('翻面压扁') && dlSrc.includes('drawFrost(now, dt)'), '霜窗雪晶慢落横摆缓转翻面冰尘');
+check(dlSrc.includes('const radius = 3.2 + depth * 8') && !dlSrc.includes('5.5 + depth * 15'), '霜窗冰晶缩小captain实报太大半径最大约12');
+
+// 预设色卡（captain 2026-12-17 定）：八张常用配色一键套，
+// 工具条「卡」与设置页同组，原子写双色走自定义同一条路。
+check(DL_PRESET_CARDS.length === 8 && DL_PRESET_CARDS.map((c) => c.name).join('、') === '月白天蓝、樱花粉、薄荷绿、暮光橙、星云紫、海盐青、珍珠金、墨夜红', '预设色卡八张卡名');
+check(DL_PRESET_CARDS.every((c) => /^#[0-9a-f]{6}$/.test(c.body) && /^#[0-9a-f]{6}$/.test(c.highlight) && c.body !== c.highlight), '预设色卡双色合法且拉开差距');
+check(new Set(DL_PRESET_CARDS.map((c) => `${c.body},${c.highlight}`)).size === 8, '预设色卡无重复配色');
+{
+  const applied = mergeDlStylePatch(normalizeDlStyle({ variant: 'minimal' }), { color: DL_PRESET_CARDS[1].body, highlightColor: DL_PRESET_CARDS[1].highlight });
+  check(applied.colorCustom && applied.highlightCustom && dlDisplayColors(applied).body === '#ffe3ec' && dlDisplayColors(applied).highlight === '#f783ac', '预设色卡套用双色自定义标记置位显示跟随');
+  const switched = mergeDlStylePatch(applied, { variant: 'neon' });
+  check(!switched.colorCustom && !switched.highlightCustom, '套色卡后切样式仍清自定义回定版');
+}
+check(dlSrc.includes('DL_PRESET_CARDS') && dlSrc.includes('preset-card:${card.body},${card.highlight}') && dlSrc.includes('预设色卡（正文+高亮常用配色一键套）'), '工具条卡按钮色卡面板接线');
+check(playerSrc.includes("startsWith('preset-card:')") && playerSrc.includes('setDesktopLyricStyle({ color: body, highlightColor: highlight })'), '主窗口原子套预设色卡双色');
+check(viewsSrc.includes('预设色卡') && viewsSrc.includes('DL_PRESET_CARDS.map'), '设置页预设色卡同组');
+check(dlCssSrc.includes('.dl-preset-cards') && dlCssSrc.includes('.dl-vertical-family .dl-preset-cards'), '色卡面板横竖排定位');
+
+// 横竖切换画布拉伸 bug（captain 2026-12-17 实报暗夜星尘
+// 菱片压成横条）：切样式新粒子层先按旧窗尺寸挂载、窗口随后
+// 才 setSize，画布 backing store 只量一次会被 CSS 100% 拉伸。
+// 三层粒子画布都须 ResizeObserver 盯尺寸、变了按新尺寸重建。
+check(dlSrc.includes('function useCanvasResizeTick') && dlSrc.includes('new ResizeObserver'), '画布尺寸跟随 ResizeObserver');
+check((dlSrc.match(/useCanvasResizeTick\(ref\)/g) || []).length === 3, '竖排/星河雨落/材质三层粒子画布都接尺寸跟随');
+check(dlSrc.includes('[theme, playing, highlightColor, highlightCustom, resizeTick]')
+  && dlSrc.includes('[variant, playing, highlightColor, highlightCustom, resizeTick]')
+  && dlSrc.includes('[variant, playing, color, bodyColor, resizeTick]'), '三层绘制 effect 随画布尺寸变化重建 backing store');
+
+// 上一首/下一首竖线（captain 2026-12-17 实报三键太像）：
+// 竖线须实心竖条，无宽度线 path + stroke="none" 画不出来。
+check(dlSrc.includes('M5 5h2.4v14H5z') && dlSrc.includes('M16.6 5H19v14h-2.4z')
+  && !dlSrc.includes('M6 5v14') && !dlSrc.includes('M18 5v14'), '上一首下一首实心竖条与播放键区分');

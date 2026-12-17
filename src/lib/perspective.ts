@@ -33,7 +33,7 @@
 //    重叠分离每帧从零重算，推开轴在横/纵间翻转时
 //    字单帧跳几十像素（模拟实测最大 97px/帧）；当前
 //    字放大/转正/点亮瞬跳、字号取整步进也一顿一顿。
-//    现暮光分离位移时域平滑（90ms 时间常数，翻转
+//    现暮光分离位移时域平滑（时间常数低通，翻转
 //    变成滑行）、强调 120ms 平滑进出（同深空）、
 //    字号不取整。螺旋形状/转速/颜色/字形原样。
 // 7. 2026-12-16 captain 批修暮光三句叠/潮汐飘散，
@@ -44,6 +44,42 @@
 //    深度压暗（同星团口径）；潮汐 z 种子带句号，
 //    漂移/镜头横摇幅度减半字不飘散，散布位置、
 //    螺旋/潮汐形状、转速、颜色、字形全原样。
+// 9. 2026-12-17 captain 定暮光旋升/星团环绕唱到当前
+//    字只要高亮、不要字抖动：这两版强调只走颜色/透明
+//    度，不再放大 1.35 倍、不再转正（星团原瞬切放大
+//    转正最跳）；星团高亮也改 120ms 平滑。轨道/螺旋
+//    形状、转速、颜色、字形及其余两版全原样。
+// 10. 2026-12-17 captain 定潮汐/深空也不要抖，且暮光/
+//    星团修了还是乱抖。模拟量化（60fps 三句连唱含句
+//    切换）改前最大单帧位移深空 196/星团 86/暮光 68/
+//    潮汐 88px，全出在句切换帧：上一句分层进度锚点
+//    提前 300ms 起算，切换瞬间进度已 62% 推远/压暗
+//    瞬跳；压住当前句的背景字压暗是开关瞬切；星团
+//    分层瞬切、分离位移只有暮光平滑；当前字分离权重
+//    0/1 翻转；唱完透明度基数瞬跳；潮汐强调瞬切放大
+//    转正、深空仍放大转正。现四版强调形变恒 0 只高
+//    亮、强调全 120ms 平滑；上一句分层/淡出从切换
+//    时刻起算渐退；压暗按重叠深度连续；分离位移四
+//    版全时域平滑、权重随强调/分层连续；唱完透明度
+//    150ms 渐变；字号四版全不取整。各版形状/转速/
+//    颜色/字形/终态分层量全原样，只去跳变。
+// 11. 2026-12-17 captain 看四版预览仍指暮光/星团乱抖
+//    重查：上一批只去瞬跳，60fps 量化加速度 p99 仍
+//    暮光 6.2/星团 5.4px/帧²。两源：一阶分离平滑只
+//    限速不限加速度，目标翻转速度当帧反向；句切换
+//    分层 350/500ms 拉近推远太快，下一句字加速冲
+//    镜头（单帧步长涨到 13px）。现分离改二阶弹簧
+//    限加速度+限速，分层过渡拉长到 800/900ms 摊匀；
+//    改后加速度 p99 暮光 0.44/星团 0.40、步长 p99
+//    5.5/3.9px。各版形状/转速/颜色/字形/终态分层原样。
+// 12. 2026-12-17 captain 指星团/暮光上一句没完全消失
+//    下一句就出来了：上一句 520ms 渐退、下一句提前
+//    480ms 预淡入，两头都拖长、三句长时间同屏。现透明
+//    度与分层几何解耦：几何仍 480–520ms 平滑推拉不回
+//    抖，透明度上一句切换后 300ms 退净、下一句只提前
+//    150ms 露头且开唱后 200ms 才全亮（入场曲线 slot2/
+//    slot1 共用，切换帧连续不跳）；句长 ≥450ms 时上一
+//    句退净前下一句绝不露头，三句不再同屏。
 // 4. 字号基准改 refDim=min(W,H)：旧 H*0.085 在竖屏
 //    720×1280 竖屏里字号是横屏的 1.78 倍，词宽占屏
 //    过大。横屏/常规全屏 refDim=H，观感不变。
@@ -121,20 +157,34 @@ export function perspectiveLineFade(
 }
 
 // 三句分层淡化：slot 0=上一句、1=当前句、2=下一句。
-// 上一句锚当前句开唱时刻 curStartMs：开唱前 300ms 开始
-// 加速退、开唱时只剩 40%、开唱后 200ms 退干净（旧口径
-// 开唱时仍 100%、叠在当前句上 0.7s）。下一句锚自己开唱
-// 时刻：只提前 350ms 预淡入（旧 600ms 与当前句尾叠画）。
-// 当前句原样。anchor 缺失（无当前/下句）时退回原 fade。
+// captain 2026-12-17 指星团/暮光上一句没完全消失下
+// 一句就出来了：透明度与分层几何解耦，几何仍走
+// perspectiveSlotBlend 的 480–520ms 平滑推拉（不回抖），
+// 透明度收紧——上一句锚当前句开唱时刻、切换后 300ms
+// 退净；入场句（slot2 下一句 / slot1 当前句共用同一条
+// 曲线）只提前 150ms 露头、开唱后 200ms 才全亮，slot
+// 在开唱时刻翻转时因子连续不跳。句长 ≥450ms 时上一句
+// 退净（+300）前下一句绝不露头（下句开唱-150），三句
+// 不再同屏。anchor：slot0=当前句开唱，slot1/2=本句开唱；
+// ownStartMs=本句开唱，短句上一句因子不超它入场时的
+// 亮度，免切换瞬间整句变亮。anchor 缺失退回原 fade。
+const smoothstep = (v: number) => { const k = clamp(v); return k * k * (3 - 2 * k); };
 export function perspectiveSlotFade(
   slot: 0 | 1 | 2,
   fade: number,
   tMs: number,
   anchorMs: number | undefined,
+  ownStartMs?: number,
 ): number {
-  if (slot === 1 || anchorMs === undefined || !Number.isFinite(anchorMs)) return fade;
-  if (slot === 0) return fade * clamp((anchorMs + 200 - tMs) / 500);
-  return fade * clamp((tMs - (anchorMs - 350)) / 350);
+  if (anchorMs === undefined || !Number.isFinite(anchorMs)) return fade;
+  if (slot === 0) {
+    let factor = 1 - smoothstep((tMs - anchorMs) / 300);
+    if (ownStartMs !== undefined && Number.isFinite(ownStartMs)) {
+      factor = Math.min(factor, smoothstep((tMs - (ownStartMs - 150)) / 350));
+    }
+    return fade * factor;
+  }
+  return fade * smoothstep((tMs - (anchorMs - 150)) / 350);
 }
 
 // 上/下句透明度封顶倍率：退到背景层，不与当前句抢读。
@@ -150,9 +200,10 @@ export function perspectiveSlotZPush(slot: 0 | 1 | 2): number {
 // 句切换分层量平滑过渡：旧版 slot 一变 zPush/yShift/
 // 透明度封顶瞬跳——深空已唱字飞出镜头淡没了，切成
 // 上一句 z+280 又被推回相机前「跳出来一下」（captain
-// 2026-12-16 实报后两字唱完跳出）。上一句在当前句开唱
-// 前 300ms→后 200ms 渐推远，下一句开唱前 350ms 渐拉近
-// 到当前层，切换瞬间几何连续。anchor 缺失退回定值。
+// 2026-12-16 实报后两字唱完跳出）。上一句自切换时刻
+// 起 900ms 渐推远，下一句开唱前 800ms 渐拉近
+// 到当前层，切换瞬间几何连续、速度摊匀不冲（见头 11）。
+// anchor 缺失退回定值。
 export function perspectiveSlotBlend(
   slot: 0 | 1 | 2,
   tMs: number,
@@ -164,9 +215,11 @@ export function perspectiveSlotBlend(
     alphaScale: perspectiveSlotAlphaScale(slot),
   };
   if (slot === 1 || anchorMs === undefined || !Number.isFinite(anchorMs)) return full;
+  // 上一句进度从切换时刻起算：旧口径提前 300ms，切换
+  // 瞬间进度已 62% 推远瞬跳几十上百像素（见头 10）。
   const raw = slot === 0
-    ? clamp((tMs - (anchorMs - 300)) / 500)
-    : clamp((tMs - (anchorMs - 350)) / 350);
+    ? clamp((tMs - anchorMs) / 520)
+    : clamp((tMs - (anchorMs - 480)) / 480);
   // 上一句 progress 0→1 推远；下一句 progress 0→1 拉近。
   const k = slot === 0 ? raw : 1 - raw;
   const eased = k * k * (3 - 2 * k);
@@ -238,6 +291,34 @@ export function perspectiveEmphasis(tMs: number, startMs: number, endMs: number)
   return k * k * (3 - 2 * k);
 }
 
+// 强调的形变分量（放大/转正）：captain 定四版当前字
+// 只要高亮不要抖动（暮光/星团 2026-12-17 先定，潮汐/
+// 深空同日追加），形变恒 0，强调只留给颜色/透明度。
+// 深空飞掠/潮汐漂移等版式自身运动原样。
+export function perspectiveEmphasisMotion(_mode: PerspectiveMode, _emph: number): number {
+  return 0;
+}
+
+// 唱完透明度基数渐变进度：字尾后 150ms 内 0→1。旧版
+// 唱完瞬间基数从未唱跳到已唱（暮光 0.62→0.82、其余
+// 0.30→0.51），每字唱完亮度跳一下（见头 10）。
+export function perspectiveSungBlend(tMs: number, cellEndMs: number): number {
+  return clamp((tMs - cellEndMs) / 150);
+}
+
+// 重叠分离移动权重（连续版）：当前句字随强调 1→0.1
+// （唱到基本不动、进出平滑），上/下句随分层进度
+// 1→2.2 让位。旧版当前字权重 0、其余 1/2.2，唱到哪
+// 字哪字权重翻转，分离解瞬跳（见头 10）。
+export function perspectiveSeparationWeight(
+  slot: 0 | 1 | 2,
+  emph: number,
+  blendYFactor: number,
+): number {
+  if (slot === 1) return 1 - 0.9 * clamp(emph);
+  return 1 + 1.2 * clamp(blendYFactor);
+}
+
 // tMs 插值补帧：父层平滑时钟 33ms 节流重渲染，画布
 // rAF 60fps 直用 prop 时歌词位置 30fps 步进，深空飞掠
 // 速度最快卡顿最明显。播放中按墙钟外推最多 50ms 补齐
@@ -263,17 +344,21 @@ export function perspectiveCharAlpha(
   depthA: number,
   fade: number,
   emphasis?: number,
+  sungBlend?: number,
 ): number {
+  // 唱完基数按 sungBlend 渐变（缺省退回 on 瞬切旧口径，
+  // 绘制路径恒传渐变值，见头 10）。
+  const sungK = sungBlend === undefined ? (on ? 1 : 0) : clamp(sungBlend);
   // 星团透明度原版口径（captain 要原来的）；防吞字靠
   // 轨道 z 整圈相机前，不抬透明度下限改观感。
   if (mode === 2) {
     // 当前字透明度随强调平滑升到 1、唱完落回已唱
     // 0.82，不瞬跳（上升卡顿修复，见文件头 8）。
-    const base = on ? 0.82 : 0.62;
+    const base = 0.62 + (0.82 - 0.62) * sungK;
     const emph = emphasis ?? (cur ? 1 : 0);
     return fade * Math.max(0.5, depthA) * (base + (1 - base) * clamp(emph));
   }
-  const base = on ? 0.92 * 0.55 : 0.55 * 0.55;
+  const base = 0.55 * 0.55 + (0.92 * 0.55 - 0.55 * 0.55) * sungK;
   const emph = emphasis ?? (cur ? 1 : 0);
   return fade * depthA * (base + (1 - base) * clamp(emph));
 }
@@ -465,34 +550,53 @@ export function resolvePerspectiveOverlaps(
   return worst;
 }
 
-// 分离位移时域平滑（暮光上升卡顿修复）：分离每帧
-// 从零重算，推开轴横/纵翻转、配对增减时位移目标
-// 瞬跳几十像素，字一卡一卡。90ms 时间常数低通后
-// 翻转变成约 0.2s 滑行；间隔过大（切歌/seek/首帧）
-// 直接吸附不拖影。纯函数可测。
+// 分离位移时域平滑：分离每帧从零重算，三句同几何
+// 叠画（暮光螺旋/星团轨道三句同相位）时推开轴横/纵
+// 翻转、配对增减，位移目标帧间跳几十像素。旧一阶
+// 低通只限速度不限加速度：目标一翻转，位移速度当帧
+// 反向到封顶 360px/s，60fps 模拟加速度 p99 达
+// 5–6px/帧²（正常运动中位步长仅约 1.5px/帧），
+// captain 实看暮光/星团还是乱抖（2026-12-17）。
+// 现改二阶临界阻尼弹簧带速度状态：加速度封顶
+// 1400px/s²（60fps 每帧速度变化 ≤0.4px/帧）、速度
+// 封顶 180px/s，目标怎么翻转字都只能平滑加速减速
+// 滑过去，不窜不抖；间隔过大（切歌/seek/首帧）直接
+// 吸附不拖影。纯函数可测。
 export function perspectiveSmoothDisp(
-  prev: { dx: number; dy: number } | null,
+  prev: { dx: number; dy: number; vx?: number; vy?: number } | null,
   target: { dx: number; dy: number },
   dtSec: number,
-): { dx: number; dy: number } {
-  if (!prev || !(dtSec > 0) || dtSec > 0.5) return { ...target };
-  const k = 1 - Math.exp(-dtSec / 0.09);
-  let stepX = (target.dx - prev.dx) * k;
-  let stepY = (target.dy - prev.dy) * k;
-  // 位移速度封顶 480px/s：大翻转首帧也不窜
-  // （60fps 约 8px/帧），约 0.25s 滑到位。
-  const step = Math.hypot(stepX, stepY);
-  const maxStep = 480 * dtSec;
-  if (step > maxStep && step > 0) {
-    stepX *= maxStep / step;
-    stepY *= maxStep / step;
+): { dx: number; dy: number; vx: number; vy: number } {
+  if (!prev || !(dtSec > 0) || dtSec > 0.5) {
+    return { dx: target.dx, dy: target.dy, vx: 0, vy: 0 };
   }
-  return { dx: prev.dx + stepX, dy: prev.dy + stepY };
+  const omega = 6; // 弹簧固有频率 rad/s，约 0.45s 收敛
+  const maxAccel = 1400;
+  const maxSpeed = 180;
+  let { dx, dy } = prev;
+  let vx = prev.vx ?? 0;
+  let vy = prev.vy ?? 0;
+  // 子步积分：帧率低（30fps/掉帧）也不失稳不跳步。
+  const steps = Math.max(1, Math.ceil(dtSec / (1 / 240)));
+  const h = dtSec / steps;
+  for (let s = 0; s < steps; s++) {
+    let ax = omega * omega * (target.dx - dx) - 2 * omega * vx;
+    let ay = omega * omega * (target.dy - dy) - 2 * omega * vy;
+    const a = Math.hypot(ax, ay);
+    if (a > maxAccel) { ax *= maxAccel / a; ay *= maxAccel / a; }
+    vx += ax * h;
+    vy += ay * h;
+    const v = Math.hypot(vx, vy);
+    if (v > maxSpeed) { vx *= maxSpeed / v; vy *= maxSpeed / v; }
+    dx += vx * h;
+    dy += vy * h;
+  }
+  return { dx, dy, vx, vy };
 }
 
-// 暮光分离位移平滑状态：按句号+字序记上一帧位移，
-// 跨帧延续；久未见的条目定期清，不留旧歌。
-const twilightDispState = new Map<string, { dx: number; dy: number; at: number }>();
+// 分离位移平滑状态（四版共用）：按版式+句号+字序记
+// 上一帧位移与速度，跨帧延续；久未见条目定期清。
+const dispState = new Map<string, { dx: number; dy: number; vx: number; vy: number; at: number }>();
 
 // 连续演唱进度：唱到第几字（含字内小数）。句前为负、
 // 句后越过末字，纵深飞掠靠它把字送过镜头。
@@ -554,7 +658,7 @@ export interface PerspectiveDrawOptions {
 interface DrawItem extends PerspectiveBox {
   ch: string; slot: 0 | 1 | 2; cur: boolean; on: boolean;
   dispKey: string; originX: number; originY: number;
-  size: number; alpha: number; ry: number; rx: number;
+  size: number; alpha: number; ry: number; rx: number; blendY: number;
   accent: string; widthEm: number; edgeMargin: number; emph: number;
 }
 
@@ -596,8 +700,8 @@ export function drawPerspectiveScene(ctx: CanvasRenderingContext2D, W: number, H
         // 句淡入淡出（原画 fade：0.6s 入、0.7s 出），
         // 淡出不早于末字结束，当前句没唱完不淡。
         const rawFade = perspectiveLineFade(pl.startMs, pl.endMs, pl.lastCellEndMs, p.tMs);
-        const anchor = slot === 0 ? lines[1]?.startMs : slot === 2 ? pl.startMs : undefined;
-        const fade = perspectiveSlotFade(slot, rawFade, p.tMs, anchor);
+        const anchor = slot === 0 ? lines[1]?.startMs : pl.startMs;
+        const fade = perspectiveSlotFade(slot, rawFade, p.tMs, anchor, pl.startMs);
         if (fade <= 0.01) return;
         const si = pl.absIndex;
         const N = pl.cells.length;
@@ -609,11 +713,10 @@ export function drawPerspectiveScene(ctx: CanvasRenderingContext2D, W: number, H
         const fit = perspectiveFitScale(effectiveEm) * (starLayout?.fitScale ?? 1);
         const edgeMargin = perspectiveEdgeMarginPx(effectiveEm, ref);
         const accent = slotIdx === 2 && p.nextColor ? p.nextColor : p.palette.accent;
-        // 星团分层原版瞬切（captain 要原来的）；平滑过渡
-        // 只留深空防末字跳出等其他版。
-        const blend = MODE === 1
-          ? { zPush: perspectiveSlotZPush(slot), yFactor: slot === 1 ? 0 : 1, alphaScale: perspectiveSlotAlphaScale(slot) }
-          : perspectiveSlotBlend(slot, p.tMs, anchor);
+        // 分层量四版全平滑过渡：星团旧瞬切在句切换帧
+        // 整句推远/错位/压暗瞬跳（见头 10）；终态分层
+        // 量与原版一致，只把跳变摊成 480–520ms 同步渐变。
+        const blend = perspectiveSlotBlend(slot, p.tMs, anchor);
         const zPush = blend.zPush;
         const yShift = (slot === 0 ? -ref * 0.05 : slot === 2 ? ref * 0.05 : 0) * blend.yFactor;
 
@@ -660,14 +763,17 @@ export function drawPerspectiveScene(ctx: CanvasRenderingContext2D, W: number, H
           const pp = proj(x, y, z, W, H);
           const cur = slot === 1 && Math.floor(idx) === gi && idx >= 0 && idx < N;
           const on = idx > gi;
-          // 深空/暮光当前字强调平滑进出，不瞬放大/转正/
-          // 点亮跳一下（暮光上升卡顿修复，见文件头 8）。
-          const emph = (MODE === 0 || MODE === 2) && slot === 1
+          // 四版当前字强调全 120ms 平滑进出：潮汐旧瞬切
+          // 点亮跳一下（见文件头 8/9/10）。
+          const emph = slot === 1
             ? perspectiveEmphasis(p.tMs, cell.start, cell.end)
-            : cur ? 1 : 0;
+            : 0;
+          // 形变分量四版恒 0：当前字只高亮不抖动。
+          const motionEmph = perspectiveEmphasisMotion(MODE, emph);
           const depthA = Math.max(0.12, Math.min(1, pp.s * 1.15));
           // 三态透明度见 perspectiveCharAlpha：星团原版。
-          let a = perspectiveCharAlpha(MODE, cur, on, depthA, fade, emph)
+          let a = perspectiveCharAlpha(MODE, cur, on, depthA, fade, emph,
+            perspectiveSungBlend(p.tMs, cell.end))
             * blend.alphaScale;
           // 掠过镜头淡出按推远前 zRaw 算：已飞出字切成上
           // 一句被 zPush 推回相机前也不再跳出来（末字实报）。
@@ -679,24 +785,24 @@ export function drawPerspectiveScene(ctx: CanvasRenderingContext2D, W: number, H
           // 基准边 ref=min(W,H)：竖屏字号不再随高度膨胀；
           // 英文词再按真实词宽封顶（不超屏宽 44%），
           // 长词不横贯画面。
-          let size = Math.min(H * 0.20, ref * 0.085 * pp.s * (1 + 0.35 * emph) * fit * fontScale
+          let size = Math.min(H * 0.20, ref * 0.085 * pp.s * (1 + 0.35 * motionEmph) * fit * fontScale
             / (unitLen > 1 ? Math.sqrt(unitLen) : 1));
           const maxWordW = W * 0.44;
           if (widthEm * size > maxWordW) size = maxWordW / Math.max(0.1, widthEm);
           if (size < 7 || a < 0.02) return;
-          const rotY = ry * (1 - emph);
-          const rotX = rx * (1 - emph);
+          const rotY = ry * (1 - motionEmph);
+          const rotX = rx * (1 - motionEmph);
           const sx = perspectiveSquishX(MODE, rotY);
           const sy = Math.max(0.35, Math.abs(Math.cos(rotX)));
           allItems.push({
             ch: cell.ch, slot, cur, on,
-            dispKey: `${si}:${gi}`, originX: pp.x, originY: pp.y,
+            dispKey: `${MODE}:${si}:${gi}`, originX: pp.x, originY: pp.y,
             x: pp.x, y: pp.y, z, ry, rx,
             // 真实半宽：测宽 em × 字号 × 压扁，再留 8% 呼吸。
             halfW: widthEm * size * sx * 0.54,
             halfH: size * sy * 0.58,
-            weight: cur ? 0 : slot === 1 ? 1 : 2.2,
-            size, alpha: a, accent, widthEm, edgeMargin, emph,
+            weight: perspectiveSeparationWeight(slot, emph, blend.yFactor),
+            size, alpha: a, accent, widthEm, edgeMargin, emph, blendY: blend.yFactor,
           });
         });
       });
@@ -720,37 +826,45 @@ export function drawPerspectiveScene(ctx: CanvasRenderingContext2D, W: number, H
         // 三句叠画；不看深度差全分离，原样式不变。
         zThreshold: MODE === 0 ? 240 : Number.POSITIVE_INFINITY,
       });
-      // 暮光分离位移时域平滑：目标位移翻转时滑行
-      // 不跳（见文件头 8）。reduceMotion 时 t 冻结，
-      // nowSec 仍走，位移照常收敛到目标不抖。
-      if (MODE === 2) {
+      // 分离位移时域平滑四版全走：分离每帧从零重算，
+      // 推开轴翻转/配对增减时目标位移瞬跳，旧版只有
+      // 暮光平滑，星团/潮汐/深空字直接跳（见头 10）。
+      // reduceMotion 时 t 冻结，nowSec 仍走，位移照常
+      // 收敛到目标不抖。
+      {
         const nowS = o.nowSec;
         for (const it of allItems) {
-          const prev = twilightDispState.get(it.dispKey);
+          const prev = dispState.get(it.dispKey);
           const smoothed = perspectiveSmoothDisp(
             prev ?? null,
             { dx: it.x - it.originX, dy: it.y - it.originY },
             prev ? nowS - prev.at : 0,
           );
-          twilightDispState.set(it.dispKey, { ...smoothed, at: nowS });
+          dispState.set(it.dispKey, { ...smoothed, at: nowS });
           it.x = it.originX + smoothed.dx;
           it.y = it.originY + smoothed.dy;
         }
-        if (twilightDispState.size > 400) {
-          for (const [key, v] of twilightDispState) {
-            if (nowS - v.at > 2) twilightDispState.delete(key);
+        if (dispState.size > 400) {
+          for (const [key, v] of dispState) {
+            if (nowS - v.at > 2) dispState.delete(key);
           }
         }
       }
-      // 分离后仍压住当前句的上/下句字再压暗到 35%，
-      // 背景句不抢当前句的可读性。
+      // 分离后仍压住当前句的上/下句字再压暗，背景句不
+      // 抢当前句可读性。压暗按重叠深度连续（压满到
+      // 35%）且随分层进度渐入渐出：旧开关式瞬切，字进
+      // 出重叠区、句切换压暗资格翻转时亮度跳一下。
       const curItems = allItems.filter((it) => it.slot === 1);
       for (const it of allItems) {
         if (it.slot === 1) continue;
-        const pressed = curItems.some((c) => (MODE === 2 || MODE === 3 || Math.abs(c.z - it.z) <= 240)
-          && Math.abs(c.x - it.x) < c.halfW + it.halfW
-          && Math.abs(c.y - it.y) < c.halfH + it.halfH);
-        if (pressed) it.alpha *= 0.35;
+        let press = 0;
+        for (const c of curItems) {
+          if (!(MODE === 2 || MODE === 3 || Math.abs(c.z - it.z) <= 240)) continue;
+          const ox = (c.halfW + it.halfW - Math.abs(c.x - it.x)) / Math.max(1, c.halfW + it.halfW);
+          const oy = (c.halfH + it.halfH - Math.abs(c.y - it.y)) / Math.max(1, c.halfH + it.halfH);
+          if (ox > 0 && oy > 0) press = Math.max(press, Math.min(ox, oy));
+        }
+        if (press > 0) it.alpha *= 1 - 0.65 * clamp(press * 1.2) * clamp(it.blendY);
       }
 
       allItems.sort((a, b) => b.z - a.z); // 远先画，近遮挡远
@@ -779,10 +893,11 @@ export function drawPerspectiveScene(ctx: CanvasRenderingContext2D, W: number, H
         if (safeTop > 0 || safeBottom > 0) {
           drawY = perspectiveSafeLimit(it.y, safeTop + halfH + extraMargin, H - safeBottom - halfH - extraMargin);
         }
-        // 朝向压扁+剪切（原画 drawChar）；当前字按 emph
-        // 平滑转正（深空），其他版 emph 为 0/1 同旧口径。
-        const rotY = it.ry * (1 - it.emph);
-        const rotX = it.rx * (1 - it.emph);
+        // 朝向压扁+剪切（原画 drawChar）；形变分量四版
+        // 恒 0，当前字只高亮不转正不抖动。
+        const motionEmph = perspectiveEmphasisMotion(MODE, it.emph);
+        const rotY = it.ry * (1 - motionEmph);
+        const rotX = it.rx * (1 - motionEmph);
         const sx = perspectiveSquishX(MODE, rotY);
         const sy = Math.max(0.35, Math.abs(Math.cos(rotX)));
         // 暮光压扁保底后剪切同步减半，免字斜成细线。
@@ -790,10 +905,9 @@ export function drawPerspectiveScene(ctx: CanvasRenderingContext2D, W: number, H
         ctx.save();
         ctx.translate(drawX, drawY);
         ctx.transform(sx, Math.sin(rotY) * 0.22 * shear, -Math.sin(rotY) * 0.10 * shear, sy, 0, 0);
-        // 暮光字号不取整：螺旋上升字号连续变，取整
-        // 1px 步进一顿一顿（见文件头 8）；其他版整
-        // 数字号命中字形缓存不变。
-        ctx.font = `600 ${MODE === 2 ? size.toFixed(1) : Math.round(size)}px ${fontFamily}`;
+        // 字号四版全不取整：透视字号连续变，取整 1px
+        // 步进一顿一顿（见文件头 8/10）。
+        ctx.font = `600 ${size.toFixed(1)}px ${fontFamily}`;
         const spacing = (ctx as { letterSpacing?: string }).letterSpacing;
         if (spacing !== undefined) {
           (ctx as { letterSpacing?: string }).letterSpacing = `${spacingEm * size}px`;

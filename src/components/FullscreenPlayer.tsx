@@ -6,7 +6,7 @@ import { api } from '../lib/api';
 import { extractCoverColors } from '../lib/color';
 import type { CoverColors } from '../lib/color';
 import { DL_COLOR_SWATCHES, DL_DEFAULT_STYLE, DL_HIGHLIGHT_SWATCHES, fsCustomColors, dlFontFamily, dlSpectrumHeight } from '../lib/desktopLyricStyle';
-import { FS_DECORS, FS_DECOR_DENSITIES, FS_NEW_LAYOUTS, FS_PERSPECTIVE_LAYOUTS, FS_TRIO_LAYOUTS, fsDecorDensityScale, toggleFsDecor, FS_LAYOUTS, FS_LAYOUT_DEFAULT_COLORS, fsBubbleSide, fsBubbleTimeLabel, fsBubbleFit, fsCanvasTextMeasurer, fsFitScale, fsSubFit, fsCharFillFrac, fsDisplayColors, fsHighlightCustomEffective, fsStressedChar, fsFillClip, fsFillClipPx, fsKeywordChar, fsLineSungFrac, fsScatterPos, fsLineSungWidthPx, fsThemeAccent, fsVerticalFontPx } from '../lib/fullscreenLayout';
+import { FS_DECORS, FS_DECOR_DENSITIES, FS_NEW_LAYOUTS, FS_PERSPECTIVE_LAYOUTS, FS_TRIO_LAYOUTS, fsDecorDensityScale, toggleFsDecor, FS_LAYOUTS, FS_LAYOUT_DEFAULT_COLORS, fsBubbleSide, fsBubbleTimeLabel, fsBubbleFit, fsCanvasTextMeasurer, fsFitScale, fsSubFit, fsCharFillFrac, fsDisplayColors, fsHighlightCustomEffective, fsStressedChar, fsFillClip, fsFillClipPx, fsKeywordChar, fsLineSungFrac, fsWrappedFillUnits, fsScatterPos, fsLineSungWidthPx, fsThemeAccent, fsVerticalFontPx, fsVerticalIsLatin, fsVerticalScrollLayout } from '../lib/fullscreenLayout';
 import type { FsDecor, FsLayout } from '../lib/fullscreenLayout';
 import { activeLineIndex, activeWordIndex, timedLyricUnits, verticalTranslationChars } from '../lib/lyrics';
 import { lyricAnimChars, lyricAnimCharColor, lyricAnimCharState, lyricAnimCurrentIndex } from '../lib/lyricAnim';
@@ -44,7 +44,7 @@ import { FocusMenu, StoryCard } from './Batch4';
 import ProgressBar from './ProgressBar';
 
 // 全屏歌词版式（captain 定版，效果图 57–63 七版 +
-// 172 字海漫游 / 173 光河逐字 / 181 和声气泡）：
+// 172 字海漫游 / 181 和声气泡）：
 // 57 氛围 / 58 双行大字 / 59 粒子 / 60 唱片 / 61 竖排（64 优化）/
 // 62 卡拉OK / 63 极简。版式右上「版式」菜单切换存设置；
 // 现有功能（收起/译/音质/收藏/控制/进度/点行跳转/翻译罗马音）
@@ -129,9 +129,23 @@ function deepMistGradient(accent: string, now: boolean): string {
     : `linear-gradient(180deg,color-mix(in srgb, ${accent} 40%, #ffffff) 0%,${accent} 55%,color-mix(in srgb, ${accent} 75%, #5a6e7c) 100%)`;
 }
 
+// 落樱缤纷柔樱白 B（captain 2026-12-19 定）：移植预览
+// B 组竖向渐变原画 #fff6fa→#ffc2d6→#ff8fb5，未唱半透明
+// 樱白；自选/合唱高亮色走同构浅→该色→深渐变。无阴影。
+function sakuraGradient(accent: string, now: boolean): string {
+  if (accent.toLowerCase() === '#ffc2d6') {
+    return now
+      ? 'linear-gradient(180deg,#fff6fa 0%,#ffc2d6 55%,#ff8fb5 100%)'
+      : 'linear-gradient(180deg,#fff6fa 0%,#ffc2d6 55%,#ff8fb5 100%)';
+  }
+  return now
+    ? `linear-gradient(180deg,color-mix(in srgb, ${accent} 12%, #ffffff) 0%,color-mix(in srgb, ${accent} 55%, #ffffff) 55%,${accent} 100%)`
+    : `linear-gradient(180deg,color-mix(in srgb, ${accent} 25%, #ffffff) 0%,${accent} 55%,color-mix(in srgb, ${accent} 78%, #000000) 100%)`;
+}
+
 // 平滑填充一行：底层未唱色，顶层强调色同文绝对定位，
 // clip+mask 羽化扫过。active 才填充，其余纯色。
-function SmoothLine({ line, tMs, active, palette, className, onClick, sub, color, style, pearl, plainWhite, iceBlue, deepMist }: {
+function SmoothLine({ line, tMs, active, palette, className, onClick, sub, color, style, pearl, plainWhite, iceBlue, deepMist, sakura }: {
   line: LyricLine; tMs: number; active: boolean; palette: Palette;
   className?: string; onClick?: () => void; sub?: ReactNode;
   // 长句 fit 缩字号（fsFitStyle），短句不传观感不变。
@@ -146,6 +160,8 @@ function SmoothLine({ line, tMs, active, palette, className, onClick, sub, color
   iceBlue?: boolean;
   // 雾里看花 665 朦胧深邃字质感（其余版式不传零变化）。
   deepMist?: boolean;
+  // 落樱缤纷柔樱白 B 字质感（其余版式不传零变化）。
+  sakura?: boolean;
 }) {
   const words = line.words.length ? line.words : [{ start: line.start, end: line.end, text: line.text }];
   // 实测词宽像素填充：填充边按逐字时间戳落在唱到的字上。
@@ -153,14 +169,20 @@ function SmoothLine({ line, tMs, active, palette, className, onClick, sub, color
   // （captain 实报氛围/粒子/唱片/极简不覆盖到唱处）。
   const baseRef = useRef<HTMLDivElement>(null);
   const [widths, setWidths] = useState<number[] | null>(null);
+  const [wrapped, setWrapped] = useState(false);
   useLayoutEffect(() => {
     if (!active) return;
     const base = baseRef.current;
     if (!base) return;
     const spans = [...base.querySelectorAll<HTMLElement>('[data-fs-word]')];
     if (spans.length !== words.length) return;
-    // 折行时横向 clip 对不上多行，回退字数比例。
-    if (spans.some((s) => Math.abs(s.offsetTop - spans[0].offsetTop) > 2)) {
+    // 折行（长句分两行）整块横向 clip 会让两行同一横向
+    // 位置同时亮、高亮与演唱不同步（captain 实报字海
+    // 漫游）；标记折行，顶层改逐词独立填充两行连续同步。
+    const isWrapped = spans.some((s) => Math.abs(s.offsetTop - spans[0].offsetTop) > 2)
+      || (spans.length === 1 && spans[0].offsetHeight > parseFloat(getComputedStyle(spans[0]).lineHeight || '0') * 1.6);
+    setWrapped((prev) => (prev === isWrapped ? prev : isWrapped));
+    if (isWrapped) {
       setWidths((prev) => (prev === null ? prev : null));
       return;
     }
@@ -191,18 +213,20 @@ function SmoothLine({ line, tMs, active, palette, className, onClick, sub, color
   // 点亮走原双层裁切。自带动画版式不经 SmoothLine 不叠加。
   // 减少动画开时降级为静态点亮（effectiveLyricAnim）。
   const anim = effectiveLyricAnim(player.lyricAnim, player.reduceMotion);
-  const gradientLine = pearl || plainWhite || iceBlue || deepMist;
-  const gradientOf = plainWhite ? plainWhiteGradient : iceBlue ? iceBlueGradient : deepMist ? deepMistGradient : pearlGradient;
-  const unsungPct = plainWhite ? 30 : iceBlue ? 38 : deepMist ? 42 : 36;
+  const gradientLine = pearl || plainWhite || iceBlue || deepMist || sakura;
+  const gradientOf = plainWhite ? plainWhiteGradient : iceBlue ? iceBlueGradient : deepMist ? deepMistGradient : sakura ? sakuraGradient : pearlGradient;
+  const unsungPct = plainWhite ? 30 : iceBlue ? 38 : deepMist ? 42 : sakura ? 45 : 36;
   // 649D 未唱原画 rgba(220,242,255,.38)；自选正文色时跟自选色。
-  const unsungColor = iceBlue && palette.body.toLowerCase() === '#ffffff'
+  const unsungColor = sakura && palette.body.toLowerCase() === '#ffffff'
+    ? 'rgba(255,240,246,.45)'
+    : iceBlue && palette.body.toLowerCase() === '#ffffff'
     ? 'rgba(220,242,255,.38)'
     : `color-mix(in srgb, ${palette.body} ${unsungPct}%, transparent)`;
   if (active && anim !== 'light') {
     const chars = lyricAnimChars(words);
     const cur = lyricAnimCurrentIndex(chars, tMs);
     return (
-      <div className={`fs-smooth active fs-anim-line${pearl ? ' fs-pearl-line' : plainWhite ? ' fs-plainwhite-line' : iceBlue ? ' fs-iceblue-line' : deepMist ? ' fs-deepmist-line' : ''} ${className ?? ''}`} onClick={onClick} style={style}>
+      <div className={`fs-smooth active fs-anim-line${pearl ? ' fs-pearl-line' : plainWhite ? ' fs-plainwhite-line' : iceBlue ? ' fs-iceblue-line' : deepMist ? ' fs-deepmist-line' : sakura ? ' fs-sakura-line' : ''} ${className ?? ''}`} onClick={onClick} style={style}>
         <div className="fs-smooth-inner">
           <div className="fs-smooth-base">
             {chars.map((c, i) => {
@@ -251,29 +275,50 @@ function SmoothLine({ line, tMs, active, palette, className, onClick, sub, color
   const clip = active && widths
     ? fsFillClipPx(fsLineSungWidthPx(tMs, { ...line, words }, widths))
     : fsFillClip(active ? fsLineSungFrac(tMs, line) : 0, 'x');
-  const overlayStyle = {
-    color: gradientLine ? 'transparent' : palette.accent,
-    clipPath: clip.clipPath,
-    WebkitMaskImage: clip.maskImage,
-    maskImage: clip.maskImage,
-  } as CSSProperties;
+  // 折两行：不用整块 clip，顶层逐词 mask 独立填充。
+  const wrappedUnits = active && wrapped ? fsWrappedFillUnits(tMs, { ...line, words }) : null;
+  const overlayStyle = wrappedUnits
+    ? { color: gradientLine ? 'transparent' : palette.accent } as CSSProperties
+    : {
+      color: gradientLine ? 'transparent' : palette.accent,
+      clipPath: clip.clipPath,
+      WebkitMaskImage: clip.maskImage,
+      maskImage: clip.maskImage,
+    } as CSSProperties;
   return (
-    <div className={`fs-smooth ${active ? 'active' : ''}${pearl ? ' fs-pearl-line' : plainWhite ? ' fs-plainwhite-line' : iceBlue ? ' fs-iceblue-line' : deepMist ? ' fs-deepmist-line' : ''} ${className ?? ''}`} onClick={onClick} style={style}>
+    <div className={`fs-smooth ${active ? 'active' : ''}${pearl ? ' fs-pearl-line' : plainWhite ? ' fs-plainwhite-line' : iceBlue ? ' fs-iceblue-line' : deepMist ? ' fs-deepmist-line' : sakura ? ' fs-sakura-line' : ''} ${className ?? ''}`} onClick={onClick} style={style}>
       <div className="fs-smooth-inner">
         <div ref={baseRef} className="fs-smooth-base" style={active ? { color: gradientLine ? unsungColor : palette.body } : color ? { color } : undefined}>
           {words.map((w, j) => <span key={j} data-fs-word="1">{renderAnnotated(w.text)}</span>)}
         </div>
         {active && (
           <div className="fs-smooth-top" style={overlayStyle} aria-hidden="true">
-            {words.map((w, j) => (
-              <span
-                key={j}
-                style={gradientLine ? {
-                  backgroundImage: gradientOf(palette.accent, tMs >= w.start && tMs < w.end),
-                  WebkitBackgroundClip: 'text', backgroundClip: 'text', color: 'transparent',
-                } as CSSProperties : undefined}
-              >{renderAnnotated(w.text)}</span>
-            ))}
+            {wrappedUnits
+              ? wrappedUnits.map((u, j) => {
+                const pct = (u.frac * 100).toFixed(2);
+                const mask = `linear-gradient(to right, black 0, black calc(${pct}% - 6px), transparent ${pct}%)`;
+                return (
+                  <span
+                    key={j}
+                    style={{
+                      WebkitMaskImage: mask, maskImage: mask,
+                      ...(gradientLine ? {
+                        backgroundImage: gradientOf(palette.accent, tMs >= u.start && tMs < u.end),
+                        WebkitBackgroundClip: 'text', backgroundClip: 'text', color: 'transparent',
+                      } : {}),
+                    } as CSSProperties}
+                  >{renderAnnotated(u.text)}</span>
+                );
+              })
+              : words.map((w, j) => (
+                <span
+                  key={j}
+                  style={gradientLine ? {
+                    backgroundImage: gradientOf(palette.accent, tMs >= w.start && tMs < w.end),
+                    WebkitBackgroundClip: 'text', backgroundClip: 'text', color: 'transparent',
+                  } as CSSProperties : undefined}
+                >{renderAnnotated(w.text)}</span>
+              ))}
           </div>
         )}
       </div>
@@ -970,6 +1015,7 @@ export default function FullscreenPlayer() {
   const vinylCustom = fsCustomColors(p.fullscreenLyricStyle);
   const mist665Font = layout === 'ambience' && p.fullscreenLyricStyle.font === 'dengxian';
   const mistCustom = fsCustomColors(p.fullscreenLyricStyle);
+  const petalsCustom = fsCustomColors(p.fullscreenLyricStyle);
   const lyricsColumn = (cls: string) => (
     <div className={`fs-lyrics ${cls}${layout === 'minimal' && minimal650Font ? ' fs-minimal-650-font' : ''}${vinyl649Font ? ' fs-vinyl-649-font' : ''}${mist665Font ? ' fs-mist-665-font' : ''}`}>
       {p.lyricLoading && <p className="lyric-empty">歌词加载中…</p>}
@@ -986,10 +1032,11 @@ export default function FullscreenPlayer() {
           >
             <SmoothLine
               line={line} tMs={tMs} active={isActive} palette={paletteFor(i, line)}
-              color={isActive ? undefined : duetDim(i, line) ?? (layout === 'minimal' ? (minimalCustom.body ? palette.body : '#eef1f6') : layout === 'vinyl' ? (vinylCustom.body ? palette.body : 'rgba(220,242,255,.55)') : layout === 'ambience' ? (mistCustom.body ? palette.body : 'rgba(196,210,220,.62)') : undefined)}
+              color={isActive ? undefined : duetDim(i, line) ?? (layout === 'minimal' ? (minimalCustom.body ? palette.body : '#eef1f6') : layout === 'vinyl' ? (vinylCustom.body ? palette.body : 'rgba(220,242,255,.55)') : layout === 'ambience' ? (mistCustom.body ? palette.body : 'rgba(196,210,220,.62)') : layout === 'petals' ? (petalsCustom.body ? palette.body : 'rgba(255,240,246,.55)') : undefined)}
               plainWhite={layout === 'minimal' && isActive}
               iceBlue={layout === 'vinyl' && isActive}
               deepMist={layout === 'ambience' && isActive}
+              sakura={layout === 'petals' && isActive}
               className={`lyric-line ${isActive ? 'active' : ''}`}
               onClick={() => seekLine(line)}
               sub={subFor(line)}
@@ -1160,13 +1207,28 @@ export default function FullscreenPlayer() {
       fsH * 0.72,
       fsH - 84 - 150 - fsH * 0.05 - 16 - Math.abs(p.fullscreenLyricOffset.y) * 2,
     ));
-    const mainFont = `min(${(50 * p.fullscreenLyricFontScale / 100).toFixed(1)}px, ${fsVerticalFontPx(mainCount, Math.max(1.2, 1.55 + spacingEm), vAvailPx, 0.6).toFixed(1)}px)`;
+    // B 版保底跟唱滚动（captain 选）：长句字号保底中文
+    // 34/英文 30（1080p 基准按屏高换算），列超可用高随
+    // 演唱进度滚动当前字居中；短句与旧版一致不滚动。
+    const mainSlotEm = Math.max(1.2, 1.55 + spacingEm);
+    const curCharIdx = charStates.findIndex((c) => c.state === 'current');
+    const sungCount = charStates.filter((c) => c.state === 'sung').length;
+    const progressIndex = curCharIdx >= 0
+      ? curCharIdx + fsCharFillFrac(tMs, charStates[curCharIdx].start, charStates[curCharIdx].end)
+      : Math.min(mainCount - 1, sungCount);
+    const vScroll = fsVerticalScrollLayout({
+      charCount: mainCount, slotEm: mainSlotEm, availablePx: vAvailPx,
+      screenHeightPx: fsH, latin: fsVerticalIsLatin(activeLine?.text ?? ''),
+      capPx: 50 * p.fullscreenLyricFontScale / 100, progressIndex,
+    });
+    const mainFont = `${vScroll.fontPx.toFixed(1)}px`;
     // 译文字号 captain 可调（设置页/顶栏步进），长译文按
     // 列高再缩不溢出；下一句字号保持原 24px 上限不变。
+    // 两列都不大于主列（旧长句主列缩小时译文反比主列大）。
     const transCount = Math.max(1, translationChars.length);
-    const transFont = `min(${p.fullscreenLyricTranslationFontSize}px, ${fsVerticalFontPx(transCount, 1.67, vAvailPx, 0.7).toFixed(1)}px)`;
+    const transFont = `${Math.min(p.fullscreenLyricTranslationFontSize, vScroll.fontPx, fsVerticalFontPx(transCount, 1.67, vAvailPx, 0.7)).toFixed(1)}px`;
     const nextCount = Math.max(1, nextChars.length);
-    const nextFont = `min(${(24 * p.fullscreenLyricFontScale / 100).toFixed(1)}px, ${fsVerticalFontPx(nextCount, Math.max(1.3, 1.7 + spacingEm), vAvailPx, 0.7).toFixed(1)}px)`;
+    const nextFont = `${Math.min(24 * p.fullscreenLyricFontScale / 100, vScroll.fontPx, fsVerticalFontPx(nextCount, Math.max(1.3, 1.7 + spacingEm), vAvailPx, 0.7)).toFixed(1)}px`;
     // 译文填充与原文同步：整行时长均分到译文字符，
     // 唱到哪覆盖到哪（同原文双层 clip+mask 羽化）。
     const transSpan = activeLine ? Math.max(1, activeLine.end - activeLine.start) : 1;
@@ -1218,10 +1280,18 @@ export default function FullscreenPlayer() {
             )}
             {activeLine && (
               <div
-                className="fs-vcol lead"
-                style={{ fontSize: mainFont }}
+                className={`fs-vcol lead${vScroll.scrolling ? ' fs-vscroll' : ''}`}
+                style={vScroll.scrolling
+                  ? { fontSize: mainFont, height: vAvailPx }
+                  : { fontSize: mainFont }}
                 onClick={() => seekLine(activeLine)}
               >
+                <div
+                  className="fs-vcol-inner"
+                  style={vScroll.scrolling
+                    ? { transform: `translateY(${vScroll.offsetPx.toFixed(1)}px)` }
+                    : undefined}
+                >
                 {charStates.map((c, i) => {
                   const clip = fsFillClip(fsCharFillFrac(tMs, c.start, c.end), 'y', 14);
                   const fill = duetColorOf(activeIdx, activeLine) ?? vFill;
@@ -1261,6 +1331,7 @@ export default function FullscreenPlayer() {
                     </span>
                   );
                 })}
+                </div>
               </div>
             )}
             {nextChars.length > 0 && (
@@ -1332,6 +1403,8 @@ export default function FullscreenPlayer() {
   } else if (layout === 'wordsea') {
     // 172 字海漫游：整首歌词铺成文章墙缓移，当前句中央
     // 放大金色逐字填充，上下句清晰，底部控件区压暗。
+    // fit 可用宽须扣中央容器左右 padding 共 108px（旧公式
+    // 多算 108，captain 实报 freeze 末字 e 被挤掉）。
     const wall = lines.map((l) => l.text).filter(Boolean);
     body = (
       <>
@@ -1346,70 +1419,19 @@ export default function FullscreenPlayer() {
             ))}
           </div>
           <div className="fs-wordsea-center">
-            {prevLine && <div className="fs-wordsea-side" style={{ color: duetDim(activeIdx - 1, prevLine), ...fsFitStyle(prevLine.text, 17, 2.3, 26, 600, Math.min((fsW - 96) * 0.92, fsW - 204)) }} onClick={() => seekLine(prevLine)}>{prevLine.text}</div>}
+            {prevLine && <div className="fs-wordsea-side" style={{ color: duetDim(activeIdx - 1, prevLine), ...fsFitStyle(prevLine.text, 17, 2.3, 26, 600, (fsW - 96) * 0.92 - 108) }} onClick={() => seekLine(prevLine)}>{prevLine.text}</div>}
             {p.lyricLoading && <p className="lyric-empty">歌词加载中…</p>}
             {!p.lyricLoading && lines.length === 0 && <p className="lyric-empty">这首歌没有歌词</p>}
             {activeLine && (
               <SmoothLine
                 line={activeLine} tMs={tMs} active palette={paletteFor(activeIdx, activeLine)}
                 className="fs-wordsea-current"
-                style={fsFitStyle(activeLine.text, 40, 6.2, 74, 800, Math.min((fsW - 96) * 0.92, fsW - 204))}
+                style={fsFitStyle(activeLine.text, 40, 6.2, 74, 800, (fsW - 96) * 0.92 - 108)}
                 onClick={() => seekLine(activeLine)}
                 sub={subFor(activeLine)}
               />
             )}
-            {nextLine && <div className="fs-wordsea-side" style={{ color: duetColorOf(activeIdx + 1, nextLine), ...fsFitStyle(nextLine.text, 17, 2.3, 26, 600, Math.min((fsW - 96) * 0.92, fsW - 204)) }} onClick={() => seekLine(nextLine)}>{nextLine.text}</div>}
-          </div>
-        </div>
-        {spectrum()}
-        {bottomBar}
-      </>
-    );
-  } else if (layout === 'lightriver') {
-    // 173 光河逐字：暗夜星空下光带如河流动、光点漂移，
-    // 当句冰蓝逐字点亮，上下句居中。
-    body = (
-      <>
-        <div className={`fs-lightriver ${p.playing ? 'playing' : ''}`}>
-          <div className="fs-lightriver-stars" aria-hidden="true">
-            {Array.from({ length: 70 }, (_, i) => (
-              <span
-                key={i}
-                style={{
-                  left: `${(Math.abs(Math.sin(i * 127.1)) * 100).toFixed(2)}%`,
-                  top: `${(Math.abs(Math.sin(i * 311.7)) * 100).toFixed(2)}%`,
-                  opacity: 0.25 + Math.abs(Math.sin(i * 74.7)) * 0.65,
-                  animationDelay: `${(i % 9) * 0.45}s`,
-                }}
-              />
-            ))}
-          </div>
-          <div className="fs-lightriver-band" aria-hidden="true">
-            {Array.from({ length: 46 }, (_, i) => (
-              <span
-                key={i}
-                style={{
-                  left: `${(i / 45) * 100}%`,
-                  top: `${50 + Math.sin(i * 0.55) * 26 + Math.sin(i * 1.7) * 9}%`,
-                  animationDelay: `${(i % 11) * 0.32}s`,
-                }}
-              />
-            ))}
-          </div>
-          <div className="fs-lightriver-center">
-            {prevLine && <div className="fs-lightriver-side" style={{ color: duetDim(activeIdx - 1, prevLine), ...fsFitStyle(prevLine.text, 17, 2.3, 26, 600, (fsW - 96) * 0.94) }} onClick={() => seekLine(prevLine)}>{prevLine.text}</div>}
-            {p.lyricLoading && <p className="lyric-empty">歌词加载中…</p>}
-            {!p.lyricLoading && lines.length === 0 && <p className="lyric-empty">这首歌没有歌词</p>}
-            {activeLine && (
-              <SmoothLine
-                line={activeLine} tMs={tMs} active palette={paletteFor(activeIdx, activeLine)}
-                className="fs-lightriver-current"
-                style={fsFitStyle(activeLine.text, 40, 6.2, 74, 800, (fsW - 96) * 0.94)}
-                onClick={() => seekLine(activeLine)}
-                sub={subFor(activeLine)}
-              />
-            )}
-            {nextLine && <div className="fs-lightriver-side" style={{ color: duetColorOf(activeIdx + 1, nextLine), ...fsFitStyle(nextLine.text, 17, 2.3, 26, 600, (fsW - 96) * 0.94) }} onClick={() => seekLine(nextLine)}>{nextLine.text}</div>}
+            {nextLine && <div className="fs-wordsea-side" style={{ color: duetColorOf(activeIdx + 1, nextLine), ...fsFitStyle(nextLine.text, 17, 2.3, 26, 600, (fsW - 96) * 0.92 - 108) }} onClick={() => seekLine(nextLine)}>{nextLine.text}</div>}
           </div>
         </div>
         {spectrum()}
@@ -1680,15 +1702,14 @@ export default function FullscreenPlayer() {
   // 遮罩），歌词文字/控件在上层保持可读。主窗口透明、全屏
   // 时 .app 根层透明且主界面隐藏，调透直接透出 Windows 桌面。
   const customBg = p.fullscreenBgEnabled && !!fsBgUrl;
-  // 172/173/181 定版深底，不叠封面模糊（效果图原样）；
+  // 172/181 定版深底，不叠封面模糊（效果图原样）；
   // 自定义背景/透明度仍照常作用。
-  const plainBg = layout === 'ambience' || layout === 'minimal' || layout === 'karaoke' || layout === 'wordsea' || layout === 'lightriver' || layout === 'bubble' || layout === 'scatter' || FS_NEW_LAYOUTS.includes(layout) || FS_PERSPECTIVE_LAYOUTS.includes(layout) || FS_TRIO_LAYOUTS.includes(layout);
+  const plainBg = layout === 'ambience' || layout === 'minimal' || layout === 'karaoke' || layout === 'wordsea' || layout === 'bubble' || layout === 'scatter' || FS_NEW_LAYOUTS.includes(layout) || FS_PERSPECTIVE_LAYOUTS.includes(layout) || FS_TRIO_LAYOUTS.includes(layout);
   const bgLayerStyle = {
     // 自定义背景启用时替代版式渐变+封面模糊；透明度滑杆
     // 同样作用于它（0% 全透看桌面），装饰层在其上不变。
     background: customBg ? 'transparent'
       : layout === 'wordsea' ? 'linear-gradient(160deg, #1b1838 0%, #100e26 78%)'
-      : layout === 'lightriver' ? 'linear-gradient(180deg, #061426 0%, #030b18 78%)'
       : layout === 'bubble' ? 'radial-gradient(ellipse 90% 80% at 50% 42%, #282040 0%, #0f0c1c 78%)'
       : layout === 'scatter' ? 'linear-gradient(160deg, #0a1226 0%, #05070f 78%)'
       : layout === 'starletter' ? 'linear-gradient(160deg, #141a36 0%, #0a0e22 78%)'
@@ -2605,7 +2626,7 @@ export default function FullscreenPlayer() {
           </span>
         </span>
       </div>
-      {(layout === 'wordsea' || layout === 'lightriver' || layout === 'scatter' || FS_NEW_LAYOUTS.includes(layout) || FS_PERSPECTIVE_LAYOUTS.includes(layout) || FS_TRIO_LAYOUTS.includes(layout)) && (
+      {(layout === 'wordsea' || layout === 'scatter' || FS_NEW_LAYOUTS.includes(layout) || FS_PERSPECTIVE_LAYOUTS.includes(layout) || FS_TRIO_LAYOUTS.includes(layout)) && (
         <div className="fs-title-chip fs-chrome" aria-label={`${song.name} ${song.artist}`}>
           <strong>{song.name}</strong><span>{song.artist}</span>
         </div>

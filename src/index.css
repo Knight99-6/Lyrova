@@ -440,7 +440,7 @@ a { color: #8ab4ff; }
 .fs-bg-shade { position: absolute; inset: 0; background: linear-gradient(160deg, rgba(10,12,22,.35), rgba(8,10,18,.78) 80%); pointer-events: none; }
 .fs-layout-petals .fs-bg-shade { background: linear-gradient(160deg, rgba(46,20,52,.4), rgba(14,10,26,.8) 80%); }
 .fullscreen .fs-body, .fullscreen .fs-spectrum, .fullscreen .fs-bigline,
-.fullscreen .fs-karaoke, .fullscreen .fs-wordsea, .fullscreen .fs-lightriver,
+.fullscreen .fs-karaoke, .fullscreen .fs-wordsea,
 .fullscreen .fs-bubble, .fullscreen .fs-tilt, .fullscreen .fs-tiltmirror, .fullscreen .fs-scatter, .fullscreen .fs-minimal-head,
 .fullscreen .fs-lyrics { position: relative; z-index: 2; }
 /* 顶栏/底栏/报错层必须高于歌词层：版式菜单向下展开进歌词区，
@@ -487,7 +487,7 @@ a { color: #8ab4ff; }
    超出容器时断词内，不顶出画面；正常句与短句观感不变。
    侧倾/镜面倒影原 nowrap 长句会横溢平面，改同正文换行。 */
 .lyric-line, .fs-bigline-current, .fs-bigline-next, .fs-film-side, .fs-film-current,
-.fs-wordsea-side, .fs-wordsea-current, .fs-lightriver-side, .fs-lightriver-current {
+.fs-wordsea-side, .fs-wordsea-current {
   overflow-wrap: anywhere;
 }
 .fs-smooth-top { position: absolute; inset: 0; pointer-events: none; }
@@ -535,6 +535,11 @@ a { color: #8ab4ff; }
 .fs-lyrics-mist .lyric-line { font-weight: 600; text-shadow: none; transition: opacity .55s ease, color .55s ease; }
 .fs-lyrics-mist .lyric-line.active { font-weight: 600; }
 .fs-lyrics-mist .lyric-line.fs-deepmist-line .fs-smooth-base { opacity: 1; transition: color .55s ease; }
+/* 落樱缤纷柔樱白 B（captain 定）：当前句柔樱渐变填充、
+   未唱半透明樱白、明暗 .55s 平滑、无阴影；粒子/结构不动。 */
+.fs-layout-petals .lyric-line { text-shadow: none; transition: opacity .55s ease, color .55s ease; }
+.fs-layout-petals .lyric-line.fs-sakura-line .fs-smooth-base { opacity: 1; transition: color .55s ease; }
+.fs-layout-petals .lyric-line.fs-sakura-line .fs-smooth-top > span, .fs-layout-petals .lyric-line.fs-sakura-line .fs-anim-char { transition: color .55s ease, background-position .55s ease; }
 .fs-vinyl-col { align-items: flex-start; }
 .fs-vinyl-wrap { position: relative; width: min(340px, 100%); aspect-ratio: 1; }
 .fs-vinyl {
@@ -582,6 +587,15 @@ a { color: #8ab4ff; }
    .40em，译文/下一句宋体 .52/.55em；只在全屏字体为默认
    等线时套楷/宋，用户自选字体不覆盖。 */
 .fs-vcol.lead { font-size: calc(50px * var(--fs-font-scale, 1)); font-weight: 600; cursor: pointer; }
+.fs-vcol-inner { display: flex; flex-direction: column; align-items: center; gap: calc(.40em + var(--fs-letter-spacing, 0em)); }
+/* 竖琴长句 B 版：保底字号列超高时跟唱滚动，当前字居中，
+   上下渐隐（mask 羽化，不用阴影衬底）。 */
+.fs-vcol.lead.fs-vscroll {
+  overflow: hidden; justify-content: flex-start;
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 12%, #000 88%, transparent);
+  mask-image: linear-gradient(to bottom, transparent, #000 12%, #000 88%, transparent);
+}
+.fs-vcol.lead.fs-vscroll .fs-vcol-inner { transition: transform .45s cubic-bezier(.22,1,.36,1); will-change: transform; }
 .fs-vertical.fs-v640-font .fs-vcol.lead { font-family: "KaiTi", "STKaiti", "Kaiti SC", "Songti SC", serif; }
 .fs-vertical.fs-v640-font .fs-vcol.translation, .fs-vertical.fs-v640-font .fs-vcol.next { font-family: "Songti SC", "STSong", "SimSun", serif; }
 /* 102：左译文小列/中原文/右下一句；原文与下一句间
@@ -650,46 +664,27 @@ a { color: #8ab4ff; }
 .fs-film .fs-smooth-inner { margin-left: calc(var(--fs-letter-spacing, 0em) / 2); }
 .fs-film-current .lyric-sub { font-size: calc(var(--fs-translation-size, 16px) * 1.125); color: rgba(222,208,182,.85); }
 /* 172 字海漫游：歌词墙缓移（暂停停），中央当前句薰衣草白柔光填（639B） */
-.fs-wordsea, .fs-lightriver, .fs-bubble { flex: 1; position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 72px 48px 130px; text-align: center; min-height: 0; overflow: hidden; box-sizing: border-box; }
-.fs-wordsea-wall { position: absolute; inset: -4% -12%; display: flex; flex-direction: column; justify-content: space-around; pointer-events: none; opacity: var(--fs-bg-opacity, 1); }
-.fs-wordsea-row { display: flex; gap: 3.2em; white-space: nowrap; font-size: clamp(19px, 2.5vw, 30px); font-weight: 600; color: rgba(150,142,205,.34); animation: fs-wordsea-drift linear infinite alternate; animation-play-state: paused; will-change: transform; }
+.fs-wordsea, .fs-bubble { flex: 1; position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 72px 48px 130px; text-align: center; min-height: 0; overflow: hidden; box-sizing: border-box; }
+/* 中央让空（captain 实报上下句被字墙挡住看不清）：墙字在
+   中央椭圆区渐隐降亮，上下句与当前句压在干净底上完整可读；
+   边缘字墙原样漫游，机制配色不变。 */
+/* 铺满不裁（captain 定）：13 行整数行整除屏高，每行
+   高 calc(100%/13) 行内居中，上下贴齐铺满、无大边距、
+   最上最下行完整不切一半；横向 -12% 漂移出血保留
+   （整句总宽远超屏宽，左右半句是字墙漫游本身）。 */
+.fs-wordsea-wall { position: absolute; inset: 0 -12%; box-sizing: border-box; display: flex; flex-direction: column; justify-content: flex-start; pointer-events: none; opacity: var(--fs-bg-opacity, 1); -webkit-mask-image: radial-gradient(ellipse 66% 44% at 50% 50%, transparent 0%, rgba(0,0,0,.16) 52%, rgba(0,0,0,.55) 68%, #000 84%); mask-image: radial-gradient(ellipse 66% 44% at 50% 50%, transparent 0%, rgba(0,0,0,.16) 52%, rgba(0,0,0,.55) 68%, #000 84%); }
+.fs-wordsea-row { flex: none; height: calc(100% / 13); align-items: center; display: flex; gap: 3.2em; white-space: nowrap; font-size: clamp(19px, min(2.5vw, 4vh), 30px); line-height: 1.2; font-weight: 600; color: rgba(150,142,205,.34); animation: fs-wordsea-drift linear infinite alternate; animation-play-state: paused; will-change: transform; }
 .fs-wordsea-row:nth-child(even) { animation-direction: alternate-reverse; color: rgba(150,142,205,.24); }
 .fs-wordsea.playing .fs-wordsea-row { animation-play-state: running; }
 @keyframes fs-wordsea-drift { from { transform: translateX(-3.5%); } to { transform: translateX(1.5%); } }
 /* captain 定：中央不加黑框，歌词直接浮在字海上 */
 .fs-wordsea-center { position: relative; z-index: 2; display: flex; flex-direction: column; align-items: center; gap: 26px; padding: 34px 54px; max-width: 92%; }
-.fs-wordsea-side { font-size: calc(clamp(17px, 2.3vw, 26px) * var(--fs-font-scale, 1)); font-weight: 600; color: rgba(216,212,255,.82); cursor: pointer; letter-spacing: var(--fs-letter-spacing, 0em); }
+.fs-wordsea-side { position: relative; z-index: 3; font-size: calc(clamp(17px, 2.3vw, 26px) * var(--fs-font-scale, 1)); font-weight: 700; color: rgba(216,212,255,.92); cursor: pointer; letter-spacing: var(--fs-letter-spacing, 0em); }
 .fs-wordsea-current { font-size: calc(clamp(40px, 6.2vw, 74px) * var(--fs-font-scale, 1)); font-weight: 800; line-height: 1.35; cursor: pointer; letter-spacing: var(--fs-letter-spacing, 0em); }
 .fs-wordsea .fs-smooth-inner { margin-left: calc(var(--fs-letter-spacing, 0em) / 2); }
 /* 639B 中间档柔光：只给字海当前句填充层，自选色时光晕仍淡紫不抢色 */
 .fs-wordsea-current .fs-smooth-top { text-shadow: 0 0 12px rgba(198,182,255,.55), 0 0 26px rgba(167,139,250,.30); }
 .fs-wordsea-current .lyric-sub { font-size: calc(var(--fs-translation-size, 16px) * 1.125); }
-/* 173 光河逐字：星空+光带网格河+漂移光点，当句冰蓝填 */
-.fs-lightriver-stars { position: absolute; inset: 0; pointer-events: none; opacity: var(--fs-bg-opacity, 1); }
-.fs-lightriver-stars span { position: absolute; width: 2.5px; height: 2.5px; border-radius: 50%; background: #cfeaff; animation: fs-star-twinkle 3.6s ease-in-out infinite; }
-@keyframes fs-star-twinkle { 0%, 100% { transform: scale(.7); } 50% { transform: scale(1.35); } }
-.fs-lightriver-band {
-  position: absolute; left: -6%; right: -6%; top: 50%; height: 210px; transform: translateY(-50%) rotate(-3.5deg);
-  pointer-events: none; opacity: var(--fs-bg-opacity, 1);
-  background:
-    radial-gradient(ellipse 62% 46% at 50% 50%, rgba(64,180,255,.34), rgba(64,180,255,.08) 58%, transparent 76%),
-    repeating-linear-gradient(to right, rgba(110,205,255,.17) 0 1px, transparent 1px 14px),
-    repeating-linear-gradient(to bottom, rgba(110,205,255,.13) 0 1px, transparent 1px 9px);
-  -webkit-mask-image: linear-gradient(to right, transparent, black 14%, black 86%, transparent), linear-gradient(to bottom, transparent, black 30%, black 70%, transparent);
-  -webkit-mask-composite: source-in;
-  mask-image: linear-gradient(to right, transparent, black 14%, black 86%, transparent), linear-gradient(to bottom, transparent, black 30%, black 70%, transparent);
-  mask-composite: intersect;
-  animation: fs-river-flow 9s linear infinite; animation-play-state: paused;
-}
-.fs-lightriver.playing .fs-lightriver-band { animation-play-state: running; }
-@keyframes fs-river-flow { from { background-position: 0 0, 0 0, 0 0; } to { background-position: 0 0, 140px 0, 0 45px; } }
-.fs-lightriver-band span { position: absolute; width: 5px; height: 5px; margin: -2.5px; border-radius: 50%; background: #aee6ff; box-shadow: 0 0 9px rgba(120,210,255,.9); animation: fs-river-dot 3.4s ease-in-out infinite alternate; }
-@keyframes fs-river-dot { from { transform: translateY(-5px); opacity: .45; } to { transform: translateY(6px); opacity: 1; } }
-.fs-lightriver-center { position: relative; z-index: 2; display: flex; flex-direction: column; align-items: center; gap: 30px; max-width: 94%; }
-.fs-lightriver-side { font-size: calc(clamp(17px, 2.3vw, 26px) * var(--fs-font-scale, 1)); font-weight: 600; color: rgba(190,222,248,.85); cursor: pointer; letter-spacing: var(--fs-letter-spacing, 0em); }
-.fs-lightriver-current { font-size: calc(clamp(40px, 6.2vw, 74px) * var(--fs-font-scale, 1)); font-weight: 800; line-height: 1.35; cursor: pointer; letter-spacing: var(--fs-letter-spacing, 0em); }
-.fs-lightriver .fs-smooth-inner { margin-left: calc(var(--fs-letter-spacing, 0em) / 2); }
-.fs-lightriver-current .lyric-sub { font-size: calc(var(--fs-translation-size, 16px) * 1.125); }
 /* 568 浮生若梦聊天气泡群唱：左右随机气泡、重音字头像、
    旁标时间、白亮高亮（captain 定，预览 568）。 */
 .fs-bubble { justify-content: flex-start; padding-top: calc(2.5vh + 64px); gap: 2.4vh; }
@@ -906,7 +901,7 @@ a { color: #8ab4ff; }
    clamp 到 ±50vw/±50vh：歌词中心能移到窗口边缘、不越界
    （大屏存的偏移在小窗上也不会移出屏外，captain 2026-12-13）。 */
 .fullscreen .fs-lyrics, .fullscreen .fs-bigline, .fullscreen .fs-vertical, .fullscreen .fs-karaoke,
-.fullscreen .fs-wordsea, .fullscreen .fs-lightriver, .fullscreen .fs-bubble, .fullscreen .fs-tilt, .fullscreen .fs-tiltmirror, .fullscreen .fs-scatter {
+.fullscreen .fs-wordsea, .fullscreen .fs-bubble, .fullscreen .fs-tilt, .fullscreen .fs-tiltmirror, .fullscreen .fs-scatter {
   transform: translate(
     clamp(-50vw, var(--fs-lyric-x, 0px), 50vw),
     clamp(-50vh, var(--fs-lyric-y, 0px), 50vh));
@@ -930,7 +925,7 @@ a { color: #8ab4ff; }
   -webkit-text-stroke: 0;
 }
 .fullscreen .fs-lyrics, .fullscreen .fs-bigline, .fullscreen .fs-vertical, .fullscreen .fs-karaoke,
-.fullscreen .fs-wordsea, .fullscreen .fs-lightriver, .fullscreen .fs-bubble, .fullscreen .fs-tilt, .fullscreen .fs-tiltmirror, .fullscreen .fs-scatter {
+.fullscreen .fs-wordsea, .fullscreen .fs-bubble, .fullscreen .fs-tilt, .fullscreen .fs-tiltmirror, .fullscreen .fs-scatter {
   background: transparent;
 }
 
@@ -1241,7 +1236,7 @@ a { color: #8ab4ff; }
 /* 全屏歌词字体（设置可选系统/自定义导入，与桌面分开）：
    只作用歌词文字，不动顶栏控件字体。 */
 .fs-lyrics, .fs-bigline, .fs-vertical, .fs-karaoke,
-.fs-wordsea, .fs-lightriver, .fs-bubble, .fs-tilt, .fs-tiltmirror, .fs-scatter {
+.fs-wordsea, .fs-bubble, .fs-tilt, .fs-tiltmirror, .fs-scatter {
   font-family: var(--fs-font-family, "DengXian", "Microsoft YaHei UI", sans-serif);
 }
 

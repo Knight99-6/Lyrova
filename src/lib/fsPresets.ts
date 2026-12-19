@@ -3,7 +3,7 @@
 // 颜色和高亮颜色要是样式默认，不带保存时的自定义色）。
 // 内置七套不可删；自建预设存设置 fullscreen_presets（JSON 串）。
 // 星河落字已删：原「星空」预设改套深空掠影（id 不变），
-// 自建预设存的 starriver 经 normalizeFsLayout 回退默认。
+// 自建预设存的 starriver/lightriver 经 normalizeFsLayout 回退默认。
 // 背景类型：default=版式渐变/封面底（关自定义背景）、
 // custom=用户上传的自定义背景、transparent=透桌面（透明度 0）。
 import {

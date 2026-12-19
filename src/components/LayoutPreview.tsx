@@ -106,14 +106,6 @@ export default function LayoutPreview({ layout }: { layout: FsLayout }) {
         ))}
       </>);
       break;
-    case 'lightriver': // 光河：波浪一行字
-      inner = (
-        <Chars
-          pts={Array.from({ length: 8 }, (_, i) => [10 + i * 11, 25 + Math.sin(i * 1.1) * 8] as [number, number])}
-          body={body} accent={accent} size={9}
-        />
-      );
-      break;
     case 'bubble': // 浮生若梦：聊天气泡群唱
       inner = (<>
         <circle cx="14" cy="14" r="6" fill="none" stroke="#8fd8ff" /><text x="14" y="17" fontSize="7" textAnchor="middle" fill="#8fd8ff">梦</text>

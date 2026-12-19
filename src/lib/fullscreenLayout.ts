@@ -1,5 +1,5 @@
 // 全屏歌词版式（captain 定版可切换，效果图 57–63 七版
-// + 172 字海漫游 / 173 光河逐字 / 181 浮生若梦）。
+// + 172 字海漫游 / 181 浮生若梦）。
 // captain 2026-12-12 定诗意显示名，内部 id 保留兼容旧设置/歌曲记忆。
 // 纯逻辑：版式表、非法值回默认、整行已唱比例（平滑填充用）。
 import { timedLyricUnits } from './lyrics.js';
@@ -13,7 +13,6 @@ export type FsLayout =
   | 'karaoke' // 143 电影片尾（captain 改名，id 保留兼容旧设置）
   | 'minimal' // 63 素心如简
   | 'wordsea' // 172 字海漫游
-  | 'lightriver' // 173 光河逐字
   | 'bubble' // 181 浮生若梦·关键字
   | 'tilt' // 262 侧倾时光（3D透视内嵌，captain 批准保留）
   | 'tiltmirror' // 268 镜面时光（262镜像，captain 批准）
@@ -28,9 +27,9 @@ export type FsLayout =
   | 'neonblinds' // 窗棂流光（610 定版，captain 2026-12-16 定留）
   | 'prism' // 七色归一（611 去碍眼定版）
   | 'shadowduet'; // 影随声至（608 光晕定版）
-// 星河落字 captain 2026-12-15 定不要了，已删注册项：旧设置/
-// 歌曲记忆/预设存的 'starriver' 经 normalizeFsLayout 回退
-// 默认素心如简，不白屏。
+// 星河落字（2026-12-15）、光河逐字（2026-12-19）captain 定
+// 不要了，已删注册项：旧设置/歌曲记忆/预设存的 'starriver'/
+// 'lightriver' 经 normalizeFsLayout 回退默认素心如简，不白屏。
 
 export const FS_LAYOUTS: { id: FsLayout; label: string }[] = [
   { id: 'ambience', label: '雾里看花' },
@@ -41,7 +40,6 @@ export const FS_LAYOUTS: { id: FsLayout; label: string }[] = [
   { id: 'karaoke', label: '电影片尾' },
   { id: 'minimal', label: '素心如简' },
   { id: 'wordsea', label: '字海漫游' },
-  { id: 'lightriver', label: '光河逐字' },
   { id: 'bubble', label: '浮生若梦' },
   { id: 'tilt', label: '侧倾时光' },
   { id: 'tiltmirror', label: '镜面时光' },
@@ -69,13 +67,12 @@ export interface FsColorPair { body: string; highlight: string }
 export const FS_LAYOUT_DEFAULT_COLORS: Record<FsLayout, FsColorPair> = {
   ambience: { body: '#ffffff', highlight: '#dfe7ec' }, // 雾里朦胧深邃（665 captain 定换，渐变代表色）
   bigline: { body: '#ffffff', highlight: '#e8e4f5' }, // 对影珍珠白虹彩（648A captain 定，渐变中点代表色）
-  petals: { body: '#ffffff', highlight: '#ff2e7e' }, // 粒子樱粉
+  petals: { body: '#ffffff', highlight: '#ffc2d6' }, // 落樱柔樱白 B（captain 定，渐变中点代表色）
   vinyl: { body: '#ffffff', highlight: '#7cc3e8' }, // 岁月冰蓝（649D captain 定，渐变中点代表色，只改字体颜色）
   vertical: { body: '#ffffff', highlight: '#ffffff' }, // 竖琴白字（captain 拍板，圆点/角标同源）
   karaoke: { body: '#ffffff', highlight: '#f5b95f' }, // 卡拉OK电影金（143）
   minimal: { body: '#ffffff', highlight: '#eef1f6' }, // 素心白字光泽（650A captain 定，渐变代表色）
   wordsea: { body: '#ffffff', highlight: '#efe9ff' }, // 字海薰衣草白中间档柔光（639B captain 定，原金填太跳）
-  lightriver: { body: '#ffffff', highlight: '#39c6ff' }, // 光河白字冰蓝填（173）
   bubble: { body: '#ffffff', highlight: '#fff0d6' }, // 浮生若梦聊天气泡群唱（568，白亮高亮 captain 定）
   tilt: { body: '#ffffff', highlight: '#7cc4ff' }, // 侧倾时光白字冰蓝填（262）
   tiltmirror: { body: '#ffffff', highlight: '#7cc4ff' }, // 镜面时光同262定版（268）
@@ -166,6 +163,10 @@ export function fsHighlightCustomEffective(
   // #4da3ff 自选标记不算真自选，回深邃定版，其他色照常。
   if (layout === 'ambience'
     && ['#2e7eff', '#4da3ff'].includes(stored.highlightColor.toLowerCase())) return false;
+  // 落樱柔樱白 B 换版同理：旧定版艳粉 #ff2e7e 自选标记
+  // 不算真自选，回柔樱白定版，其他自选色照常覆盖。
+  if (layout === 'petals'
+    && stored.highlightColor.toLowerCase() === '#ff2e7e') return false;
   return true;
 }
 
@@ -188,6 +189,8 @@ export function fsThemeAccent(
   if (layout === 'neonblinds') return '#ecc0ce';
   // 雾里朦胧深邃字色淡，主题色用深雾青不连带变淡。
   if (layout === 'ambience') return '#8fb4c4';
+  // 落樱柔樱白字色淡，主题色用渐变深端樱粉不连带变淡。
+  if (layout === 'petals') return '#ff8fb5';
   return FS_LAYOUT_DEFAULT_COLORS[layout].highlight;
 }
 
@@ -270,6 +273,53 @@ export function fsVerticalFontPx(charCount: number, slotEm: number, availablePx:
   const slot = slotEm > 0 ? slotEm : 1.57;
   const extra = Math.max(0, extraEm || 0);
   return Math.max(0, availablePx) / (n * slot + extra);
+}
+
+// 竖琴长句 B 版（captain 2026-12-19 选）：单列字号保底，
+// 中文 34px、英文 30px（1080p 基准，按屏高比例换算），
+// 不再为塞进一屏缩到看不清；列超可用高就随演唱进度滚动、
+// 当前字居中、上下渐隐。短句 fit 字号 ≥ 保底时与旧版
+// 完全一致（min(定版上限, fit)），不触发滚动。
+export function fsVerticalIsLatin(text: string): boolean {
+  const chars = [...(text ?? '')].filter((c) => !/\s/.test(c));
+  if (!chars.length) return false;
+  const latin = chars.filter((c) => /[A-Za-zÀ-ɏ]/.test(c)).length;
+  return latin / chars.length > 0.5;
+}
+
+export interface FsVerticalScrollLayout {
+  fontPx: number;
+  floorPx: number;
+  fitPx: number;
+  columnHeightPx: number;
+  scrolling: boolean;
+  offsetPx: number;
+}
+
+export function fsVerticalScrollLayout(opts: {
+  charCount: number;
+  slotEm: number;
+  availablePx: number;
+  screenHeightPx: number;
+  latin: boolean;
+  capPx: number;
+  progressIndex: number;
+}): FsVerticalScrollLayout {
+  const n = Math.max(1, Math.floor(opts.charCount) || 1);
+  const slot = opts.slotEm > 0 ? opts.slotEm : 1.55;
+  const avail = Math.max(0, opts.availablePx);
+  const cap = Math.max(0, opts.capPx);
+  const floorPx = (opts.latin ? 30 : 34) * (Math.max(1, opts.screenHeightPx) / 1080);
+  const fitPx = fsVerticalFontPx(n, slot, avail, 0.6);
+  // 保底不越过用户字号上限（用户主动调小照旧尊重）。
+  const fontPx = Math.min(cap, Math.max(fitPx, Math.min(floorPx, cap)));
+  // 列高：字行高 1.15em/字 + 字间 gap（slot-1.15）em×(n-1)。
+  const columnHeightPx = fontPx * (n * 1.15 + (n - 1) * Math.max(0, slot - 1.15));
+  const scrolling = columnHeightPx > avail + 1;
+  const idx = Math.min(n - 1, Math.max(0, opts.progressIndex || 0));
+  const centerY = fontPx * (idx * slot + 0.575);
+  const offsetPx = scrolling ? avail / 2 - centerY : 0;
+  return { fontPx, floorPx, fitPx, columnHeightPx, scrolling, offsetPx };
 }
 
 // 长句 fit（captain 2026-12-16 实报影随声至英文长句左右
@@ -461,6 +511,32 @@ export function fsFillClipPx(sungPx: number, featherPx = 26): { clipPath: string
 export function fsCharFillFrac(tMs: number, start: number, end: number): number {
   if (!(end > start)) return tMs >= end ? 1 : 0;
   return Math.min(1, Math.max(0, (tMs - start) / (end - start)));
+}
+
+// 折行（长句分两行）逐单元填充：整块横向 clip 会让两行
+// 同一横向位置同时亮（第二行提前、第一行滞后，captain
+// 实报字海漫游长句两行高亮不同步）。折行时顶层按词独立
+// 填充、每词按自身起止时间推进，两行连续逐字同步；无逐
+// 字时间戳（整行单词）按字均分行时长拆单元，同样逐字走。
+export function fsWrappedFillUnits(
+  tMs: number,
+  line: { start: number; end: number; words: { start: number; end: number; text: string }[] },
+): { text: string; start: number; end: number; frac: number }[] {
+  const words = line.words ?? [];
+  if (words.length > 1) {
+    return words.map((w) => ({ ...w, frac: fsCharFillFrac(tMs, w.start, w.end) }));
+  }
+  const text = words[0]?.text ?? '';
+  const chars = [...text];
+  if (chars.length === 0) return [];
+  const start = words[0]?.start ?? line.start;
+  const end = words[0]?.end > start ? words[0].end : line.end;
+  const span = Math.max(0, end - start);
+  return chars.map((c, i) => {
+    const s = start + (span * i) / chars.length;
+    const e = start + (span * (i + 1)) / chars.length;
+    return { text: c, start: s, end: e, frac: fsCharFillFrac(tMs, s, e) };
+  });
 }
 
 // 平滑填充覆盖层 clip+mask 羽化：x 横向左→右（横排五版式+

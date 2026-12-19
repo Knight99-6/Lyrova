@@ -31,10 +31,6 @@ const RULES: { layout: FsLayout; decor?: FsDecorSet; reason: string; words: stri
       '长亭', '西楼', '青衣', '花旦', '故人', '归人', '江南'],
   },
   {
-    layout: 'lightriver', decor: ['galaxy'], reason: '燃系摇滚',
-    words: ['摇滚', '热血', '重金属', '朋克', '燃烧', '战歌', 'rock', 'metal', 'punk'],
-  },
-  {
     layout: 'deepspace', reason: '星空宇宙',
     words: ['星空', '星辰', '银河', '宇宙', '星河', '星星', '月亮', '星轨', '夜空'],
   },

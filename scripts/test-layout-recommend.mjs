@@ -30,9 +30,8 @@ const rec = (name, artist = '', extra = {}) => recommendLayout({ name, artist, .
 // 关键词规则
 check(rec('青花瓷（古风版）', '某歌手')?.layout === 'fallflower', '古风→落花化蝶');
 check(rec('江湖夜雨', '某歌手')?.layout === 'fallflower', '江湖→落花化蝶');
-check(rec('热血战歌', '某乐队')?.layout === 'lightriver', '热血→光河逐字');
-check(JSON.stringify(rec('摇滚现场', '某乐队')?.decor) === '["galaxy"]', '摇滚带星河滚烫装饰');
-check(rec('Rock Anthem', 'The Band')?.layout === 'lightriver', 'rock→光河逐字（关键词优先于英文歌）');
+check(rec('热血战歌', '某乐队') === null, '光河逐字已删：燃系摇滚不再推荐已删版式');
+check(rec('Rock Anthem', 'The Band')?.layout === 'deepspace', 'rock英文歌→深空掠影（光河规则已删）');
 check(rec('星辰大海', '黄霄雲')?.layout === 'deepspace', '星辰→深空掠影');
 check(rec('某剧主题曲', '某歌手')?.layout === 'karaoke', '主题曲→电影片尾');
 check(rec('樱花草', 'Sweety')?.layout === 'fallflower', '樱花→落花化蝶');

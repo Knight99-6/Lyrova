@@ -113,7 +113,7 @@ func channelsFor(platform string, client fallbackClient) []searchChannel {
 	case *kugouFallbackClient:
 		return []searchChannel{
 			{"songsearch", c.Search},
-			{"mobilecdn", c.s.kg.searchMobile},
+			{"mobilecdn", c.kgClient().searchMobile},
 		}
 	case *qqFallbackClient:
 		return []searchChannel{

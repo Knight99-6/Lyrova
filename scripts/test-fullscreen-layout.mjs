@@ -807,9 +807,6 @@ check(fsTsx.includes('loadPosterCover(coverUrl)'),
 check(fsTsx.includes('封面没带上') && fsTsx.includes("coverSrc || (song.cover ? await api.coverUrl(song.cover) : '')"),
   '海报封面失败明说+coverSrc 被清时重拼代理地址');
 
-if (failures) { console.error(`${failures} 项失败`); process.exit(1); }
-console.log('fullscreen-layout 测试全过');
-
 // 版式定版回归：竖排/卡拉OK走 palette 版式定版色，非当前行 CSS 走 --fs-body。
 check(fsTsx.includes("'--fs-body': palette.body"), '全屏注入 --fs-body 正文色变量');
 check(!fsTsx.includes("dlVerticalCharColor('moon'"), '竖排走冰蓝定版 palette');
@@ -861,34 +858,53 @@ check(fallSrc.includes("'#ff9ec4'") && fallSrc.includes('customAccent'), '落花
 check(trioSrc.includes("'#7d83e8'") && trioSrc.includes('spectrum'), '七色自选高亮跟随');
 check(trioSrc.includes("'#b39dff'") && trioSrc.includes('mixA'), '影随自选高亮跟随');
 
-// 2026-12-16 captain 视频报星团字重叠乱互相压：
-// 模拟 1920×1080 三句各 15 字整圈多时刻，投影+分离后
-// 字盒不得重叠（当前字不动、上/下句让位）。
+// 2026-12-16 captain 视频报星团字重叠乱互相压。
+// 模拟口径与实际绘制对齐（旧模拟已过时：没算长句
+// fitScale/radScale、当前字还按 1.35 放大、字盒没算
+// 朝向压扁、pad/maxDisp/迭代还是旧值）：1920×1080
+// 每句 15 字，字号吃 fitScale、轨道吃 radScale、
+// 抖动按句种子、上下句纵向错开、当前字形变恒 0
+// 只高亮。分层淡化保证三句从不同时全亮（上一句
+// 切换后 300ms 退净、下一句开唱前 150ms 才露头），
+// 真实同屏最多两句，故分上+当前、当前+下两组验。
 {
-  const W = 1920; const H = 1080; const f = H * 1.15;
+  const W = 1920; const H = 1080; const f = H * 1.15; const ref = H;
+  const hash = (i) => { const s = Math.sin(i * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+  const sl = perspectiveStarClusterLayout(15);
   let worstAll = 0;
-  for (const t of [0, 1.3, 2.7, 4.1, 5.9, 8.3, 11.7]) {
-    const boxes = [];
-    for (const [slot, phase, radScale, zPush] of [[0, 0, 1, 280], [1, 0, 1, 0], [2, 0, 1, 380]]) {
-      for (let gi = 0; gi < 15; gi++) {
-        const pt = perspectiveOrbitPoint(perspectiveOrbitU(gi, 15), t, W, H, phase, radScale, 0);
-        const z = pt.z + zPush;
-        const sc = f / Math.max(60, f + z);
-        const size = H * 0.085 * sc * (slot === 1 && gi === 7 ? 1.35 : 1);
-        boxes.push({
-          x: W / 2 + pt.x * sc, y: H / 2 + pt.y * sc, z,
-          halfW: size * 0.54, halfH: size * 0.58,
-          weight: slot === 1 && gi === 7 ? 0 : slot === 1 ? 1 : 2.2,
-        });
+  for (const slots of [[0, 1], [1, 2]]) {
+    for (let ti = 0; ti < 60; ti++) {
+      const t = ti * 0.37;
+      const boxes = [];
+      for (const slot of slots) {
+        const zPush = [280, 0, 380][slot];
+        const si = slot + 10;
+        const yShift = slot === 0 ? -ref * 0.05 : slot === 2 ? ref * 0.05 : 0;
+        for (let gi = 0; gi < 15; gi++) {
+          const pt = perspectiveOrbitPoint(perspectiveOrbitU(gi, 15), t, W, H, 0, sl.radScale,
+            (hash(gi * 5 + si * 37) - 0.5) * H * 0.02);
+          const z = pt.z + zPush;
+          const sc = f / Math.max(60, f + z);
+          const size = ref * 0.085 * sc * perspectiveFitScale(15) * sl.fitScale;
+          const ry = -pt.ang + Math.PI / 2;
+          const rx = 0.28 * Math.sin(pt.ang);
+          boxes.push({
+            x: W / 2 + pt.x * sc, y: H / 2 + (pt.y + yShift) * sc, z,
+            halfW: size * perspectiveSquishX(1, ry) * 0.54,
+            halfH: size * Math.max(0.35, Math.abs(Math.cos(rx))) * 0.58,
+            weight: slot === 1 ? 0.1 : 2.2,
+          });
+        }
       }
+      const worst = resolvePerspectiveOverlaps(boxes, {
+        pad: Math.max(4, ref * 0.012, ref * 0.085 * sl.fitScale * sl.padFactor),
+        maxDisp: ref * sl.maxDispFactor,
+        iterations: 60, zThreshold: Number.POSITIVE_INFINITY,
+      });
+      worstAll = Math.max(worstAll, worst);
     }
-    const worst = resolvePerspectiveOverlaps(boxes, {
-      pad: Math.max(4, H * 0.012), maxDisp: H * 0.22,
-      iterations: 20, zThreshold: Number.POSITIVE_INFINITY,
-    });
-    worstAll = Math.max(worstAll, worst);
   }
-  check(worstAll < 0.02, `星团三句15字整圈分离后无重叠 worst=${worstAll.toFixed(4)}`);
+  check(worstAll < 0.02, `星团两句15字整圈分离后无重叠 worst=${worstAll.toFixed(4)}`);
   check(perspTsx.includes('Math.sin(ang) * H * 0.10')
     && !perspTsx.includes('H * 0.27')
     && perspTsx.includes('hash(gi * 5 + si * 37)')
@@ -952,3 +968,6 @@ check(trioSrc.includes("'#b39dff'") && trioSrc.includes('mixA'), '影随自选�
     && perspTsx.includes('size.toFixed(1)'),
     '透视平滑接线强调位移字号三处');
 }
+
+if (failures) { console.error(`${failures} 项失败`); process.exit(1); }
+console.log('fullscreen-layout 测试全过');

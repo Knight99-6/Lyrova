@@ -816,7 +816,11 @@ export function drawPerspectiveScene(ctx: CanvasRenderingContext2D, W: number, H
         // pad 随缩后字号走、位移上限放宽，12 字内原版。
         pad: Math.max(4, ref * 0.012, ref * 0.085 * (starMax?.fitScale ?? 1) * (starMax?.padFactor ?? 0)),
         maxDisp: ref * (starMax?.maxDispFactor ?? 0.22),
-        iterations: 20,
+        // 迭代 60：三句同轨道密环上逐对推开收敛慢，
+        // 20 次时上/下句与当前句仍残留重叠（模拟实测
+        // worst 0.77）；60 次收敛到 0。早停（推量
+        // 亚像素）保帧成本，分离目标与样式不变。
+        iterations: 60,
         zThreshold: Number.POSITIVE_INFINITY,
       } : {
         pad: Math.max(4, ref * 0.012),

@@ -464,13 +464,19 @@ func (s *server) handleLocalPlaylistImport(w http.ResponseWriter, r *http.Reques
 		songs, err = importSongsForTest(platform, playlistID)
 	} else {
 		switch platform {
-		case "kugou":
-			if !s.kg.LoggedIn() {
-				writeErr(w, http.StatusUnauthorized, "not_logged_in", "还没登录酷狗")
+		case "kugou", kugouLitePlatform:
+			client := s.kg
+			label := "酷狗"
+			if platform == kugouLitePlatform {
+				client = s.kgLite
+				label = "酷狗概念版"
+			}
+			if client == nil || !client.LoggedIn() {
+				writeErr(w, http.StatusUnauthorized, "not_logged_in", "还没登录"+label)
 				return
 			}
 			songs, err = withTimeout(60*time.Second, func() ([]model.Song, error) {
-				return s.kg.GetPlaylistSongs(playlistID)
+				return client.GetPlaylistSongs(playlistID)
 			})
 		case "netease", "qq", "soda":
 			name := platformPlaylistNames[platform]
@@ -484,7 +490,7 @@ func (s *server) handleLocalPlaylistImport(w http.ResponseWriter, r *http.Reques
 				return client.GetPlaylistSongs(playlistID)
 			})
 		default:
-			writeErr(w, http.StatusBadRequest, "bad_request", "平台不合法（支持酷狗/网易云/QQ音乐/汽水）")
+			writeErr(w, http.StatusBadRequest, "bad_request", "平台不合法（支持酷狗/酷狗概念版/网易云/QQ音乐/汽水）")
 			return
 		}
 	}

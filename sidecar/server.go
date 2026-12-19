@@ -22,7 +22,11 @@ type server struct {
 	creds   *credentials
 	dataDir string
 	kg      *kugouClient
-	cache   *audioCache
+	// kgLite 酷狗概念版独立客户端（captain 2026-12-18 定
+	// 酷狗与概念版分开）：凭据存 cookie-kugou-lite.enc，
+	// 与正式版互不覆盖；取链正式版优先、失败概念版补。
+	kgLite *kugouClient
+	cache  *audioCache
 
 	// resolved 是已解析出的播放链接缓存：/api/song/url 刚解析完，
 	// 紧接着的 /api/stream 就不用再走一遍慢的取链（之前每次播放
@@ -32,6 +36,8 @@ type server struct {
 
 	// resolveFn 测试注入点：nil 时走 kg.ResolveURLInfo。
 	resolveFn func(song *model.Song, quality string) (url, resolvedQuality, ext string, err error)
+	// resolveLiteFn 概念版取链测试注入点，nil 时走 kgLite。
+	resolveLiteFn func(song *model.Song, quality string) (url, resolvedQuality, ext string, err error)
 
 	// fallbackClientFn / platformCookieFn 测试注入点：离线验证
 	// 全平台竞速排序（有版权权益优先、音质次之）。
@@ -69,14 +75,52 @@ type homeCacheEntry struct {
 
 // resolve 取播放链接（带 30 秒上限），测试可注入假实现离线验证。
 func (s *server) resolve(song *model.Song, quality string) (resolvedURL, error) {
+	return s.resolveWith(s.kg, false, song, quality)
+}
+
+// resolveWith 用指定酷狗客户端（正式/概念版）取链，测试注入
+// 按边分开，互不串。
+func (s *server) resolveWith(client *kugouClient, lite bool, song *model.Song, quality string) (resolvedURL, error) {
 	return withTimeout(30*time.Second, func() (resolvedURL, error) {
-		if s.resolveFn != nil {
-			uu, qq, ee, err := s.resolveFn(song, quality)
+		fn := s.resolveFn
+		if lite {
+			fn = s.resolveLiteFn
+		}
+		if fn != nil {
+			uu, qq, ee, err := fn(song, quality)
 			return resolvedURL{url: uu, quality: qq, ext: ee}, err
 		}
-		uu, qq, ee, err := s.kg.ResolveURLInfo(song, quality)
+		uu, qq, ee, err := client.ResolveURLInfo(song, quality)
 		return resolvedURL{url: uu, quality: qq, ext: ee}, err
 	})
+}
+
+// resolveKugouDirect 酷狗源歌直取（captain 2026-12-18 定
+// 正式/概念版分开）：两边都登录时正式版优先，正式版无版权
+// 或取链失败再用概念版补；只登录一边用那一边；都没登录
+// 走正式版原路报错（文案标明扫码）。返回实际来源平台
+// kugou / kugou-lite，界面标注分清。
+func (s *server) resolveKugouDirect(song *model.Song, quality string) (resolvedURL, string, error) {
+	formalIn := s.kg.LoggedIn()
+	liteIn := s.kgLite != nil && s.kgLite.LoggedIn()
+	if formalIn || !liteIn {
+		res, err := s.resolve(song, quality)
+		if err == nil {
+			return res, "kugou", nil
+		}
+		if !liteIn {
+			return res, "kugou", err
+		}
+		// 正式版失败、概念版已登录：概念版补，失败原因合并
+		// 两边，不只报一边让人猜。
+		lres, lerr := s.resolveWith(s.kgLite, true, song, quality)
+		if lerr == nil {
+			return lres, kugouLitePlatform, nil
+		}
+		return lres, kugouLitePlatform, fmt.Errorf("%s；概念版也失败：%s", kugouFailText(err), lerr.Error())
+	}
+	res, err := s.resolveWith(s.kgLite, true, song, quality)
+	return res, kugouLitePlatform, err
 }
 
 type resolvedEntry struct {
@@ -123,7 +167,18 @@ func newServer(store *store, creds *credentials, dataDir, cookie string) *server
 	s.kg.onRenewedCookie = func(renewed string) error {
 		return s.creds.Save(unionCookieFields(s.storedKugouCookie(), renewed))
 	}
-	s.cache = newAudioCache(store, dataDir+"/cache", func() string { return s.kg.Cookie() })
+	// 概念版独立凭据：cookie-kugou-lite.enc，续期只写自己那份。
+	liteCookie, _ := creds.LoadPlatform(kugouLitePlatform)
+	s.kgLite = newKugouClient(liteCookie)
+	s.kgLite.onRenewedCookie = func(renewed string) error {
+		return s.creds.SavePlatform(kugouLitePlatform, unionCookieFields(s.storedKugouCookieFor("lite"), renewed))
+	}
+	s.cache = newAudioCache(store, dataDir+"/cache", func() string {
+		if ck := s.kg.Cookie(); ck != "" {
+			return ck
+		}
+		return s.kgLite.Cookie()
+	})
 	return s
 }
 
@@ -311,6 +366,11 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("/api/official/apple/developer-token", s.handleAppleDeveloperToken)
 	mux.HandleFunc("/api/official/apple/user-token", s.handleAppleUserToken)
 	mux.HandleFunc("/api/official/apple/search", s.handleAppleSearch)
+	mux.HandleFunc("/api/official/youtube/start", s.handleYouTubeStart)
+	mux.HandleFunc("/api/official/youtube/check", s.handleYouTubeCheck)
+	mux.HandleFunc("/api/official/youtube/library", s.handleYouTubeLibrary)
+	mux.HandleFunc("/api/official/youtube/browser/start", s.handleYouTubeBrowserStart)
+	mux.HandleFunc("/api/official/youtube/browser/check", s.handleYouTubeBrowserCheck)
 	return cors(logging(mux))
 }
 
@@ -795,9 +855,22 @@ func (s *server) handleTopListSongs(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handleUserPlaylists(w http.ResponseWriter, r *http.Request) {
-	if !s.kg.LoggedIn() {
-		writeErr(w, http.StatusUnauthorized, "not_logged_in", "未登录，请先扫码登录酷狗")
-		return
+	// 歌单同取链口径：正式版优先，正式版未登录或拉取失败
+	// 再用概念版；?variant=lite 可指定只看概念版歌单
+	// （导入歌单两边分开列）。缓存键带边与账号，不串。
+	variant := strings.TrimSpace(r.URL.Query().Get("variant"))
+	type side struct {
+		name   string
+		client *kugouClient
+	}
+	var sides []side
+	switch variant {
+	case "lite":
+		sides = []side{{"lite", s.kgLite}}
+	case "app":
+		sides = []side{{"app", s.kg}}
+	default:
+		sides = []side{{"app", s.kg}, {"lite", s.kgLite}}
 	}
 	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
@@ -807,13 +880,31 @@ func (s *server) handleUserPlaylists(w http.ResponseWriter, r *http.Request) {
 	if limit <= 0 || limit > 50 {
 		limit = 20
 	}
-	pl, err := withTimeout(25*time.Second, func() ([]model.Playlist, error) {
-		return s.kg.GetUserPlaylists(page, limit)
-	})
+	var pl []model.Playlist
+	var err error
+	used := sides[0]
+	anyLogged := false
+	for _, sd := range sides {
+		if sd.client == nil || !sd.client.LoggedIn() {
+			continue
+		}
+		anyLogged = true
+		used = sd
+		pl, err = withTimeout(25*time.Second, func() ([]model.Playlist, error) {
+			return sd.client.GetUserPlaylists(page, limit)
+		})
+		if err == nil {
+			break
+		}
+	}
+	if !anyLogged {
+		writeErr(w, http.StatusUnauthorized, "not_logged_in", "未登录，请先扫码登录酷狗或酷狗概念版")
+		return
+	}
 	// 云歌单只有 App token 一条路（gateway get_all_list），
 	// 网页 Cookie（t/KugooID）拿不到；token 与手机互踢被拒时
 	// 回退上次成功缓存，歌单不消失、不逼 captain 重扫顶手机。
-	cacheKey := fmt.Sprintf("user:%s:%d:%d", cookieUserID(s.kg.Cookie()), page, limit)
+	cacheKey := fmt.Sprintf("user:%s:%s:%d:%d", used.name, cookieUserID(used.client.Cookie()), page, limit)
 	if err != nil {
 		if j, at, ok := s.store.getPlaylistCache(cacheKey); ok {
 			var cached []model.Playlist
@@ -831,7 +922,7 @@ func (s *server) handleUserPlaylists(w http.ResponseWriter, r *http.Request) {
 	if pl == nil {
 		pl = []model.Playlist{}
 	}
-	fillEmptyPlaylistCovers(pl, s.kg.GetPlaylistSongs)
+	fillEmptyPlaylistCovers(pl, used.client.GetPlaylistSongs)
 	if len(pl) > 0 {
 		_ = s.store.putPlaylistCache(cacheKey, toJSON(pl))
 	}
@@ -915,6 +1006,9 @@ func (s *server) handleSongURL(w http.ResponseWriter, r *http.Request) {
 		if streamSource == "kugou" {
 			streamSource = "kugou-fallback"
 		}
+		if streamSource == kugouLitePlatform {
+			streamSource = "kugou-lite-fallback"
+		}
 		s.rememberResolved(streamSource, song.ID, res.quality, res.url, res.ext)
 		writeJSON(w, http.StatusOK, map[string]any{
 			"url": res.url, "quality": res.quality, "requested_quality": quality,
@@ -966,9 +1060,10 @@ func (s *server) handleSongURL(w http.ResponseWriter, r *http.Request) {
 		writeCachedSongURL(w, song.ID, quality, cachedEntry)
 		return
 	}
-	if res.platform != "kugou" {
+	if res.platform != "kugou" && res.platform != kugouLitePlatform {
 		// 其他平台胜出：不进酷狗缓存（缓存键只有 hash、跨
-		// 平台可能撞），界面标实际来源。
+		// 平台可能撞），界面标实际来源。概念版同属酷狗曲库，
+		// 进缓存并标来源概念版。
 		s.rememberResolved(res.platform, song.ID, res.quality, res.url, res.ext)
 		writeJSON(w, http.StatusOK, map[string]any{
 			"url": res.url, "quality": res.quality, "requested_quality": quality,
@@ -986,11 +1081,17 @@ func (s *server) handleSongURL(w http.ResponseWriter, r *http.Request) {
 	// （下载到临时文件校验通过才替换，旧文件在覆盖完成前
 	// 一直可播）。本次播放走 /api/stream 代理新链接，不等下载。
 	s.cache.ensureDownload(song.ID, u, ext, resolvedQuality, cachedEntry != nil)
-	writeJSON(w, http.StatusOK, map[string]any{
+	out := map[string]any{
 		"url": u, "quality": resolvedQuality, "requested_quality": quality,
 		"ext": ext, "cached": false,
 		"stream_url": fmt.Sprintf("/api/stream?hash=%s&quality=%s", url.QueryEscape(song.ID), url.QueryEscape(resolvedQuality)),
-	})
+	}
+	if res.platform == kugouLitePlatform {
+		// 概念版补的链明标来源，正式版直取不标（旧口径）。
+		out["source_platform"] = kugouLitePlatform
+		out["source_kind"] = res.kind
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *server) handleSongProbe(w http.ResponseWriter, r *http.Request) {
@@ -1171,6 +1272,7 @@ var coverHostSuffixes = []string{
 	"hdslb.com",               // B站
 	"kuwo.cn",                 // 酷我
 	"scdn.co", "mzstatic.com", // Spotify/Apple 官方封面
+	"ggpht.com", "googleusercontent.com", "ytimg.com", // YT Music 头像/封面
 }
 
 func allowedCoverHost(host string) bool {
@@ -1337,8 +1439,19 @@ func (s *server) handleAuthQR(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusMethodNotAllowed, "method_not_allowed", "请用 POST")
 		return
 	}
+	// variant=lite 为酷狗概念版扫码（二维码带概念版 appid），
+	// 空/app 为酷狗正式版扫码；两边凭据分开存互不覆盖。
+	var body struct {
+		Variant string `json:"variant"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	variant, verr := normalizeKugouQRVariant(body.Variant)
+	if verr != nil {
+		writeErr(w, http.StatusBadRequest, "bad_request", verr.Error())
+		return
+	}
 	sess, err := withTimeout(30*time.Second, func() (*model.QRLoginSession, error) {
-		return s.kg.CreateQRLogin()
+		return s.kugouClientFor(variant).CreateQRLoginVariant(variant)
 	})
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, "qr_error", "生成登录二维码失败: "+err.Error())
@@ -1353,20 +1466,26 @@ func (s *server) handleAuthQRCheck(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad_request", "缺少 key 参数")
 		return
 	}
-	res, err := s.kg.CheckQRLogin(key)
+	_, isLite := stripKugouLiteQRKey(key)
+	variant := "app"
+	if isLite {
+		variant = "lite"
+	}
+	client := s.kugouClientFor(variant)
+	res, err := client.CheckQRLoginVariant(key)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, "qr_error", "查询扫码状态失败: "+err.Error())
 		return
 	}
 	if res.Status == model.QRLoginStatusSuccess && res.Cookie != "" {
-		if _, err := s.saveQRLoginCookie(res.Cookie); err != nil {
+		if _, err := s.saveQRLoginCookieFor(variant, res.Cookie); err != nil {
 			writeErr(w, http.StatusInternalServerError, "save_error", "保存登录凭据失败: "+err.Error())
 			return
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status": res.Status, "message": res.Message,
-		"logged_in": s.kg.LoggedIn(),
+		"logged_in": client.LoggedIn(), "variant": variant,
 	})
 }
 
@@ -1384,8 +1503,21 @@ func (s *server) handleAuthQRCheck(w http.ResponseWriter, r *http.Request) {
 // 网页字段）整串冲掉——App 与网页必须同时存在（captain 定）。
 // 两串账号不同时以内存为准（内存是当前登录态）。
 func (s *server) storedKugouCookie() string {
-	mem := s.kg.Cookie()
-	disk, err := s.creds.Load()
+	return s.storedKugouCookieFor("app")
+}
+
+// storedKugouCookieFor 按边取已存串：正式版读主凭据文件，
+// 概念版读 cookie-kugou-lite.enc，两边互不串。
+func (s *server) storedKugouCookieFor(variant string) string {
+	client := s.kugouClientFor(variant)
+	mem := client.Cookie()
+	var disk string
+	var err error
+	if variant == "lite" {
+		disk, err = s.creds.LoadPlatform(kugouLitePlatform)
+	} else {
+		disk, err = s.creds.Load()
+	}
 	if err != nil || strings.TrimSpace(disk) == "" {
 		return mem
 	}
@@ -1396,7 +1528,20 @@ func (s *server) storedKugouCookie() string {
 }
 
 func (s *server) saveQRLoginCookie(qrCookie string) (string, error) {
-	existing := s.storedKugouCookie()
+	return s.saveQRLoginCookieFor("app", qrCookie)
+}
+
+// saveQRLoginCookieFor 按边保存扫码凭据：换号整串替换只
+// 覆盖同项，另一边登录原样保留。
+func (s *server) saveQRLoginCookieFor(variant, qrCookie string) (string, error) {
+	client := s.kugouClientFor(variant)
+	save := func(cookie string) error {
+		if variant == "lite" {
+			return s.creds.SavePlatform(kugouLitePlatform, cookie)
+		}
+		return s.creds.Save(cookie)
+	}
+	existing := s.storedKugouCookieFor(variant)
 	oldID, newID := cookieUserID(existing), cookieUserID(qrCookie)
 	// 换号扫码：新旧 userid 都有且不同时整串替换，旧号的网页字段
 	// （t/KugooID）绝不能和新号 App token 混在一起；同号重扫或
@@ -1406,20 +1551,20 @@ func (s *server) saveQRLoginCookie(qrCookie string) (string, error) {
 		// 账号字段整串替换，设备身份保留（kugou_renew.go）：
 		// GUID/MID/MAC/DEV 是这台机器的身份，换号也不该变新设备。
 		replaced := preserveKugouDeviceIdentity(existing, qrCookie)
-		if err := s.creds.Save(replaced); err != nil {
+		if err := save(replaced); err != nil {
 			return "", err
 		}
-		s.kg.setCookie(replaced)
+		client.setCookie(replaced)
 		return replaced, nil
 	}
 	merged, _, _ := mergeImportedCookie(existing, qrCookie)
 	// 同号重扫保留旧设备身份，覆盖扫码随机生成的新设备字段，
 	// 免得每次重扫都像换一台设备共号招风控。
 	merged = preserveKugouDeviceIdentity(existing, merged)
-	if err := s.creds.Save(merged); err != nil {
+	if err := save(merged); err != nil {
 		return "", err
 	}
-	s.kg.setCookie(merged)
+	client.setCookie(merged)
 	return merged, nil
 }
 
@@ -1440,24 +1585,25 @@ func last4(id string) string {
 	return id[len(id)-4:]
 }
 
-func (s *server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
-	loggedIn := s.kg.LoggedIn()
+// kugouAuthStatusMap 单边登录状态（正式/概念版同构）。
+func kugouAuthStatusMap(client *kugouClient) map[string]any {
+	loggedIn := client.LoggedIn()
 	vip := false
 	var vipErr string
 	if loggedIn {
-		if v, err := s.kg.IsVIP(); err != nil {
+		if v, err := client.IsVIP(); err != nil {
 			vipErr = err.Error()
 		} else {
 			vip = v
 		}
 	}
-	ck := s.kg.Cookie()
-	appExpired, appExpiredAt := s.kg.authExpired()
+	ck := client.Cookie()
+	appExpired, appExpiredAt := client.authExpired()
 	var appExpiredAtUnix int64
 	if appExpired {
 		appExpiredAtUnix = appExpiredAt.Unix()
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	return map[string]any{
 		"logged_in": loggedIn, "vip": vip, "vip_error": vipErr,
 		// app_expired：App token 已确认被顶（20018+云歌单
 		// status=0 双证，见 kugou_auth.go），不是自然过期；
@@ -1471,7 +1617,15 @@ func (s *server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 		"app_cookie":    hasAppCookie(ck),
 		"web_cookie":    hasWebCookie(ck),
 		"songinfo_v2":   hasWebCookie(ck),
-	})
+	}
+}
+
+func (s *server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
+	out := kugouAuthStatusMap(s.kg)
+	// 概念版独立状态嵌套在 lite 下，顶层仍是正式版（旧前端
+	// 兼容）；登录页左列两项各自显示状态/账号/VIP。
+	out["lite"] = kugouAuthStatusMap(s.kgLite)
+	writeJSON(w, http.StatusOK, out)
 }
 
 // handleAuthCookie 手动导入 Cookie（网页登录后复制的 Cookie 串），
@@ -1553,9 +1707,23 @@ func (s *server) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusMethodNotAllowed, "method_not_allowed", "请用 POST")
 		return
 	}
-	_ = s.creds.Clear()
-	s.kg.setCookie("")
-	writeJSON(w, http.StatusOK, map[string]any{"logged_in": false})
+	// variant=lite 只退概念版，空/app 只退正式版，互不影响。
+	var body struct {
+		Variant string `json:"variant"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	variant, verr := normalizeKugouQRVariant(body.Variant)
+	if verr != nil {
+		writeErr(w, http.StatusBadRequest, "bad_request", verr.Error())
+		return
+	}
+	if variant == "lite" {
+		_ = s.creds.ClearPlatform(kugouLitePlatform)
+	} else {
+		_ = s.creds.Clear()
+	}
+	s.kugouClientFor(variant).setCookie("")
+	writeJSON(w, http.StatusOK, map[string]any{"logged_in": false, "variant": variant})
 }
 
 // ---------- 历史 / 收藏 / 搜索历史 / 缓存 / 设置 ----------
@@ -2047,7 +2215,10 @@ func (s *server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 	case http.MethodDelete: // 批量清除全部歌曲记忆
 		n, err := s.store.clearSongMemory()
-		if err != nil { writeErr(w, http.StatusInternalServerError, "db_error", err.Error()); return }
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+			return
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "deleted": n})
 	default:
 		writeErr(w, http.StatusMethodNotAllowed, "method_not_allowed", "只支持 GET/POST/DELETE")
@@ -2063,7 +2234,10 @@ func (s *server) handleSongMemory(w http.ResponseWriter, r *http.Request) {
 		hash := r.URL.Query().Get("hash")
 		if hash == "" { // 列全部（歌曲记忆备份管理）
 			entries, err := s.store.listSongMemory()
-			if err != nil { writeErr(w, http.StatusInternalServerError, "db_error", err.Error()); return }
+			if err != nil {
+				writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+				return
+			}
 			writeJSON(w, http.StatusOK, map[string]any{"entries": entries})
 			return
 		}

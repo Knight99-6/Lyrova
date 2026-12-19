@@ -77,6 +77,8 @@ export interface AuthStatus {
   // App token 已确认被顶（手机端互踢/风控），重扫会顶手机。
   app_expired?: boolean;
   app_expired_at?: number;
+  // 酷狗概念版独立登录状态（与正式版分开，互不覆盖）。
+  lite?: AuthStatus;
 }
 
 // POST /api/auth/cookie 的返回：只含字段名与布尔值，不含任何 Cookie 值。

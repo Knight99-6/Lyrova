@@ -212,8 +212,8 @@ export const api = {
   toplists: () => req<{ toplists: import('./types').TopList[] }>('/api/toplists'),
   toplistSongs: (id: string) =>
     req<{ id: string; songs: import('./types').Song[] }>(`/api/toplist/songs?id=${encodeURIComponent(id)}`),
-  userPlaylists: (page = 1, limit = 20) =>
-    req<{ playlists: import('./types').Playlist[]; page: number; stale?: boolean; warning?: string }>(`/api/user/playlists?page=${page}&limit=${limit}`),
+  userPlaylists: (page = 1, limit = 20, variant?: 'app' | 'lite') =>
+    req<{ playlists: import('./types').Playlist[]; page: number; stale?: boolean; warning?: string }>(`/api/user/playlists?page=${page}&limit=${limit}${variant ? `&variant=${variant}` : ''}`),
 
   qualities: () => req<{ all: import('./types').QualityOption[]; available: import('./types').QualityOption[]; logged_in: boolean }>('/api/qualities'),
 
@@ -242,14 +242,14 @@ export const api = {
 
   // 登录
   authStatus: () => req<import('./types').AuthStatus>('/api/auth/status'),
-  createQR: () =>
-    req<{ source: string; key: string; url: string; expires_at: number }>('/api/auth/qr', { method: 'POST' }),
+  createQR: (variant?: 'app' | 'lite') =>
+    req<{ source: string; key: string; url: string; expires_at: number }>('/api/auth/qr', { method: 'POST', body: JSON.stringify({ variant: variant ?? 'app' }) }),
   checkQR: (key: string) =>
     req<{ status: string; message: string; logged_in: boolean }>(`/api/auth/qr/check?key=${encodeURIComponent(key)}`),
   importCookie: (cookie: string) =>
     req<import('./types').CookieImportResult>('/api/auth/cookie', { method: 'POST', body: JSON.stringify({ cookie }) }),
-  logout: () => req<{ logged_in: boolean }>('/api/auth/logout', { method: 'POST' }),
-  platforms: () => req<Record<string, { logged_in: boolean; supported?: boolean }>>('/api/platforms'),
+  logout: (variant?: 'app' | 'lite') => req<{ logged_in: boolean }>('/api/auth/logout', { method: 'POST', body: JSON.stringify({ variant: variant ?? 'app' }) }),
+  platforms: () => req<Record<string, { logged_in: boolean; supported?: boolean; name?: string; id?: string; avatar?: string }>>('/api/platforms'),
   platformQR: (platform: string, loginType?: string) =>
     req<{ source: string; key: string; url: string; image_url?: string }>('/api/platforms/qr', { method: 'POST', body: JSON.stringify({ platform, login_type: loginType ?? '' }) }),
   platformQRCheck: (platform: string, key: string) =>
@@ -275,6 +275,23 @@ export const api = {
   appleUserToken: (userToken: string) =>
     req<{ logged_in: boolean; message: string }>('/api/official/apple/user-token', { method: 'POST', body: JSON.stringify({ user_token: userToken }) }),
   appleSearch: (q: string) => req<any>(`/api/official/apple/search?q=${encodeURIComponent(q)}`),
+  // YT Music 设备码 OAuth：自备 Google 客户端 ID/密钥，令牌加密存本机。
+  youtubeStart: (clientId: string, clientSecret: string) =>
+    req<{ key: string; user_code: string; verification_url: string; interval: number; expires_in: number; message: string }>(
+      '/api/official/youtube/start', { method: 'POST', body: JSON.stringify({ client_id: clientId, client_secret: clientSecret }) }),
+  youtubeCheck: (key: string) =>
+    req<{ status: string; message: string; logged_in: boolean; name?: string; id?: string; avatar?: string }>(
+      '/api/official/youtube/check', { method: 'POST', body: JSON.stringify({ key }) }),
+  // YT Music 浏览器登录：专用目录打开系统 Chrome/Edge 登 Google，
+  // sidecar 只导入 youtube/google 域必需 Cookie 加密存本机。
+  youtubeBrowserStart: () =>
+    req<{ key: string; interval: number; message: string }>(
+      '/api/official/youtube/browser/start', { method: 'POST', body: '{}' }),
+  youtubeBrowserCheck: (key: string) =>
+    req<{ status: string; message: string; logged_in: boolean; name?: string; id?: string; avatar?: string }>(
+      '/api/official/youtube/browser/check', { method: 'POST', body: JSON.stringify({ key }) }),
+  youtubeLibrary: () =>
+    req<{ playlists: { id: string; name: string; count: number }[]; name?: string; id?: string; avatar?: string }>('/api/official/youtube/library'),
 
   // 历史 / 收藏 / 搜索历史
   history: (limit = 50) => req<{ items: import('./types').HistoryItem[] }>(`/api/history?limit=${limit}`),

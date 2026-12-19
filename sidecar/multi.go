@@ -56,7 +56,7 @@ var qrPlatforms = map[string]bool{
 // supportedPlatforms 已接通登录的非酷狗平台（酷狗走原登录）。
 var supportedPlatforms = map[string]bool{
 	"netease": true, "qq": true, "soda": true, "bilibili": true, "kuwo": true, "bodian": true,
-	"spotify": true, "apple": true,
+	"spotify": true, "apple": true, "youtube": true,
 }
 
 func isQRPlatform(platform string) bool        { return qrPlatforms[platform] }
@@ -132,10 +132,14 @@ func (s *server) fallbackClient(platform, cookie string) (fallbackClient, bool) 
 	if s.fallbackClientFn != nil {
 		return s.fallbackClientFn(platform, cookie)
 	}
-	if platform == "kugou" {
-		// 酷狗也进健康包装：主通道 songsearch + 备用
-		// mobilecdn（channel_health.go 登记）。
-		return wrapHealthClient(platform, &kugouFallbackClient{s: s}), true
+	if platform == "kugou" || platform == kugouLitePlatform {
+		// 酷狗/概念版也进健康包装：主通道 songsearch + 备用
+		// mobilecdn（channel_health.go 登记），两边客户端分开。
+		client := s.kg
+		if platform == kugouLitePlatform {
+			client = s.kgLite
+		}
+		return wrapHealthClient(platform, &kugouFallbackClient{s: s, client: client, platform: platform}), true
 	}
 	return newFallbackClient(platform, cookie)
 }
@@ -143,14 +147,25 @@ func (s *server) fallbackClient(platform, cookie string) (fallbackClient, bool) 
 // kugouFallbackClient 把酷狗包装成补播客户端：搜同版走酷狗
 // 搜索，取链走既有逐档逻辑。实际档位低于所问档位时报错，
 // 让上层按下一档再问、如实标档，不把 standard 冒充 high。
-type kugouFallbackClient struct{ s *server }
+type kugouFallbackClient struct {
+	s        *server
+	client   *kugouClient // nil 时正式版（旧构造点兼容）
+	platform string       // kugou / kugou-lite，空按正式版
+}
+
+func (c *kugouFallbackClient) kgClient() *kugouClient {
+	if c.client != nil {
+		return c.client
+	}
+	return c.s.kg
+}
 
 func (c *kugouFallbackClient) Search(keyword string) ([]model.Song, error) {
-	return c.s.kg.Search(keyword)
+	return c.kgClient().Search(keyword)
 }
 
 func (c *kugouFallbackClient) GetDownloadURLWithQuality(song *model.Song, quality string) (string, error) {
-	resolved, err := c.s.resolve(song, quality)
+	resolved, err := c.s.resolveWith(c.kgClient(), c.platform == kugouLitePlatform, song, quality)
 	if err != nil {
 		return "", err
 	}
@@ -230,9 +245,30 @@ func (s *server) savePlatformCookieMerged(platform, cookie string) error {
 func (s *server) handlePlatforms(w http.ResponseWriter, r *http.Request) {
 	out := map[string]any{
 		"kugou": map[string]any{"logged_in": s.kg.LoggedIn(), "supported": true},
+		// 概念版独立项：状态/账号/VIP 与正式版分开显示。
+		kugouLitePlatform: map[string]any{
+			"logged_in": s.kgLite.LoggedIn(), "supported": true,
+			"id": cookieUserID(s.kgLite.Cookie()),
+		},
 		// Apple/Spotify 官方接入：用户填自己开发者密钥登录，不参与补播。
 		"spotify": map[string]any{"logged_in": s.platformCookie("spotify") != "", "supported": true},
 		"apple":   map[string]any{"logged_in": s.platformCookie("apple") != "", "supported": true},
+	}
+	// YT Music 设备码 OAuth：令牌存 youtube 平台，账号名/头像
+	// 登录时顺手存下，登录页左列与账号区直接显示。
+	var yt youtubeTokens
+	ytLogged := s.loadJSONPlatform("youtube", &yt) && yt.AccessToken != ""
+	ytName, ytAvatar := yt.ChannelTitle, yt.Avatar
+	var ytBrowser youtubeBrowserCred
+	if s.loadJSONPlatform("youtube-browser", &ytBrowser) && ytBrowser.Cookie != "" {
+		ytLogged = true
+		if ytName == "" {
+			ytName, ytAvatar = ytBrowser.Name, ytBrowser.Avatar
+		}
+	}
+	out["youtube"] = map[string]any{
+		"logged_in": ytLogged, "supported": true,
+		"name": ytName, "id": yt.ChannelID, "avatar": ytAvatar,
 	}
 	for _, platform := range fallbackOrder {
 		out[platform] = map[string]any{
@@ -601,6 +637,9 @@ func (s *server) handlePlatformLogout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = s.creds.ClearPlatform(body.Platform)
+	if body.Platform == "youtube" {
+		_ = s.creds.ClearPlatform("youtube-browser")
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"logged_in": false})
 }
 
@@ -1527,6 +1566,9 @@ func platformDisplayName(name string) string {
 	if name == "kugou" || name == "kugou-fallback" {
 		return "酷狗"
 	}
+	if name == kugouLitePlatform || name == "kugou-lite-fallback" {
+		return "酷狗概念版"
+	}
 	if cn, ok := platformPlaylistNames[name]; ok {
 		return cn
 	}
@@ -2024,13 +2066,19 @@ func (s *server) resolveAcrossPlatformsReport(song *model.Song, quality string, 
 	}
 	// 来源直取：身份确定的候选，但不优先，音质低照样输。
 	switch {
-	case source == "kugou":
+	case source == "kugou" || source == kugouLitePlatform:
+		// 酷狗源歌直取：正式版优先、失败概念版补（只登录
+		// 一边用那一边），来源标注分清酷狗/酷狗概念版。
 		addAttempt(platformAttempt{
 			platform: "kugou", exact: true,
 			run: func() fallbackResult {
-				resolved, err := s.resolve(song, quality)
+				resolved, plat, err := s.resolveKugouDirect(song, quality)
 				if err != nil {
-					return fallbackResult{platform: "kugou", fail: kugouFailText(err)}
+					fail := kugouFailText(err)
+					if plat == kugouLitePlatform && !strings.Contains(fail, "概念版") {
+						fail = "酷狗概念版无版权或取链失败"
+					}
+					return fallbackResult{platform: plat, fail: fail}
 				}
 				q := resolved.quality
 				ext := extForResolved(resolved.url, q, resolved.ext)
@@ -2042,7 +2090,7 @@ func (s *server) resolveAcrossPlatformsReport(song *model.Song, quality string, 
 						ext, q = probeExt, actualQ
 					}
 				}
-				return fallbackResult{url: resolved.url, platform: "kugou", ext: ext, quality: q, ok: true}
+				return fallbackResult{url: resolved.url, platform: plat, ext: ext, quality: q, ok: true}
 			},
 		}, "direct")
 	case platformPlaylistNames[source] != "":
@@ -2084,16 +2132,40 @@ func (s *server) resolveAcrossPlatformsReport(song *model.Song, quality string, 
 			},
 		}, "search")
 	}
-	// 非酷狗源歌：酷狗同样搜同版参与竞速，不优先也不缺席。
-	if source != "kugou" && !s.kg.LoggedIn() {
-		notLogged = append(notLogged, "kugou")
-	}
-	if source != "kugou" && s.kg.LoggedIn() {
-		if client, supported := s.fallbackClient("kugou", s.kg.Cookie()); supported {
+	// 非酷狗源歌：酷狗同样搜同版参与竞速，不优先也不缺席；
+	// 酷狗内部正式版优先、失败概念版补（captain 分开定），
+	// 合成一个尝试顺序试，来源标注分清。只登录一边用那一边。
+	if source != "kugou" && source != kugouLitePlatform {
+		formalIn := s.kg.LoggedIn()
+		liteIn := s.kgLite != nil && s.kgLite.LoggedIn()
+		if !formalIn && !liteIn {
+			notLogged = append(notLogged, "kugou")
+		} else {
 			addAttempt(platformAttempt{
 				platform: "kugou", delay: platformSearchDelay,
 				run: func() fallbackResult {
-					return tryFallbackPlatform("kugou", client, song, keyword, quality)
+					var last fallbackResult
+					if formalIn {
+						if client, supported := s.fallbackClient("kugou", s.kg.Cookie()); supported {
+							last = tryFallbackPlatform("kugou", client, song, keyword, quality)
+							if last.ok {
+								return last
+							}
+						}
+					}
+					if liteIn {
+						if client, supported := s.fallbackClient(kugouLitePlatform, s.kgLite.Cookie()); supported {
+							r := tryFallbackPlatform(kugouLitePlatform, client, song, keyword, quality)
+							if r.ok {
+								return r
+							}
+							if last.fail != "" {
+								r.fail = last.fail + "；" + r.fail
+							}
+							return r
+						}
+					}
+					return last
 				},
 			}, "search")
 		}

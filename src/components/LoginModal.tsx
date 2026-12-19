@@ -10,23 +10,51 @@ interface Props {
   onLoggedOut?: () => void;
 }
 
-type PlatformId = 'kugou' | 'netease' | 'qq' | 'bilibili' | 'soda' | 'kuwo' | 'bodian' | 'spotify' | 'apple';
+type PlatformId = 'kugou' | 'kugou-lite' | 'netease' | 'qq' | 'bilibili' | 'soda' | 'kuwo' | 'bodian' | 'youtube' | 'spotify' | 'apple';
 
 // 各平台官方注册/登录页（固定地址，主进程白名单只放行这些+字体下载）。
-const PLATFORMS: { id: PlatformId; label: string; registerUrl: string }[] = [
-  { id: 'kugou', label: '酷狗', registerUrl: 'https://www.kugou.com/' },
-  { id: 'netease', label: '网易云', registerUrl: 'https://music.163.com/' },
-  { id: 'qq', label: 'QQ音乐', registerUrl: 'https://y.qq.com/' },
-  { id: 'bilibili', label: 'B站', registerUrl: 'https://www.bilibili.com/' },
-  { id: 'soda', label: '汽水', registerUrl: 'https://qishui.douyin.com/' },
-  { id: 'kuwo', label: '酷我', registerUrl: 'https://www.kuwo.cn/' },
-  { id: 'bodian', label: '波点', registerUrl: 'https://bodian.kuwo.cn/' },
-  { id: 'spotify', label: 'Spotify', registerUrl: 'https://open.spotify.com/' },
-  { id: 'apple', label: 'Apple Music', registerUrl: 'https://music.apple.com/' },
+// 左竖列平台（captain 批准预览）：图标字+品牌色圆底+名称+
+// 登录状态/账号。品牌色只用在小图标上，选中高亮/按钮/背景
+// 全走主题变量，随主题变换，不写死粉黑。
+const PLATFORMS: { id: PlatformId; label: string; registerUrl: string; icon: string; color: string }[] = [
+  { id: 'kugou', label: '酷狗', registerUrl: 'https://www.kugou.com/', icon: '酷', color: '#2e9bff' },
+  { id: 'kugou-lite', label: '酷狗概念版', registerUrl: 'https://www.kugou.com/', icon: '概', color: '#2e9bff' },
+  { id: 'netease', label: '网易云', registerUrl: 'https://music.163.com/', icon: '云', color: '#e33e3e' },
+  { id: 'qq', label: 'QQ音乐', registerUrl: 'https://y.qq.com/', icon: 'Q', color: '#2fbf71' },
+  { id: 'bilibili', label: 'B站', registerUrl: 'https://www.bilibili.com/', icon: 'B', color: '#00a1d6' },
+  { id: 'soda', label: '汽水', registerUrl: 'https://qishui.douyin.com/', icon: '汽', color: '#f28c28' },
+  { id: 'kuwo', label: '酷我', registerUrl: 'https://www.kuwo.cn/', icon: '我', color: '#e8b400' },
+  { id: 'bodian', label: '波点', registerUrl: 'https://bodian.kuwo.cn/', icon: '波', color: '#12b5a5' },
+  { id: 'youtube', label: 'YT Music', registerUrl: 'https://music.youtube.com/', icon: '▶', color: '#e62117' },
+  { id: 'spotify', label: 'Spotify', registerUrl: 'https://open.spotify.com/', icon: 'S', color: '#1db954' },
+  { id: 'apple', label: 'Apple Music', registerUrl: 'https://music.apple.com/', icon: '', color: '#c9c9cf' },
 ];
 // 能扫码的平台；酷我走内嵌官方网页登录自动抓取。汽水/波点没有
 // 网页版登录（官网只是下载页），只能扫码。
-const QR_PLATFORMS: PlatformId[] = ['kugou', 'netease', 'qq', 'bilibili', 'soda', 'bodian'];
+const QR_PLATFORMS: PlatformId[] = ['kugou', 'kugou-lite', 'netease', 'qq', 'bilibili', 'soda', 'bodian'];
+
+// 账号头像：走 sidecar 封面代理加载（直连各平台图床易被
+// WebView 拦成破图，YT Music yt3.ggpht.com 实报）；加载失败
+// 或无头像时显示昵称首字占位，不留大空框破图。
+function AccountAvatar({ src, name, icon, color, className }: {
+  src: string; name: string; icon: string; color: string; className: string;
+}) {
+  const [url, setUrl] = useState('');
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    setFailed(false); setUrl('');
+    if (!src) return;
+    const abs = src.startsWith('//') ? `https:${src}` : src;
+    api.coverUrl(abs).then((u) => { if (alive) setUrl(u); }).catch(() => { if (alive) setUrl(abs); });
+    return () => { alive = false; };
+  }, [src]);
+  if (!src || failed || !url) {
+    const initial = (name || '').trim().charAt(0).toUpperCase();
+    return <span className={`${className} login2-avatar-fallback`} style={{ background: color }}>{initial || icon || '♪'}</span>;
+  }
+  return <img className={className} src={url} alt="" onError={() => setFailed(true)} />;
+}
 
 export default function LoginModal({ open, onClose, onLoggedIn, loggedIn: loggedInProp, onLoggedOut }: Props) {
   const [qrImg, setQrImg] = useState('');
@@ -46,6 +74,22 @@ export default function LoginModal({ open, onClose, onLoggedIn, loggedIn: logged
   const [qrRound, setQrRound] = useState(0);
   const [official, setOfficial] = useState({ clientId: '', teamId: '', keyId: '', p8: '', devToken: '' });
   const [officialMsg, setOfficialMsg] = useState('');
+  // 已登录平台右边先显示账号区（头像/昵称/ID/退出），点
+  // 「重新登录」才切回登录表单，防误扫覆盖当前账号。
+  const [relogin, setRelogin] = useState(false);
+  const [kugouAccount, setKugouAccount] = useState<{ user_id?: string; vip?: boolean }>({});
+  const [kugouLiteAccount, setKugouLiteAccount] = useState<{ user_id?: string; vip?: boolean; logged_in?: boolean }>({});
+  // YT Music 设备码：自备客户端 ID/密钥，右边二维码开验证页
+  // +短码，轮询 check 拿 token（sidecar 加密存）。
+  const [yt, setYt] = useState({ clientId: '', clientSecret: '' });
+  const [ytSession, setYtSession] = useState<{ key: string; userCode: string; qrImg: string; interval: number; kind?: 'device' | 'browser' } | null>(null);
+  const [ytMode, setYtMode] = useState<'browser' | 'device'>('browser');
+  const [ytMsg, setYtMsg] = useState('');
+  const [ytPlaylists, setYtPlaylists] = useState<{ id: string; name: string; count: number }[] | null>(null);
+  // 外链打不开时给可复制链接，不只报错（captain 真机实报
+  // YT Music 注册链接打开失败）。
+  const [copyLink, setCopyLink] = useState('');
+  const [copied, setCopied] = useState(false);
   // 汽水扫码确认后常还要短信验证（MFA），只扫码不算登录成功、
   // 不打勾；extra.need_sms 到达后停轮询、显示短信验证区。
   // 汽水每张二维码能查的次数极少（knight 日志实证：4 秒轮询
@@ -76,6 +120,8 @@ export default function LoginModal({ open, onClose, onLoggedIn, loggedIn: logged
   const [smsMsg, setSmsMsg] = useState('');
   // QQ 音乐两种扫码：手机 QQ（ptlogin）/ 微信（wxconnect）。
   const [qqLoginType, setQqLoginType] = useState<'qq' | 'wx'>('qq');
+  // 酷狗与酷狗概念版分开（captain 定）：左列两个独立项，
+  // 各自扫码、各自凭据、各自退出，互不覆盖。
   // 多平台同时登录：酷狗/网易云/QQ/B站/汽水/波点扫码、酷我
   // 内嵌官方网页登录，凭据加密存本机，酷狗缺版权时自动补播。
   const keyRef = useRef('');
@@ -83,12 +129,18 @@ export default function LoginModal({ open, onClose, onLoggedIn, loggedIn: logged
   // 会覆盖新图与 key，图和轮询 key 对不上、扫了永不成功不打勾。
   const qrGenRef = useRef(0);
   const [platform, setPlatform] = useState<PlatformId>('kugou');
-  const [platforms, setPlatforms] = useState<Record<string, { logged_in: boolean; supported?: boolean }>>({});
+  const [platforms, setPlatforms] = useState<Record<string, { logged_in: boolean; supported?: boolean; name?: string; id?: string; avatar?: string }>>({});
   const platformName = PLATFORMS.find((p) => p.id === platform)?.label ?? platform;
   const registerUrl = PLATFORMS.find((p) => p.id === platform)?.registerUrl ?? '';
   const isQR = QR_PLATFORMS.includes(platform);
   useEffect(() => {
-    if (open) void api.platforms().then(setPlatforms).catch(() => undefined);
+    if (open) {
+      void api.platforms().then(setPlatforms).catch(() => undefined);
+      void api.authStatus().then((st) => {
+        setKugouAccount({ user_id: st.user_id, vip: st.vip });
+        setKugouLiteAccount({ user_id: st.lite?.user_id, vip: st.lite?.vip, logged_in: st.lite?.logged_in });
+      }).catch(() => undefined);
+    }
   }, [open, qrRound]);
 
   // 打开弹窗时同步外部登录状态，决定是否显示「退出登录」。
@@ -106,7 +158,7 @@ export default function LoginModal({ open, onClose, onLoggedIn, loggedIn: logged
     setImported(null);
     setKuwoImported('');
     keyRef.current = '';
-    setOfficialMsg(''); setSmsExtra(null); setSmsCode(''); setSmsMsg(''); sodaArmedRef.current = false; setSodaArmed(false); clearSodaCooldown(); setMode(id === 'kuwo' || id === 'spotify' || id === 'apple' || id === 'soda' ? 'cookie' : 'qr');
+    setOfficialMsg(''); setRelogin(false); setYtSession(null); setYtMsg(''); setYtPlaylists(null); setSmsExtra(null); setSmsCode(''); setSmsMsg(''); sodaArmedRef.current = false; setSodaArmed(false); clearSodaCooldown(); setMode(id === 'kuwo' || id === 'spotify' || id === 'apple' || id === 'youtube' || id === 'soda' ? 'cookie' : 'qr');
     if (QR_PLATFORMS.includes(id)) setQrRound((r) => r + 1);
   };
 
@@ -115,14 +167,16 @@ export default function LoginModal({ open, onClose, onLoggedIn, loggedIn: logged
   const doLogout = async () => {
     setError('');
     try {
-      if (platform === 'kugou') await api.logout(); else await api.platformLogout(platform);
+      if (platform === 'kugou') await api.logout('app');
+      else if (platform === 'kugou-lite') { await api.logout('lite'); setKugouLiteAccount({}); }
+      else await api.platformLogout(platform);
       setLoggedIn(false);
       setImported(null);
       setKuwoImported('');
       setCookie('');
       setPlatforms((prev) => ({ ...prev, [platform]: { ...prev[platform], logged_in: false } }));
       onLoggedOut?.();
-      setMode(platform === 'kuwo' || platform === 'spotify' || platform === 'apple' || platform === 'soda' ? 'cookie' : 'qr');
+      setMode(platform === 'kuwo' || platform === 'spotify' || platform === 'apple' || platform === 'youtube' || platform === 'soda' ? 'cookie' : 'qr');
       if (isQR) setQrRound((r) => r + 1);
     } catch (e) {
       setError(e instanceof Error ? e.message : '退出登录失败');
@@ -136,7 +190,9 @@ export default function LoginModal({ open, onClose, onLoggedIn, loggedIn: logged
     setStatus('waiting');
     setQrMsg('');
     try {
-      const sess = platform === 'kugou' ? await api.createQR() : await api.platformQR(platform, platform === 'qq' ? qqLoginType : undefined);
+      const sess = platform === 'kugou' || platform === 'kugou-lite'
+        ? await api.createQR(platform === 'kugou-lite' ? 'lite' : 'app')
+        : await api.platformQR(platform, platform === 'qq' ? qqLoginType : undefined);
       if (gen !== qrGenRef.current) return; // 已切走/重生成，旧图旧 key 丢弃
       keyRef.current = sess.key;
       // QQ 扫码接口直接回二维码图片（image_url），url 为空；
@@ -180,7 +236,7 @@ export default function LoginModal({ open, onClose, onLoggedIn, loggedIn: logged
       }
       if (keyRef.current) {
         try {
-          const res = platform === 'kugou' ? await api.checkQR(keyRef.current) : await api.platformQRCheck(platform, keyRef.current);
+          const res = platform === 'kugou' || platform === 'kugou-lite' ? await api.checkQR(keyRef.current) : await api.platformQRCheck(platform, keyRef.current);
           if (stopped || gen !== qrGenRef.current) return;
           pollErrors = 0;
           setStatus(res.status);
@@ -264,6 +320,56 @@ export default function LoginModal({ open, onClose, onLoggedIn, loggedIn: logged
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, mode, qrRound, platform, qqLoginType]);
 
+
+  // YT Music 设备码轮询：按 Google 给的间隔查，成功更新账号区。
+  useEffect(() => {
+    if (!open || platform !== 'youtube' || !ytSession) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const poll = async () => {
+      try {
+        const res = ytSession.kind === 'browser' ? await api.youtubeBrowserCheck(ytSession.key) : await api.youtubeCheck(ytSession.key);
+        if (stopped) return;
+        setYtMsg(res.message || '');
+        if (res.status === 'success' && res.logged_in) {
+          setPlatforms((prev) => ({ ...prev, youtube: { logged_in: true, supported: true, name: res.name, id: res.id, avatar: res.avatar } }));
+          setYtSession(null);
+          setRelogin(false);
+          onLoggedIn();
+          return;
+        }
+        if (res.status === 'expired' || res.status === 'failed') { setYtSession(null); return; }
+      } catch { /* 网络抖动下一轮再查 */ }
+      if (!stopped) timer = setTimeout(poll, Math.max(ytSession.interval, 3) * 1000);
+    };
+    timer = setTimeout(poll, Math.max(ytSession.interval, 3) * 1000);
+    return () => { stopped = true; if (timer) clearTimeout(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, platform, ytSession]);
+
+  const startYouTubeBrowser = async () => {
+    setBusy(true); setError(''); setYtMsg('');
+    try {
+      const res = await api.youtubeBrowserStart();
+      setYtSession({ key: res.key, userCode: '', qrImg: '', interval: res.interval, kind: 'browser' });
+      setYtMsg(res.message);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '打开浏览器失败');
+    } finally { setBusy(false); }
+  };
+
+  const startYouTube = async () => {
+    setBusy(true); setError(''); setYtMsg('');
+    try {
+      const res = await api.youtubeStart(yt.clientId.trim(), yt.clientSecret.trim());
+      const img = await QRCode.toDataURL(res.verification_url, { width: 220, margin: 1 });
+      setYtSession({ key: res.key, userCode: res.user_code, qrImg: img, interval: res.interval });
+      setYtMsg(res.message);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '生成设备码失败');
+    } finally { setBusy(false); }
+  };
+
   if (!open) return null;
 
   // 汽水短信验证续流程：验证参数留在 sidecar pending 状态里，
@@ -337,18 +443,22 @@ export default function LoginModal({ open, onClose, onLoggedIn, loggedIn: logged
     }
   };
 
-  // 没账号去官方注册/登录页：系统浏览器打开，主进程只放行固定地址。
-  const openRegister = async () => {
+  // 外链系统浏览器打开，主进程只放行固定地址；打不开给可复制链接。
+  const openExternal = async (url: string) => {
     setError('');
+    setCopyLink('');
+    setCopied(false);
     try {
       const { invoke } = await import('@tauri-apps/api/core');
-      await invoke('open_font_download', { url: registerUrl });
+      await invoke('open_font_download', { url });
     } catch {
-      if (!window.open(registerUrl, '_blank', 'noopener')) {
-        setError('打开浏览器失败，请手动打开：' + registerUrl);
+      if (!window.open(url, '_blank', 'noopener')) {
+        setError('打开浏览器失败，复制下面链接到浏览器打开：');
+        setCopyLink(url);
       }
     }
   };
+  const openRegister = () => openExternal(registerUrl);
 
   const submitCookie = async () => {
     setBusy(true);
@@ -372,46 +482,127 @@ export default function LoginModal({ open, onClose, onLoggedIn, loggedIn: logged
     }
   };
 
+  const curLoggedIn = platform === 'kugou' ? loggedIn
+    : platform === 'kugou-lite' ? !!kugouLiteAccount.logged_in
+    : !!platforms[platform]?.logged_in;
+  const curAccount = platform === 'kugou'
+    ? { name: kugouAccount.user_id ? `酷狗用户 ${kugouAccount.user_id}` : '酷狗账号', id: kugouAccount.user_id ?? '', avatar: '', extra: kugouAccount.vip ? 'VIP' : '' }
+    : platform === 'kugou-lite'
+    ? { name: kugouLiteAccount.user_id ? `概念版用户 ${kugouLiteAccount.user_id}` : '酷狗概念版账号', id: kugouLiteAccount.user_id ?? '', avatar: '', extra: kugouLiteAccount.vip ? 'VIP' : '' }
+    : { name: platforms[platform]?.name || `${platformName}账号`, id: platforms[platform]?.id ?? '', avatar: platforms[platform]?.avatar ?? '', extra: '' };
+  const curMeta = PLATFORMS.find((x) => x.id === platform);
+
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal login131" onClick={(e) => e.stopPropagation()}>
-        <div className="login131-side">
-          <div className="login131-logo">♪ Lyrova</div>
-          <h2>登录{platformName}</h2>
-          <p>歌单、收藏、推荐<br />登录后自动同步</p>
-          <p className="hint small">酷狗缺版权时，自动去已登录的其他平台补播</p>
-          <span className="login131-badge">凭据只存本机</span>
-        </div>
-        <div className="login131-main">
-          <button className="icon-btn login131-close" onClick={onClose}>✕</button>
-          <h3>选择登录方式</h3>
-          <div className="login131-pills platforms">
-            {PLATFORMS.map(({ id, label }) => (
-              <button key={id} className={platform === id ? 'active' : ''}
-                onClick={() => switchPlatform(id)}>
-                {label}{platforms[id]?.logged_in ? ' ✓' : ''}
-              </button>
-            ))}
+      <div className="modal login2" onClick={(e) => e.stopPropagation()}>
+        <div className="login2-side">
+          <h2>登录账号</h2>
+          <div className="login2-list">
+            {PLATFORMS.map(({ id, label, icon, color }) => {
+              const info = platforms[id];
+              const isIn = id === 'kugou' ? loggedIn : id === 'kugou-lite' ? !!kugouLiteAccount.logged_in : !!info?.logged_in;
+              const vip = (id === 'kugou' && kugouAccount.vip) || (id === 'kugou-lite' && kugouLiteAccount.vip);
+              const sub = isIn ? `已登录${vip ? ' · VIP' : ''}` : '未登录';
+              return (
+                <button key={id} className={`login2-item${platform === id ? ' active' : ''}`}
+                  onClick={() => switchPlatform(id)}>
+                  <span className="login2-icon" style={{ background: `color-mix(in srgb, ${color} 20%, transparent)`, color }}>{icon || '♪'}</span>
+                  <span className="login2-item-text">
+                    <span className="login2-item-name">{label}</span>
+                    <span className={`login2-item-sub${isIn ? ' in' : ''}`}>{isIn && <i className="login2-dot" />}{sub}</span>
+                  </span>
+                  {isIn && info?.avatar && <AccountAvatar src={info.avatar} name={info.name || label} icon={icon} color={color} className="login2-item-avatar" />}
+                </button>
+              );
+            })}
           </div>
-          {/* 波点没有网页版登录（官网只是下载页），不给假页签。
-              汽水改抖音扫码（captain 定）：汽水自有扫码查询首次
-              就限流，默认内嵌抖音官网用抖音 App 扫；汽水 App
-              扫码留备用。 */}
+        </div>
+        <div className="login2-main">
+          <button className="icon-btn login2-close" onClick={onClose}>✕</button>
+          <div className="login2-main-head">
+            <span className="login2-icon sm" style={{ background: `color-mix(in srgb, ${curMeta?.color || '#888'} 20%, transparent)`, color: curMeta?.color }}>{curMeta?.icon || '♪'}</span>
+            <span>{platformName}</span>
+          </div>
+          {!(curLoggedIn && !relogin) && <h3>登录到 {platformName}</h3>}
+          {curLoggedIn && !relogin ? (
+            <div className="login2-account">
+              <AccountAvatar src={curAccount.avatar} name={curAccount.name} icon={curMeta?.icon || ''} color="" className="login2-avatar" />
+              <div className="login2-account-name">{curAccount.name}</div>
+              <div className="login2-account-sub">{platformName}{curAccount.id ? ` · ID ${curAccount.id}` : ''}</div>
+              <div className="login2-account-status"><i className="login2-dot" />已登录{curAccount.extra ? ` · ${curAccount.extra}` : ''}</div>
+              <div className="login2-account-actions">
+                {platform === 'youtube' && (
+                  <button className="btn login2-btn-primary" disabled={busy} onClick={async () => {
+                    setBusy(true); setError('');
+                    try { const res = await api.youtubeLibrary(); setYtPlaylists(res.playlists); }
+                    catch (e) { setError(e instanceof Error ? e.message : '拉歌单失败'); }
+                    finally { setBusy(false); }
+                  }}>{busy ? '拉取中…' : '查看歌单'}</button>
+                )}
+                <button className="btn ghost login2-btn-secondary" onClick={() => { setRelogin(true); if (isQR) setQrRound((r) => r + 1); }}>重新登录</button>
+                <button className="login2-btn-danger" onClick={() => void doLogout()}>退出登录</button>
+              </div>
+              {platform === 'youtube' && ytPlaylists && (ytPlaylists.length
+                ? <ul className="login2-yt-list">{ytPlaylists.map((pl) => <li key={pl.id}>{pl.name}（{pl.count} 首）</li>)}</ul>
+                : <p className="hint small">官方接口没返回歌单（YT Music 资料库歌单不一定在 YouTube 歌单里）。</p>)}
+              <p className="login2-account-note">登录凭据只保存在本机。过期后点「重新登录」即可，不影响其他平台。</p>
+            </div>
+          ) : (<>
           {platform === 'soda' ? (
             <div className="login131-pills">
               <button className={mode === 'cookie' ? 'active' : ''} onClick={() => setMode('cookie')}>抖音扫码</button>
               <button className={mode === 'qr' ? 'active' : ''} onClick={() => { setMode('qr'); setQrRound((r) => r + 1); }}>汽水 App 扫码（备用）</button>
             </div>
-          ) : platform !== 'kuwo' && platform !== 'spotify' && platform !== 'apple' && platform !== 'bodian' && (
+          ) : platform !== 'kuwo' && platform !== 'spotify' && platform !== 'apple' && platform !== 'youtube' && platform !== 'bodian' && platform !== 'kugou-lite' && (
             <div className="login131-pills">
               <button className={mode === 'qr' ? 'active' : ''} onClick={() => setMode('qr')}>扫码登录</button>
               <button className={mode === 'cookie' ? 'active' : ''} onClick={() => setMode('cookie')}>网页登录</button>
             </div>
           )}
-          {(platform === 'kugou' ? loggedIn : platforms[platform]?.logged_in) && (
-            <button className="btn ghost sm" onClick={() => void doLogout()}>退出{platformName}登录</button>
-          )}
-          {platform === 'spotify' ? (
+          {platform === 'youtube' ? (
+            <div className="cookie-box">
+              <div className="login131-pills">
+                <button className={ytMode === 'browser' ? 'active' : ''} onClick={() => setYtMode('browser')}>浏览器登录</button>
+                <button className={ytMode === 'device' ? 'active' : ''} onClick={() => setYtMode('device')}>设备码（备用）</button>
+              </div>
+              {ytMode === 'browser' ? (<>
+              <p className="hint small">点下面按钮打开浏览器，在里面登录你的 Google 账号就行，不用建 Google Cloud 项目。登录后自动导入，只取 YouTube/Google 必需的登录凭据加密存本机，不碰你日常浏览器的其他站点。凭据几周会过期，过期再点一次重新登录。能读资料库/歌单，不参与补播。</p>
+              <button className="btn" disabled={busy} onClick={() => void startYouTubeBrowser()}>
+                {busy ? '打开中…' : '浏览器登录 Google 账号'}
+              </button>
+              {ytMsg && <p className="hint">{ytMsg}</p>}
+              </>) : (<>
+              <p className="hint small">官方设备码登录（没有 App 扫码），要用你自己的 Google 客户端。点下面按钮直达 Google Cloud，照步骤建好把 ID 和密钥填回来：</p>
+              <button className="btn ghost" onClick={() => void openExternal('https://console.cloud.google.com/')}>
+                去 Google Cloud 创建客户端
+              </button>
+              <ol className="hint steps">
+                <li>新建项目（随便起名）；</li>
+                <li>「API 和服务 → 库」启用 YouTube Data API v3；</li>
+                <li>「OAuth 权限请求页面」选外部，把自己邮箱加为测试用户；</li>
+                <li>「凭据 → 创建凭据 → OAuth 客户端 ID」，类型选「电视和受限输入设备」；</li>
+                <li>把客户端 ID 和密钥填下面，生成后手机扫码输短码授权。</li>
+              </ol>
+              <p className="hint small">令牌加密存本机、可自动续期，能读资料库/歌单，不参与补播。未实测，不一定成功；失败不影响其他平台。</p>
+              <input value={yt.clientId} onChange={(e) => setYt({ ...yt, clientId: e.target.value })}
+                placeholder="你的 Google 客户端 ID" />
+              <input value={yt.clientSecret} onChange={(e) => setYt({ ...yt, clientSecret: e.target.value })}
+                placeholder="你的 Google 客户端密钥" type="password" />
+              <button className="btn" disabled={busy || !yt.clientId.trim() || !yt.clientSecret.trim()}
+                onClick={() => void startYouTube()}>
+                {busy ? '生成中…' : ytSession ? '重新生成设备码' : '生成设备码登录'}
+              </button>
+              {ytSession && (
+                <div className="qr-box">
+                  <img src={ytSession.qrImg} alt="YouTube Music 验证页二维码" />
+                  <p className="hint">手机扫码打开验证页，输入短码：</p>
+                  <p className="login2-yt-code">{ytSession.userCode}</p>
+                </div>
+              )}
+              {ytMsg && <p className="hint">{ytMsg}</p>}
+              </>)}
+            </div>
+          ) : platform === 'spotify' ? (
             <div className="cookie-box">
               <p className="hint small">官方接入，用你自己的开发者应用：去 developer.spotify.com/dashboard 建应用，Redirect URI 填 http://127.0.0.1:8765/callback，把 Client ID 粘下面。播放控制需 Premium 且先打开 Spotify 设备；不参与补播。注意：Spotify 接入未实测，不一定成功；失败不影响其他平台登录与播放。</p>
               <input value={official.clientId} onChange={(e) => setOfficial({ ...official, clientId: e.target.value })}
@@ -503,8 +694,13 @@ export default function LoginModal({ open, onClose, onLoggedIn, loggedIn: logged
                  status === 'failed' ? '扫码失败，请重新生成' :
                  platform === 'qq' && qqLoginType === 'wx' ? '用微信扫一扫登录 QQ音乐 · 等待扫码' :
                  platform === 'qq' ? '用手机 QQ 扫一扫登录（不要用 QQ音乐/微信扫，会跳下载）· 等待扫码' :
+                 platform === 'kugou-lite' ? '用酷狗概念版 App 扫一扫 · 等待扫码' :
+                 platform === 'kugou' ? '用酷狗 App 扫一扫 · 等待扫码' :
                  `${platformName} App 扫一扫 · 等待扫码`}
               </p>
+              {platform === 'kugou-lite' && (
+                <p className="hint small">用酷狗概念版 App 扫这张码。概念版与正式版分开存、互不覆盖；播放时正式版优先，正式版没版权或取链失败才用概念版补，来源会标「酷狗概念版」。</p>
+              )}
               {platform === 'soda' && !smsExtra && (
                 <>
                   <p className="hint small">备用方式：汽水 App 扫码查询很容易被限流，优先用上面「抖音扫码」。二维码约 5 分钟过期。先用汽水 App 扫码并在手机上确认，再点下面按钮完成登录，不要提前点、不要连点；确认后可能还要短信验证，验证完才打勾。</p>
@@ -544,8 +740,10 @@ export default function LoginModal({ open, onClose, onLoggedIn, loggedIn: logged
                   )}
                 </div>
               )}
-              {(status === 'expired' || status === 'failed') && !smsExtra && (
+              {(status === 'expired' || status === 'failed') && !smsExtra ? (
                 <button className="btn" onClick={() => setQrRound((r) => r + 1)}>重新生成</button>
+              ) : !smsExtra && (
+                <button className="btn ghost sm" onClick={() => setQrRound((r) => r + 1)}>刷新二维码</button>
               )}
               {platform === 'kugou' && (
                 <button className="btn ghost login131-web" onClick={() => void openWebLogin()}>改用网页登录（自动合并）</button>
@@ -592,12 +790,24 @@ export default function LoginModal({ open, onClose, onLoggedIn, loggedIn: logged
               )}
             </div>
           )}
+          </>)}
+          {!(curLoggedIn && !relogin) && (
           <div>
             <button className="btn ghost sm" onClick={() => void openRegister()}>
               {platform === 'bodian' ? '去波点官网下载 App' : platform === 'soda' ? '去汽水官网下载 App' : `没账号？去${platformName}官方注册`}
             </button>
           </div>
+          )}
           {error && <p className="error">{error}</p>}
+          {copyLink && (
+            <div className="login2-copy-link">
+              <input readOnly value={copyLink} onFocus={(e) => e.target.select()} />
+              <button className="btn ghost sm" onClick={async () => {
+                try { await navigator.clipboard.writeText(copyLink); setCopied(true); }
+                catch { setCopied(false); }
+              }}>{copied ? '已复制' : '复制链接'}</button>
+            </div>
+          )}
         </div>
       </div>
     </div>

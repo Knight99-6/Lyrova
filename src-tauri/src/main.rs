@@ -94,7 +94,7 @@ fn set_smtc_state(
 /// 不开放任意 URL，避免前端被注入时拿主进程当跳板打开别的东西。
 #[tauri::command]
 fn open_font_download(url: String) -> Result<(), String> {
-    const ALLOWED: [&str; 14] = [
+    const ALLOWED: [&str; 16] = [
         "https://fonts.google.com/",
         "https://github.com/adobe-fonts/source-han-sans",
         "https://github.com/adobe-fonts/source-han-serif",
@@ -109,6 +109,10 @@ fn open_font_download(url: String) -> Result<(), String> {
         "https://developer.apple.com/account/resources/authkeys/list",
         "https://music.apple.com/",
         "https://open.spotify.com/",
+        // YT Music 注册页 + 自备 Google 客户端的控制台
+        // （漏放行曾报打开浏览器失败，captain 真机实报）。
+        "https://music.youtube.com/",
+        "https://console.cloud.google.com/",
     ];
     if !ALLOWED.contains(&url.as_str()) && !url.starts_with("https://accounts.spotify.com/authorize?") {
         return Err("不允许打开这个链接".to_string());

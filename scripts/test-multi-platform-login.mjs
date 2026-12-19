@@ -17,6 +17,7 @@ function check(cond, msg) {
 
 const platforms = [
   ['kugou', '酷狗', 'https://www.kugou.com/'],
+  ['kugou-lite', '酷狗概念版', 'https://www.kugou.com/'],
   ['netease', '网易云', 'https://music.163.com/'],
   ['qq', 'QQ音乐', 'https://y.qq.com/'],
   ['bilibili', 'B站', 'https://www.bilibili.com/'],
@@ -33,7 +34,14 @@ check(modal.includes("invoke('open_font_download'"), '注册入口走主进程�
 check(main.includes('ALLOWED.contains'), '主进程只放行固定链接，不开放任意 URL');
 
 // 扫码平台含波点不含酷我；酷我走内嵌网页登录，波点私有接口扫码。
-check(modal.includes("QR_PLATFORMS: PlatformId[] = ['kugou', 'netease', 'qq', 'bilibili', 'soda', 'bodian']"), '扫码平台清单含波点');
+check(modal.includes("QR_PLATFORMS: PlatformId[] = ['kugou', 'kugou-lite', 'netease', 'qq', 'bilibili', 'soda', 'bodian']"), '扫码平台清单含波点与概念版');
+// 酷狗/概念版分开（captain 定）：左列两独立项、各自扫码退出，
+// 不再右边切换覆盖；外链白名单含 YT Music，打不开给可复制链接。
+check(modal.includes("label: '酷狗概念版'") && modal.includes("api.createQR(platform === 'kugou-lite' ? 'lite' : 'app')"), '概念版独立项各自扫码');
+check(modal.includes("api.logout('lite')") && modal.includes("api.logout('app')"), '两边各自退出互不影响');
+check(!modal.includes('kugouLoginType'), '不再有正式/概念版切换覆盖');
+check(main.includes('"https://music.youtube.com/"'), '主进程放行 YT Music 注册链接');
+check(modal.includes('login2-copy-link') && modal.includes('复制链接'), '外链打不开给可复制链接');
 check(modal.includes('网页登录（自动抓取）'), '酷我网页登录自动抓取按钮');
 check(!modal.includes('暂时不能登录波点'), '波点不再报未接通');
 check(modal.includes('去波点官网下载 App'), '波点入口如实标下载 App，不冒充注册/登录');
@@ -44,12 +52,24 @@ check(!main.includes('"bodian-login"'), '主进程不再开波点下载页登录
 check(multi.includes('"bodian": true'), '后端波点已接通');
 // 二维码尺寸回归：平台直回原图（汽水很大）必须限宽，不撑满弹窗。
 check(css.includes('.qr-box img') && css.includes('width: 220px') && css.includes('height: 220px'), '二维码显示限 220px');
-// 登录框尺寸回归：九平台药丸不能被截——框加宽、药丸可换行、
-// 限高且右栏滚动，矮窗口/长表单看全所有内容。
-check(css.includes('.modal.login131') && css.includes('width:980px') && css.includes('max-height:calc(100vh - 32px)'), '登录框加宽 980px 并限高');
-check(css.includes('.login131-pills.platforms') && css.includes('flex-wrap:wrap'), '平台药丸可换行不截断');
-check(css.includes('.login131-main') && css.includes('overflow-y:auto'), '登录右栏可滚动看全');
-check(css.includes('@media (max-width: 560px)') && css.includes('.login131-side { display:none; }'), '窄窗口藏品牌栏保登录区');
+// 登录页改版回归（captain 批准预览）：左竖列十平台+右二维码区，
+// 框加宽限高、左右栏可滚动，矮窗口看全所有内容。
+check(css.includes('.modal.login2') && css.includes('width:820px') && css.includes('max-height:calc(100vh - 32px)'), '登录框精致化 820px 并限高');
+// 精致化预览回归（captain 批准）：选中淡底+指示条无白框、
+// 圆形头像、三级按钮、细滚动条、账号区底部说明。
+check(css.includes('color-mix(in srgb, var(--btn-bg,#7d8fd0) 15%, transparent)') && css.includes('.login2-item.active::before'), '选中主题色淡底+指示条');
+check(modal.includes('login2-btn-danger') && modal.includes('查看歌单') && modal.includes('登录凭据只保存在本机'), '账号区三级按钮与底部说明');
+check(css.includes('.login2-avatar { width:76px') && css.includes('border-radius:50%'), '圆形头像');
+check(modal.includes('login2-list') && modal.includes('YT Music') && modal.includes('login2-account'), '左竖列平台含 YT Music 与账号区');
+check(css.includes('.login2-main') && css.includes('overflow-y:auto'), '登录右栏可滚动看全');
+check(css.includes('.login2-side') && css.includes('overflow-y:auto'), '登录左列可滚动看全十平台');
+// YT Music 设备码：自备密钥、二维码+短码、未实测标注、不补播。
+check(modal.includes('youtubeStart') && modal.includes('生成设备码登录') && modal.includes('未实测，不一定成功'), 'YT Music 设备码登录入口');
+check(api.includes('/api/official/youtube/start') && api.includes('/api/official/youtube/library'), 'YT Music api 接入');
+// captain 指出没直接给 Google Cloud 链接：按钮直达+分行步骤，白名单放行。
+check(modal.includes('去 Google Cloud 创建客户端') && modal.includes("openExternal('https://console.cloud.google.com/')"), 'YT Music 区直达 Google Cloud 按钮');
+check(main.includes('"https://console.cloud.google.com/"'), '主进程放行 Google Cloud 控制台');
+check(modal.includes('启用 YouTube Data API v3') && modal.includes('电视和受限输入设备'), 'YT Music 建客户端分行步骤');
 // QQ 扫码根因回归：接口回 image_url 图片、url 为空，前端必须优先用图片。
 check(api.includes('image_url?: string'), 'api platformQR 带 image_url');
 check(modal.includes('imageUrl || await QRCode.toDataURL'), '前端优先 image_url 再生成二维码');
@@ -185,6 +205,9 @@ check(main.includes('WEB_LOGIN_POLLING'), '网页登录轮询防重入');
 check(main.includes('窗已开着也要继续往下挂轮询'), '登录窗已开着也要挂轮询');
 check(main.includes('web_login_cookie_urls'), 'Cookie 查站点+裸域');
 check(main.includes('lyrova-web-login.log') && main.includes('cookie_names='), '网页登录日志只记 Cookie 名');
+
+check(modal.includes('AccountAvatar') && modal.includes('api.coverUrl') && modal.includes('onError'), '账号头像走封面代理+失败首字兜底');
+check(modal.includes('login2-item-avatar') && modal.includes('className="login2-avatar"'), '左列与右边头像同兜底');
 
 if (failures) { console.error(`${failures} 项失败`); process.exit(1); }
 console.log('multi-platform-login OK');

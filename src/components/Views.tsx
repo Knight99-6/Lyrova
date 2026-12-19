@@ -2840,14 +2840,14 @@ export function LocalPlaylistsView({ go }: { go: (v: View) => void }) {
     setImportOpen((v) => !v);
     setImportMsg('');
     if (importOpen) return;
-    const secs = [{ platform: 'kugou', name: '酷狗' }, ...PLATFORM_PLAYLIST_SECTIONS];
+    const secs = [{ platform: 'kugou', name: '酷狗' }, { platform: 'kugou-lite', name: '酷狗概念版' }, ...PLATFORM_PLAYLIST_SECTIONS];
     for (const sec of secs) {
       void (async () => {
         const all: Playlist[] = [];
         const seen = new Set<string>();
         for (let page = 1; page <= 20; page++) {
-          const r = sec.platform === 'kugou'
-            ? await api.userPlaylists(page, 50)
+          const r = sec.platform === 'kugou' || sec.platform === 'kugou-lite'
+            ? await api.userPlaylists(page, 50, sec.platform === 'kugou-lite' ? 'lite' : 'app')
             : await api.platformPlaylists(sec.platform, page, 50);
           let added = 0;
           for (const pl of r.playlists) {
@@ -2949,7 +2949,7 @@ export function LocalPlaylistsView({ go }: { go: (v: View) => void }) {
       {importMsg && <p className="hint">{importMsg}</p>}
       {importOpen && (
         <div>
-          <p className="hint">从已登录平台导入歌单为本地歌单（酷狗/网易云/QQ音乐/汽水），歌曲来源会保存，播放走来源直取或严格补播。</p>
+          <p className="hint">从已登录平台导入歌单为本地歌单（酷狗/酷狗概念版/网易云/QQ音乐/汽水），歌曲来源会保存，播放走来源直取或严格补播。</p>
           <label className="hint">导入到：
             <Dropdown value={importTarget} ariaLabel="导入到"
               options={[
@@ -2958,7 +2958,7 @@ export function LocalPlaylistsView({ go }: { go: (v: View) => void }) {
               ]}
               onChange={setImportTarget} />
           </label>
-          {[{ platform: 'kugou', name: '酷狗' }, ...PLATFORM_PLAYLIST_SECTIONS].map((sec) => (
+          {[{ platform: 'kugou', name: '酷狗' }, { platform: 'kugou-lite', name: '酷狗概念版' }, ...PLATFORM_PLAYLIST_SECTIONS].map((sec) => (
             <div key={sec.platform}>
               <h2>{sec.name}歌单</h2>
               {importErrors[sec.platform] && <p className="error">{importErrors[sec.platform]}</p>}

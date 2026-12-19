@@ -1113,6 +1113,129 @@ a { color: #8ab4ff; }
 .app[data-theme="sakura-light"] .modal.login131 { background:#fff8fb; color:#4a2b3a; }
 .app[data-theme="sakura-light"] .login131-side { background:linear-gradient(160deg,#ffd3e2,#ff9ec0); color:#6b2d47; }
 .app[data-theme="green-gold"] .login131-side { background:linear-gradient(160deg,#1f6b52,#8a6d1f); }
+/* 登录页精致化（captain 批准预览原样移植）：去白框，选中=
+   主题色14%淡底+左侧3px指示条；表面色主题派生近黑带主题
+    tint+顶部极淡径向光；圆形头像首字占位；按钮主/次/危险
+   三级；细滚动条 hover 显形。随主题变换，品牌色只在小图标，
+   字无阴影。11 平台与全部登录方式保留。 */
+.modal.login2 { display:flex; padding:0; width:820px; max-width:96vw;
+  height:min(580px, calc(100vh - 32px)); max-height:calc(100vh - 32px);
+  overflow:hidden; border-radius:20px; text-shadow:none;
+  border:1px solid rgba(255,255,255,.09);
+  background:
+    radial-gradient(120% 90% at 80% -10%, color-mix(in srgb, var(--btn-bg,#7d8fd0) 10%, transparent), transparent 55%),
+    color-mix(in srgb, var(--btn-bg,#7d8fd0) 7%, var(--ai-panel, #16141b));
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.06), 0 24px 64px rgba(0,0,0,.45), 0 4px 16px rgba(0,0,0,.3);
+  backdrop-filter:blur(18px); }
+.login2-side { flex:0 0 248px; padding:24px 14px 14px; display:flex; flex-direction:column;
+  border-right:1px solid rgba(255,255,255,.08); overflow-y:auto; scrollbar-width:thin;
+  scrollbar-color:transparent transparent; }
+.login2-side:hover { scrollbar-color:rgba(255,255,255,.18) transparent; }
+.login2-side::-webkit-scrollbar, .login2-main::-webkit-scrollbar { width:6px; }
+.login2-side::-webkit-scrollbar-thumb, .login2-main::-webkit-scrollbar-thumb {
+  border-radius:999px; background:transparent; }
+.login2-side:hover::-webkit-scrollbar-thumb, .login2-main:hover::-webkit-scrollbar-thumb {
+  background:rgba(255,255,255,.16); }
+.login2-side h2 { margin:0 10px 16px; font-size:17px; font-weight:650; }
+.login2-list { display:flex; flex-direction:column; gap:2px; }
+.login2-item { display:flex; align-items:center; gap:12px; width:100%; text-align:left;
+  border:none; background:transparent; color:inherit; padding:8px 12px; border-radius:12px;
+  cursor:pointer; position:relative; transition:background .15s ease; }
+.login2-item:hover { background:rgba(255,255,255,.045); }
+.login2-item.active { background:color-mix(in srgb, var(--btn-bg,#7d8fd0) 15%, transparent); }
+.login2-item.active::before { content:''; position:absolute; left:0; top:50%;
+  transform:translateY(-50%); width:3px; height:20px; border-radius:2px;
+  background:var(--btn-bg,#7d8fd0); }
+.login2-icon { flex:0 0 34px; width:34px; height:34px; border-radius:10px;
+  display:flex; align-items:center; justify-content:center; font-size:14px; font-weight:700; }
+.login2-icon.sm { flex-basis:24px; width:24px; height:24px; border-radius:7px; font-size:11px; }
+.login2-item-text { flex:1; min-width:0; display:flex; flex-direction:column; gap:1px; }
+.login2-item-name { font-size:14.5px; font-weight:550; }
+.login2-item.active .login2-item-name { font-weight:650; }
+.login2-item-sub { display:flex; align-items:center; gap:6px; font-size:11.5px;
+  color:color-mix(in srgb, currentColor 52%, transparent);
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.login2-dot { flex:none; width:6px; height:6px; border-radius:50%;
+  background:var(--btn-bg,#7d8fd0); display:inline-block; }
+.login2-item-avatar { width:28px; height:28px; border-radius:50%; object-fit:cover; flex:0 0 28px; }
+.login2-item-avatar.login2-avatar-fallback { font-size:13px; }
+.login2-main { flex:1; min-width:0; padding:22px 32px 24px; position:relative;
+  overflow-y:auto; scrollbar-width:thin; scrollbar-color:transparent transparent;
+  display:flex; flex-direction:column; }
+.login2-main:hover { scrollbar-color:rgba(255,255,255,.18) transparent; }
+.login2-main-head { display:flex; align-items:center; gap:9px; font-size:13.5px;
+  color:color-mix(in srgb, currentColor 62%, transparent); margin-bottom:8px; }
+.login2-main h3 { margin:10px 0 14px; font-size:20px; font-weight:650; }
+.login2-close { position:absolute; right:14px; top:12px; opacity:.65; }
+.login2-close:hover { opacity:1; background:rgba(255,255,255,.06); }
+/* 已登录账号区（预览）：圆形头像+昵称+弱色行+状态+三级按钮 */
+.login2-account { display:flex; flex-direction:column; align-items:flex-start;
+  flex:1; padding-top:26px; }
+.login2-avatar { width:76px; height:76px; border-radius:50%; object-fit:cover;
+  border:1px solid rgba(255,255,255,.14);
+  box-shadow:0 0 0 5px color-mix(in srgb, var(--btn-bg,#7d8fd0) 12%, transparent),
+    0 10px 28px color-mix(in srgb, var(--btn-bg,#7d8fd0) 30%, transparent); }
+.login2-avatar.login2-avatar-fallback { background:var(--btn-bg,#7d8fd0);
+  color:var(--btn-fg,#fff); font-size:32px; }
+.login2-avatar-fallback { color:#fff; display:flex; align-items:center;
+  justify-content:center; font-weight:650; }
+.login2-account-name { font-size:21px; font-weight:650; margin:18px 0 5px;
+  max-width:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.login2-account-sub { font-size:13px; font-variant-numeric:tabular-nums;
+  color:color-mix(in srgb, currentColor 55%, transparent); }
+.login2-account-status { display:flex; align-items:center; gap:7px; font-size:13px;
+  margin-top:14px; color:color-mix(in srgb, currentColor 78%, transparent); }
+.login2-account-actions { display:flex; align-items:center; gap:10px; width:100%;
+  margin-top:22px; padding-top:20px; border-top:1px solid rgba(255,255,255,.09); }
+.login2-account-note { margin-top:auto; padding-top:28px; font-size:12.5px;
+  color:color-mix(in srgb, currentColor 48%, transparent); }
+/* 按钮三级：主=主题实心深字、次=描边透明、危险=红色文字靠右。
+   弹窗内按钮圆角12高40，不用全局胶囊渐变。 */
+.modal.login2 .btn { border-radius:12px; height:40px; padding:0 20px;
+  font-size:14px; box-shadow:none; }
+.modal.login2 .btn:not(.ghost):not(.danger) { background:var(--btn-bg,#7d8fd0);
+  color:var(--btn-fg,#fff); font-weight:600; box-shadow:none; }
+.modal.login2 .btn:not(.ghost):not(.danger):hover:not(:disabled) {
+  background:var(--btn-bg-hover,#6d7fc2); }
+.modal.login2 .btn.ghost { background:transparent; color:inherit;
+  border:1px solid rgba(255,255,255,.16); }
+.modal.login2 .btn.ghost:hover:not(:disabled) { background:rgba(255,255,255,.05); }
+.modal.login2 .btn.sm { height:34px; padding:0 14px; font-size:13px; }
+.login2-btn-danger { margin-left:auto; background:none; border:none; cursor:pointer;
+  color:#ff6b7a; font-size:14px; font-weight:500; padding:0 12px; height:40px;
+  border-radius:12px; }
+.login2-btn-danger:hover { background:rgba(255,107,122,.1); }
+.modal.login2 .login131-pills { margin:0 0 14px; max-width:430px;
+  background:rgba(255,255,255,.05); border:1px solid rgba(255,255,255,.07); }
+.modal.login2 .login131-pills button.active { background:color-mix(in srgb, var(--btn-bg,#7d8fd0) 22%, transparent);
+  color:inherit; font-weight:650; }
+.modal.login2 .qr-box { align-items:flex-start; }
+.modal.login2 .qr-box img { border-radius:14px; }
+.modal.login2 .cookie-box input, .modal.login2 .cookie-box textarea {
+  background:rgba(0,0,0,.28); border:1px solid rgba(255,255,255,.12);
+  border-radius:10px; color:inherit; }
+.modal.login2 .cookie-box input:focus, .modal.login2 .cookie-box textarea:focus {
+  outline:none; border-color:color-mix(in srgb, var(--btn-bg,#7d8fd0) 65%, transparent); }
+.login2-yt-code { font-size:30px; font-weight:800; letter-spacing:4px; margin:4px 0;
+  color:var(--btn-bg,#7d8fd0); }
+.login2-yt-list { text-align:left; max-height:180px; overflow-y:auto; margin:14px 0 0;
+  padding-left:18px; line-height:1.9; font-size:13.5px; }
+.login2-copy-link { display:flex; gap:8px; align-items:center; margin-top:8px; }
+.login2-copy-link input { flex:1; min-width:0; }
+.app[data-theme="sakura-light"] .modal.login2 { color:#4a2b3a;
+  background:radial-gradient(120% 90% at 80% -10%, rgba(242,169,196,.28), transparent 55%), #fff8fb;
+  border-color:rgba(180,110,140,.25); }
+.app[data-theme="sakura-light"] .login2-side,
+.app[data-theme="sakura-light"] .login2-account-actions { border-color:rgba(180,110,140,.2); }
+.app[data-theme="sakura-light"] .modal.login2 .btn.ghost { border-color:rgba(180,110,140,.4); }
+.app[data-theme="sakura-light"] .modal.login2 .cookie-box input,
+.app[data-theme="sakura-light"] .modal.login2 .cookie-box textarea {
+  background:rgba(255,255,255,.7); border-color:rgba(180,110,140,.35); }
+@media (max-width: 720px) {
+  .login2-side { flex-basis:200px; padding:20px 10px 12px; }
+  .login2-main { padding:20px 20px; }
+}
+
 .app[data-theme="mono"] .login131-side { background:linear-gradient(160deg,#333,#111); }
 
 /* 全屏歌词字体（设置可选系统/自定义导入，与桌面分开）：

@@ -9,7 +9,10 @@ use std::{
     path::PathBuf,
     process::{Child, Command, Stdio},
     str::FromStr,
-    sync::Mutex,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
     time::{Duration, Instant},
 };
 
@@ -1350,19 +1353,198 @@ fn start_minimized() -> bool {
         || has_cli_flag(std::env::args().skip(1), START_MINIMIZED_ARG)
 }
 
-fn toggle_main_window(app: &tauri::AppHandle) {
+/// 主窗首次显示是否已执行（captain 实报快捷方式打开闪一下
+/// 消失又出现）：主窗配置 visible=false 隐藏建窗，前端首帧
+/// 就绪发 main_window_ready 才显示，透明窗不再先露空白再
+/// 冒内容；前端异常没发信号时 setup 的兜底线程到时显示，
+/// 不让窗口永远不出来。部署最小化启动不等前端，setup 里
+/// 直接 show+minimize 进任务栏。
+static MAIN_SHOWN: AtomicBool = AtomicBool::new(false);
+
+fn show_main_window_initial(app: &tauri::AppHandle) {
+    if MAIN_SHOWN.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    mark_main_intentional_hide(false);
     if let Some(window) = app.get_webview_window("main") {
-        // 最小化启动/手动最小化后 is_visible 仍为真，托盘左键
-        // 应恢复窗口而不是把它藏进托盘。
-        if window.is_minimized().unwrap_or(false) {
-            let _ = window.unminimize();
+        if start_minimized() {
             let _ = window.show();
-            let _ = window.set_focus();
-        } else if window.is_visible().unwrap_or(false) {
-            let _ = window.hide();
+            let _ = window.minimize();
         } else {
             let _ = window.show();
             let _ = window.set_focus();
+        }
+    }
+}
+
+/// 前端首帧就绪信号（main.tsx 双 rAF 后发）：这时显示主窗，
+/// 内容已画好，不闪空白。重复调用无害（MAIN_SHOWN 挡住）。
+#[tauri::command]
+fn main_window_ready(app: tauri::AppHandle) {
+    show_main_window_initial(&app);
+}
+
+/// 顶栏三按钮直达命令（captain 2026-12-20 录屏+knight 日志
+/// 12:33 实证）：有托盘图标、窗口藏进托盘再恢复后，前端
+/// w.toggleMaximize()/w.close() 走 tao 状态机与真实窗口状态
+/// 脱节——点最大化落成最小化+隐藏（日志 SIZE minimized+
+/// SHOW0、无 SIZE maximized），点 X 六次 close 请求 hide()
+/// 都没生效（intentional_hide 连记六次、SHOW0 五秒后才来）。
+/// 三按钮改走 Rust 直达 Win32 ShowWindow（thumbbar direct），
+/// 状态以 HWND 本身为准；非 Windows 回退 tao 方法。
+#[tauri::command]
+fn main_window_action(app: tauri::AppHandle, action: String) {
+    #[cfg(windows)]
+    {
+        thumbbar::log(&format!("titlebar action={action}"));
+        match action.as_str() {
+            "minimize" => thumbbar::minimize_main_direct(),
+            "toggle-maximize" => {
+                mark_main_intentional_hide(false);
+                thumbbar::toggle_maximize_main_direct();
+            }
+            "close" => {
+                mark_main_intentional_hide(true);
+                thumbbar::hide_main_direct();
+            }
+            _ => {}
+        }
+        let _ = app;
+    }
+    #[cfg(not(windows))]
+    if let Some(window) = app.get_webview_window("main") {
+        match action.as_str() {
+            "minimize" => { let _ = window.minimize(); }
+            "toggle-maximize" => {
+                if window.is_maximized().unwrap_or(false) { let _ = window.unmaximize(); }
+                else { let _ = window.maximize(); }
+            }
+            "close" => { let _ = window.hide(); }
+            _ => {}
+        }
+    }
+}
+
+/// 单实例判定：已有实例在跑且本次不是部署最小化启动，
+/// 本进程就退出并通知旧实例显示窗口。部署最小化启动放行
+/// （部署流程先停旧进程再拉新进程，万一旧的还没退干净，
+/// 新进程也不能被单实例挡掉导致部署后没窗口）。
+fn should_exit_for_existing_instance(exists: bool, start_minimized: bool) -> bool {
+    exists && !start_minimized
+}
+
+/// 主窗非主动隐藏强制恢复判定（captain 2026-12-20 四症状：
+/// 快捷方式出来又最小化再浮现、最大化关闭消失、最小化变成
+/// 关闭、X 连点两次）：knight 日志实证无框透明窗最大化时先
+/// WM_SHOWWINDOW 隐藏再 zoomed、最小化后也出现隐藏，任务栏
+/// 按钮随之销毁，看着像关闭。主动隐藏只有两处（关窗隐藏到
+/// 托盘、托盘左键隐藏，调用前打标记）；其余任何隐藏都是
+/// 过渡期误藏，强制恢复显示。首次显示前（隐藏建窗等首帧）
+/// 不干预，免得空白窗提前露脸。
+fn should_force_show_main_window(
+    intentional_hide: bool,
+    seen_visible: bool,
+    visible: bool,
+) -> bool {
+    seen_visible && !intentional_hide && !visible
+}
+
+/// 藏托盘恢复闪一下判定（captain 2026-12-20 录屏+knight
+/// 12:48:20 日志）：从 SW_HIDE 恢复后 1.2 秒守卫期内冒出
+/// SIZE_MINIMIZED，且真最小化路径（顶栏按钮/SC_MINIMIZE）
+/// 已先清守卫——守卫还在就说明这次最小化无来由，取消拉回。
+fn should_cancel_spurious_minimize(now_ms: u64, guard_until_ms: u64) -> bool {
+    guard_until_ms != 0 && now_ms <= guard_until_ms
+}
+
+/// 标记主窗下一次隐藏是主动的（关窗到托盘/托盘左键），
+/// thumbbar 子类化的强制恢复不拦它；显示时清标记。
+#[cfg(windows)]
+fn mark_main_intentional_hide(intentional: bool) {
+    thumbbar::set_intentional_hide(intentional);
+}
+
+#[cfg(not(windows))]
+fn mark_main_intentional_hide(_intentional: bool) {}
+
+/// 单实例（captain 实报快捷方式打开闪、点任务栏不隐藏）：
+/// 之前无单实例，关窗隐藏到托盘后点快捷方式会再起一个
+/// 进程：两个窗口/两个任务栏按钮分组，点任务栏出预览
+/// 选择而不是最小化，新窗出现又被旧窗盖住像闪一下消失。
+/// 命名互斥体判重，重复启动广播 LyrovaShowMainWindow 让
+/// 旧实例自己 unminimize+show+focus（thumbbar 子类化处理），
+/// 本进程直接退出。互斥体句柄故意不关，进程活多久占多久。
+#[cfg(windows)]
+fn claim_single_instance() -> bool {
+    use windows::core::PCWSTR;
+    use windows::Win32::{
+        Foundation::{ERROR_ALREADY_EXISTS, GetLastError, LPARAM, WPARAM},
+        System::Threading::CreateMutexW,
+        UI::WindowsAndMessaging::{HWND_BROADCAST, PostMessageW, RegisterWindowMessageW},
+    };
+    let name: Vec<u16> = "Local\\LyrovaSingleInstance\0".encode_utf16().collect();
+    let exists = unsafe {
+        match CreateMutexW(None, false, PCWSTR(name.as_ptr())) {
+            Ok(_handle) => GetLastError() == ERROR_ALREADY_EXISTS,
+            Err(_) => false, // 互斥体建不出来不挡启动，退回旧行为
+        }
+    };
+    deelevate_log(&format!(
+        "single-instance check exists={exists} start_minimized={}",
+        start_minimized()
+    ));
+    if !should_exit_for_existing_instance(exists, start_minimized()) {
+        return true;
+    }
+    unsafe {
+        let msg_name: Vec<u16> = "LyrovaShowMainWindow\0".encode_utf16().collect();
+        let msg = RegisterWindowMessageW(PCWSTR(msg_name.as_ptr()));
+        if msg != 0 {
+            let _ = PostMessageW(Some(HWND_BROADCAST), msg, WPARAM(0), LPARAM(0));
+        }
+    }
+    false
+}
+
+fn toggle_main_window(app: &tauri::AppHandle) {
+    // 托盘溢出面板里点图标可能连发两次左键 Up（captain
+    // 录屏窗口闪现又消失再出现）：400ms 内重复切换只认
+    // 第一次，免得 show 后立刻又 hide。每次都落日志对齐。
+    static LAST_TRAY_TOGGLE: Mutex<Option<Instant>> = Mutex::new(None);
+    {
+        let mut last = LAST_TRAY_TOGGLE.lock().unwrap();
+        if last.map(|t| t.elapsed() < Duration::from_millis(400)).unwrap_or(false) {
+            #[cfg(windows)]
+            thumbbar::log("tray toggle debounced");
+            return;
+        }
+        *last = Some(Instant::now());
+    }
+    #[cfg(windows)]
+    {
+        // 以 HWND 真实状态判（tao is_visible/is_minimized 在
+        // 藏进托盘再恢复后会脱节，见 main_window_action 注）。
+        let (iconic, hidden) = thumbbar::main_is_iconic_or_hidden();
+        thumbbar::log(&format!("tray toggle iconic={iconic} hidden={hidden}"));
+        if iconic || hidden {
+            mark_main_intentional_hide(false);
+            thumbbar::show_main_direct();
+        } else {
+            mark_main_intentional_hide(true);
+            thumbbar::hide_main_direct();
+        }
+        let _ = app;
+    }
+    #[cfg(not(windows))]
+    if let Some(window) = app.get_webview_window("main") {
+        if window.is_minimized().unwrap_or(false) || !window.is_visible().unwrap_or(false) {
+            mark_main_intentional_hide(false);
+            let _ = window.unminimize();
+            let _ = window.show();
+            let _ = window.set_focus();
+        } else {
+            mark_main_intentional_hide(true);
+            let _ = window.hide();
         }
     }
 }
@@ -1391,8 +1573,11 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "show" => {
+                mark_main_intentional_hide(false);
+                #[cfg(windows)]
+                thumbbar::show_main_direct();
+                #[cfg(not(windows))]
                 if let Some(window) = app.get_webview_window("main") {
-                    // 最小化状态下 show() 不一定恢复，先 unminimize。
                     let _ = window.unminimize();
                     let _ = window.show();
                     let _ = window.set_focus();
@@ -2688,6 +2873,12 @@ fn main() {
     if deelevate_if_elevated() {
         return;
     }
+    // 单实例在自降权之后判：管理员父进程先降权重开退出，
+    // 普通权限子进程才占互斥体，不会父子互判重复。
+    #[cfg(windows)]
+    if !claim_single_instance() {
+        return;
+    }
     // Windows：窗口隐藏到托盘后，WebView2 可能把页面当后台标签
     // 节流甚至暂停媒体（Chromium 的省电策略）。关掉这三个节流开关，
     // 让隐藏时音频继续播。用户自己设过这个环境变量就不覆盖。
@@ -2759,9 +2950,17 @@ fn main() {
             // 任务栏有按钮，他自己点开；sidecar/托盘/快捷键照常起，
             // 桌面歌词开关恢复不受影响（歌词窗本就在桌面上）。
             if start_minimized() {
-                if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.minimize();
-                }
+                // 隐藏建窗后 show+minimize 同步执行，窗口不
+                // 先露脸再消失，直接进任务栏。
+                show_main_window_initial(app.handle());
+            } else {
+                // 正常启动等前端首帧 main_window_ready 显示；
+                // 兜底线程防前端异常时窗口永远不出来。
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_secs(4));
+                    show_main_window_initial(&handle);
+                });
             }
             spawn_sidecar(app)?;
             let (bindings, shortcuts_enabled) = load_bindings(app.handle());
@@ -2791,8 +2990,15 @@ fn main() {
             // 只拦主窗口，桌面歌词窗的关闭单独处理（见下）。
             if window.label() == "main" {
                 if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                    let _ = window.hide();
+                    // 先 prevent 再直达 SW_HIDE：tao hide() 在藏进
+                    // 托盘恢复后多次没生效（12:33 日志六次 close
+                    // 请求、SHOW0 五秒后才来），直达不经 tao 状态。
                     api.prevent_close();
+                    mark_main_intentional_hide(true);
+                    #[cfg(windows)]
+                    thumbbar::hide_main_direct();
+                    #[cfg(not(windows))]
+                    let _ = window.hide();
                 }
             }
             if window.label() == DESKTOP_LYRIC_LABEL {
@@ -2906,6 +3112,8 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            main_window_ready,
+            main_window_action,
             get_sidecar_port,
             set_main_decorations,
             set_desktop_lyric,
@@ -3309,5 +3517,37 @@ mod tests {
         assert!(!parse_start_minimized(Some("0")));
         assert!(!parse_start_minimized(Some("false")));
         assert!(!parse_start_minimized(Some("yes")));
+    }
+
+    #[test]
+    fn single_instance_decision() {
+        // 已有实例+普通启动：新进程退出并通知旧实例显示；
+        // 部署最小化启动放行；无实例照常启动。
+        assert!(should_exit_for_existing_instance(true, false));
+        assert!(!should_exit_for_existing_instance(true, true));
+        assert!(!should_exit_for_existing_instance(false, false));
+        assert!(!should_exit_for_existing_instance(false, true));
+    }
+
+    #[test]
+    fn force_show_main_window_decision() {
+        // 过渡期误藏（已显示过、非主动、不可见）：强制恢复。
+        assert!(should_force_show_main_window(false, true, false));
+        // 主动隐藏到托盘：不拉回。
+        assert!(!should_force_show_main_window(true, true, false));
+        // 隐藏建窗等首帧：不提前露脸。
+        assert!(!should_force_show_main_window(false, false, false));
+        // 本来可见：不动。
+        assert!(!should_force_show_main_window(false, true, true));
+    }
+
+    #[test]
+    fn cancel_spurious_minimize_decision() {
+        // 藏托盘恢复守卫期内无来由最小化：取消拉回。
+        assert!(should_cancel_spurious_minimize(1000, 2200));
+        // 守卫已清（真最小化先清）：不取消。
+        assert!(!should_cancel_spurious_minimize(1000, 0));
+        // 守卫过期后正常最小化：不取消。
+        assert!(!should_cancel_spurious_minimize(3000, 2200));
     }
 }

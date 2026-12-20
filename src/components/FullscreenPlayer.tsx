@@ -553,6 +553,23 @@ export default function FullscreenPlayer() {
     ? list.map((id) => FS_DECORS.find((d) => d.id === id)?.label ?? id).join('、')
     : '素心';
   const palette = usePalette(layout);
+  // 版式切换交叉淡化（captain 批准预览，约 360ms）：旧版式
+  // 背景层淡出、新版式 body 淡入。旧 body 不双挂载，避免
+  // 歌词行 ref/滚动被旧树抢走；减少动画时不淡化直接切。
+  const [leavingBg, setLeavingBg] = useState<string | null>(null);
+  const prevLayoutRef = useRef(layout);
+  const prevBgRef = useRef('');
+  const leavingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    if (prevLayoutRef.current !== layout) {
+      if (!p.reduceMotion && prevBgRef.current) {
+        setLeavingBg(prevBgRef.current);
+        if (leavingTimerRef.current) clearTimeout(leavingTimerRef.current);
+        leavingTimerRef.current = setTimeout(() => setLeavingBg(null), 380);
+      }
+      prevLayoutRef.current = layout;
+    }
+  }, [layout, p.reduceMotion]);
   const [colors, setColors] = useState<CoverColors>({ primary: 'rgb(38,42,58)', dark: 'rgb(16,18,28)', light: 'rgb(120,124,150)' });
   const [qualities, setQualities] = useState<QualityOption[]>([]);
   const [allQualities, setAllQualities] = useState<QualityOption[]>([]);
@@ -567,6 +584,17 @@ export default function FullscreenPlayer() {
   // 才隐藏顶栏/封面列/底栏/律动开关，只剩歌词；隐藏后右下
   // 留「显示组件」小入口恢复。静止/移动鼠标都不自动淡出。
   const [chromeHidden, setChromeHidden] = useState(false);
+  // 无边框铺满全屏切换时内容同步淡入（扩屏 360ms 同步），
+  // 减少动画时不淡。首挂不触发，只响应 windowFullscreen 变化。
+  const [winFsFading, setWinFsFading] = useState(false);
+  const winFsFirstRef = useRef(true);
+  useEffect(() => {
+    if (winFsFirstRef.current) { winFsFirstRef.current = false; return; }
+    if (p.reduceMotion) return;
+    setWinFsFading(true);
+    const t = setTimeout(() => setWinFsFading(false), 380);
+    return () => clearTimeout(t);
+  }, [p.windowFullscreen, p.reduceMotion]);
   // 装饰/位置菜单（顶栏入口，互斥）。
   const [decorOpen, setDecorOpen] = useState(false);
   const [bgOpen, setBgOpen] = useState(false);
@@ -1728,6 +1756,11 @@ export default function FullscreenPlayer() {
       : `linear-gradient(160deg, ${colors.primary} 0%, ${colors.dark} 78%)`,
     opacity: p.fullscreenOpacity / 100,
   } as CSSProperties;
+  // 只在版式未变的渲染里更新旧背景快照，切换那一帧保留
+  // 旧版式背景给交叉淡化淡出（effect 在渲染后才跑）。
+  if (layout === prevLayoutRef.current && typeof bgLayerStyle.background === 'string') {
+    prevBgRef.current = bgLayerStyle.background;
+  }
   const bgStyle = {
     // 版式主题色：功能按键高亮/激活色跟随 captain 改色
     // （fsThemeAccent：高亮优先、正文次之、默认樱粉）。
@@ -2378,7 +2411,7 @@ export default function FullscreenPlayer() {
           </span></>) },
     { id: 'window', label: '窗口', node: (<><button
             className={`icon-btn light sm ${p.windowFullscreen ? 'active' : ''}`}
-            title={p.windowFullscreen ? '窗口：真全屏中（点击回窗口模式）' : '窗口：窗口模式（点击真全屏铺满屏幕）'}
+            title={p.windowFullscreen ? '窗口：全屏铺满中（点击回窗口模式）' : '窗口：窗口模式（点击全屏铺满屏幕）'}
             onClick={() => p.toggleWindowFullscreen()}
           >
             窗口
@@ -2545,7 +2578,7 @@ export default function FullscreenPlayer() {
   return (
     <div
       ref={fsRootRef}
-      className={`fullscreen fs-layout-${layout}${chromeHidden ? ' chrome-hidden' : ''}${cursorHidden ? ' fs-cursor-hidden' : ''}${p.duetMode ? ' fs-duet' : ''}${p.reduceMotion ? ' fs-reduce-motion' : ''}`}
+      className={`fullscreen fs-layout-${layout}${chromeHidden ? ' chrome-hidden' : ''}${cursorHidden ? ' fs-cursor-hidden' : ''}${p.duetMode ? ' fs-duet' : ''}${p.reduceMotion ? ' fs-reduce-motion' : ''}${winFsFading ? ' fs-window-fading' : ''}`}
       style={bgStyle}
       onMouseMove={() => { wakeCursor(); if (chromeHidden) wakeRestore(); }}
     >
@@ -2559,6 +2592,7 @@ export default function FullscreenPlayer() {
           )}
         {(customBg || !plainBg) && <div className={`fs-bg-shade${customBg ? ' fs-custom-shade' : ''}`} aria-hidden="true" />}
       </div>
+      {leavingBg && <div className="fs-layout-leaving" style={{ background: leavingBg }} aria-hidden="true" />}
       {layout === 'ambience' && <MistFlowerCanvas customBg={customBg} reduceMotion={p.reduceMotion} />}
       {layout === 'petals' && !p.reduceMotion && <Petals playing={p.playing} />}
       {!p.reduceMotion && (
@@ -2631,7 +2665,7 @@ export default function FullscreenPlayer() {
           <strong>{song.name}</strong><span>{song.artist}</span>
         </div>
       )}
-      {body}
+      <div key={layout} className="fs-layout-enter">{body}</div>
       {/* 睡前渐暗遮罩：z-index 3 盖住装饰层（z 1）与歌词层
           （z 2），装饰随歌词一起渐暗；顶栏/底栏/菜单在
           遮罩之上仍可操作。层序断言在 test-sleep-timer。 */}

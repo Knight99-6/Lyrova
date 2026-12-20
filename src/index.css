@@ -2294,3 +2294,38 @@ a { color: #8ab4ff; }
 @media (prefers-reduced-motion: reduce) {
   .fs-trio-line-in { animation: none; }
 }
+
+/* 平滑切换（captain 批准预览）：页面淡入上移 260ms、
+   全屏版式交叉淡化 360ms，克制不闪；减少动画时全停。 */
+@keyframes page-transition-in {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.page-transition { animation: page-transition-in .26s ease both; }
+@keyframes fs-layout-enter-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.fs-layout-enter {
+  flex: 1; display: flex; flex-direction: column;
+  min-height: 0; position: relative; z-index: 2;
+  animation: fs-layout-enter-in .36s ease both;
+}
+@keyframes fs-layout-leaving-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+.fs-layout-leaving {
+  position: absolute; inset: 0; z-index: 1;
+  pointer-events: none;
+  animation: fs-layout-leaving-out .36s ease both;
+}
+/* 无边框铺满全屏切换：内容与扩屏同步 360ms 淡入 */
+@keyframes fs-window-fading-in {
+  from { opacity: .35; }
+  to { opacity: 1; }
+}
+.fullscreen.fs-window-fading { animation: fs-window-fading-in .36s ease both; }
+@media (prefers-reduced-motion: reduce) {
+  .page-transition, .fs-layout-enter, .fs-layout-leaving, .fullscreen.fs-window-fading { animation: none; }
+}

@@ -33,7 +33,7 @@ check(rs.includes('CoInitializeEx'), '重试/命令线程补 COM 初始化');
 check(rs.includes('OLD_PROC.load(Ordering::Relaxed) != 0'), '重复 install 不重复子类化');
 check(rs.includes('ChangeWindowMessageFilterEx'), 'UIPI 放行 Explorer 消息（管理员权限进程）');
 check(rs.includes('MSGFLT_ALLOW'), '消息过滤 MSGFLT_ALLOW');
-check(rs.includes('[msg, WM_COMMAND]'), 'TaskbarButtonCreated 与 WM_COMMAND 都放行');
+check(rs.includes('[msg, WM_COMMAND, show_msg]'), 'TaskbarButtonCreated/WM_COMMAND/单实例显示消息都放行');
 check(rs.includes('fn add_attempt()'), 'add_attempt 真调 AddButtons');
 check(rs.includes('apply_quiet(false, ADDED.load'), '先 Add、不是先 Update 探活');
 check(!rs.includes('awaiting verify') && !rs.includes('verified (UpdateButtons ok)'),
@@ -43,5 +43,7 @@ check((rs.match(/add_attempt\(\)/g) || []).length >= 4,
 check(rs.includes('THBN_CLICKED'), '点击走 WM_COMMAND+THBN_CLICKED');
 check(rs.includes('emit_player_control'), '点击复用 player-control 通道');
 
+check(rs.includes('force SW_SHOW'), '最大化后隐藏强制恢复显示（录屏实证）');
+check(rs.includes('IsWindowVisible'), '恢复显示前判可见性');
 if (failures) { console.error(`${failures} 项失败`); process.exit(1); }
 console.log('thumbbar OK');

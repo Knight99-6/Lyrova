@@ -15,7 +15,7 @@ import { ViewScrollMemory, viewScrollKey } from './lib/viewScroll';
 import { formatResumeTime } from './lib/batch3';
 import { checkForUpdate, shouldAutoCheck } from './lib/updateCheck';
 import type { UpdateInfo } from './lib/updateCheck';
-import type { CSSProperties } from 'react';
+import type { CSSProperties, MouseEvent as ReactMouseEvent } from 'react';
 
 // 自绘顶栏融入主题（captain 定 240）：主窗无框，侧栏渐变
 // 上延盖住左上角、品牌名只留侧栏顶部一处；顶栏只剩主区域
@@ -42,12 +42,38 @@ function TitleBar() {
       await fn(getCurrentWindow());
     } catch { /* 非 Tauri 环境忽略 */ }
   };
+  // 三按钮按下即生效（captain 实报 X 要连点两次才关闭）：
+  // 窗口未激活时首击只激活、click 被吞，改 mousedown 触发；
+  // 键盘 Enter/Space 不发 mousedown，click 时 detail=0 兜底，
+  // 鼠标 click 的 detail>=1 不重复触发。按钮双击不冒泡到
+  // 顶栏，免得连点 X/最小化顺带触发双击最大化把窗口状态
+  // 搅乱；顶栏双击最大化只认直接点中顶栏本身。
+  // 三按钮走 Rust 直达命令（captain 录屏+日志实证：有托盘
+  // 图标、藏进托盘恢复后 w.toggleMaximize/w.close 状态脱节，
+  // 最大化落成最小化、X 连点多次才关），不经前端窗口 API。
+  const press = (action: string) => {
+    const run = async () => {
+      try {
+        const { invoke } = await import('@tauri-apps/api/core');
+        await invoke('main_window_action', { action });
+      } catch { /* 非 Tauri 环境忽略 */ }
+    };
+    return {
+      onMouseDown: (e: ReactMouseEvent) => { e.preventDefault(); e.stopPropagation(); void run(); },
+      onClick: (e: ReactMouseEvent) => { if (e.detail === 0) void run(); },
+      onDoubleClick: (e: ReactMouseEvent) => e.stopPropagation(),
+    };
+  };
   return (
-    <header className="titlebar" data-tauri-drag-region onDoubleClick={act((w) => w.toggleMaximize())}>
+    <header
+      className="titlebar"
+      data-tauri-drag-region
+      onDoubleClick={(e) => { if (e.target === e.currentTarget) void act((w) => w.toggleMaximize())(); }}
+    >
       <div className="titlebar-btns">
-        <button title="最小化" aria-label="最小化" onClick={act((w) => w.minimize())}>─</button>
-        <button title={maximized ? '还原' : '最大化'} aria-label={maximized ? '还原' : '最大化'} onClick={act((w) => w.toggleMaximize())}>{maximized ? '❐' : '□'}</button>
-        <button className="titlebar-close" title="关闭（隐藏到托盘）" aria-label="关闭" onClick={act((w) => w.close())}>✕</button>
+        <button title="最小化" aria-label="最小化" {...press('minimize')}>─</button>
+        <button title={maximized ? '还原' : '最大化'} aria-label={maximized ? '还原' : '最大化'} {...press('toggle-maximize')}>{maximized ? '❐' : '□'}</button>
+        <button className="titlebar-close" title="关闭（隐藏到托盘）" aria-label="关闭" {...press('close')}>✕</button>
       </div>
     </header>
   );
@@ -307,30 +333,37 @@ function Layout() {
             <button className="resume-close" aria-label="不用了" title="不用了" onClick={dismissResumeHint}>×</button>
           </div>
         )}
-        {view.name === 'home' && <HomeView go={go} />}
+        {/* 页面切换平滑（captain 批准预览）：淡入+上移 10px 约 260ms。
+            搜索/FM 常驻保状态，只靠 display 切换重触发动画、不重挂；
+            其余页面按 viewKey 重挂包装层触发同一动画。 */}
         {(view.name === 'search' || searchVisited) && (
-          <div style={{ display: view.name === 'search' ? 'block' : 'none' }}>
+          <div className="page-transition" style={{ display: view.name === 'search' ? 'block' : 'none' }}>
             <SearchView go={go} />
           </div>
         )}
-        {(view.name === 'playlist' || view.name === 'album' || view.name === 'toplist') && (
-          <ListView view={view} go={go} onBack={back} />
-        )}
-        {view.name === 'artist' && <ArtistView view={view} go={go} onBack={back} />}
-        {view.name === 'my' && <MyView go={go} onLogin={() => setLoginOpen(true)} refreshKey={authTick} />}
-        {view.name === 'favorites' && <FavoritesView go={go} />}
-        {view.name === 'history' && <HistoryView go={go} />}
-        {view.name === 'timeline' && <TimelineView go={go} />}
-        {view.name === 'weekly' && <WeeklyView go={go} />}
-        {view.name === 'cached' && <CachedView go={go} />}
-        {view.name === 'localPlaylists' && <LocalPlaylistsView go={go} />}
-        {view.name === 'localMusic' && <LocalMusicView />}
-        {view.name === 'daily' && <DailyView go={go} />}
-        <div style={{ display: view.name === 'fm' ? 'block' : 'none' }}>
+        <div className="page-transition" style={{ display: view.name === 'fm' ? 'block' : 'none' }}>
           <FmView go={go} active={view.name === 'fm'} />
         </div>
-        {view.name === 'similar' && <SimilarView view={view} go={go} onBack={back} />}
-        {view.name === 'settings' && <SettingsView />}
+        {view.name !== 'search' && view.name !== 'fm' && (
+          <div key={viewKey} className="page-transition">
+            {view.name === 'home' && <HomeView go={go} />}
+            {(view.name === 'playlist' || view.name === 'album' || view.name === 'toplist') && (
+              <ListView view={view} go={go} onBack={back} />
+            )}
+            {view.name === 'artist' && <ArtistView view={view} go={go} onBack={back} />}
+            {view.name === 'my' && <MyView go={go} onLogin={() => setLoginOpen(true)} refreshKey={authTick} />}
+            {view.name === 'favorites' && <FavoritesView go={go} />}
+            {view.name === 'history' && <HistoryView go={go} />}
+            {view.name === 'timeline' && <TimelineView go={go} />}
+            {view.name === 'weekly' && <WeeklyView go={go} />}
+            {view.name === 'cached' && <CachedView go={go} />}
+            {view.name === 'localPlaylists' && <LocalPlaylistsView go={go} />}
+            {view.name === 'localMusic' && <LocalMusicView />}
+            {view.name === 'daily' && <DailyView go={go} />}
+            {view.name === 'similar' && <SimilarView view={view} go={go} onBack={back} />}
+            {view.name === 'settings' && <SettingsView />}
+          </div>
+        )}
       </main>
       <PlayerBar
         onArtist={(song) => go({ name: 'artist', id: song.extra?.artist_id || '', title: song.artist })}

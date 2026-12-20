@@ -51,6 +51,8 @@ import { normalizeAccentColor, normalizeAppBgShade, normalizeAppTheme, APP_BG_SH
 import { FS_BUILTIN_PRESETS, fsPresetFromCurrent, normalizeFsPresets, serializeFsPresets } from './fsPresets';
 import type { FsPreset } from './fsPresets';
 import type { AppTheme } from './appTheme';
+import { FS_WINDOW_ANIM_MS, fsLerpRect } from './windowFullscreen';
+import type { WinRect } from './windowFullscreen';
 
 export type RepeatMode = 'off' | 'all' | 'one';
 
@@ -418,6 +420,12 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   // 窗口真全屏：进歌词页不自动全屏（captain：强制全屏不好），
   // 点顶栏「窗口」才切，收起/Esc 退出歌词页时一并恢复窗口。
   const [windowFullscreen, setWindowFullscreenState] = useState(false);
+  // 无边框铺满式全屏：进全屏前的位置大小（退出缩回）、是否
+  // 原本最大化、动画中防连点。状态本身以 windowFullscreen 为准，
+  // 不再问系统 isFullscreen（真全屏已不用）。
+  const windowFullscreenRef = useRef(false);
+  const savedWinRectRef = useRef<{ rect: WinRect; maximized: boolean } | null>(null);
+  const winFsAnimatingRef = useRef(false);
   const [fullscreenDecor, setFullscreenDecorState] = useState<FsDecorSet>([]);
   const [fullscreenDecorDensity, setFullscreenDecorDensityState] = useState<FsDecorDensity>('normal');
   const [fullscreenWatermark, setFullscreenWatermarkState] = useState(FS_WATERMARK_DEFAULT);
@@ -1369,41 +1377,80 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     });
   }, [recordCovered]);
 
-  // 进歌词页保持窗口模式（透明透桌面仍可），不再强制真全屏；
-  // 退出歌词页时若窗口在真全屏，一并恢复原窗口。
-  // 非 Tauri 环境（浏览器调试）静默忽略。
+  // 无边框铺满式全屏（captain 批准预览）：不走真全屏
+  // setFullscreen（tao 内部 hide/show 瞬间消失、任务栏按钮
+  // 闪没，knight 日志实证）。记住位置大小，360ms 平滑扩到
+  // 当前屏整屏（置顶盖住任务栏），退出缩回原位。减少动画
+  // 开启时直接到位不动画。非 Tauri 环境静默忽略。
+  const setWindowFullscreen = useCallback(async (next: boolean) => {
+    if (winFsAnimatingRef.current || windowFullscreenRef.current === next) return;
+    winFsAnimatingRef.current = true;
+    try {
+      const { getCurrentWindow, currentMonitor, PhysicalPosition, PhysicalSize } =
+        await import('@tauri-apps/api/window');
+      const win = getCurrentWindow();
+      const pos = await win.outerPosition();
+      const size = await win.outerSize();
+      const from: WinRect = { x: pos.x, y: pos.y, width: size.width, height: size.height };
+      let to: WinRect;
+      if (next) {
+        const monitor = await currentMonitor();
+        if (!monitor) return;
+        savedWinRectRef.current = { rect: from, maximized: await win.isMaximized() };
+        if (savedWinRectRef.current.maximized) await win.unmaximize();
+        // 当前屏整屏（含任务栏区域），多屏只铺当前屏。
+        to = {
+          x: monitor.position.x, y: monitor.position.y,
+          width: monitor.size.width, height: monitor.size.height,
+        };
+        await win.setAlwaysOnTop(true).catch(() => undefined);
+      } else {
+        const saved = savedWinRectRef.current;
+        to = saved?.rect ?? from;
+        await win.setAlwaysOnTop(false).catch(() => undefined);
+      }
+      windowFullscreenRef.current = next;
+      setWindowFullscreenState(next);
+      const dur = reduceMotionRef.current ? 0 : FS_WINDOW_ANIM_MS;
+      if (dur > 0) {
+        await new Promise<void>((resolve) => {
+          const t0 = performance.now();
+          const step = (t: number) => {
+            const k = Math.min(1, (t - t0) / dur);
+            const r = fsLerpRect(from, to, k);
+            void win.setPosition(new PhysicalPosition(r.x, r.y)).catch(() => undefined);
+            void win.setSize(new PhysicalSize(r.width, r.height)).catch(() => undefined);
+            if (k < 1) requestAnimationFrame(step);
+            else resolve();
+          };
+          requestAnimationFrame(step);
+        });
+      }
+      await win.setPosition(new PhysicalPosition(to.x, to.y));
+      await win.setSize(new PhysicalSize(to.width, to.height));
+      if (!next && savedWinRectRef.current?.maximized) await win.maximize();
+      if (!next) savedWinRectRef.current = null;
+      await applyDecorations(false);
+    } catch { /* 非 Tauri 环境忽略 */ } finally {
+      winFsAnimatingRef.current = false;
+    }
+  }, [applyDecorations]);
+
+  // 进歌词页保持窗口模式（透明透桌面仍可），不强制全屏；
+  // 退出歌词页时若在铺满全屏，一并缩回原窗口。
   const setFullscreen = useCallback((v: boolean) => {
     dispatch({ type: 'SET_FULLSCREEN', fullscreen: v });
     void (async () => {
-      try {
-        const { getCurrentWindow } = await import('@tauri-apps/api/window');
-        const win = getCurrentWindow();
-        if (!v && await win.isFullscreen()) {
-          await win.setFullscreen(false);
-          setWindowFullscreenState(false);
-        } else if (v) {
-          setWindowFullscreenState(await win.isFullscreen());
-        }
-        // 主窗恒无框：进出歌词页都重申，黑标题栏不再回来。
-        await applyDecorations(false);
-      } catch { /* 非 Tauri 环境忽略 */ }
+      if (!v && windowFullscreenRef.current) await setWindowFullscreen(false);
+      // 主窗恒无框：进出歌词页都重申，黑标题栏不再回来。
+      await applyDecorations(false).catch(() => undefined);
     })();
-  }, [applyDecorations]);
+  }, [applyDecorations, setWindowFullscreen]);
 
-  // 「窗口」按钮：窗口模式 <-> 真全屏手动切换，captain 点了才全屏。
-  // 切换后重申无框：退真全屏系统恢复标题栏白条（截图实证）。
+  // 「窗口」按钮：窗口模式 <-> 无边框铺满全屏，captain 点了才切。
   const toggleWindowFullscreen = useCallback(() => {
-    void (async () => {
-      try {
-        const { getCurrentWindow } = await import('@tauri-apps/api/window');
-        const win = getCurrentWindow();
-        const next = !(await win.isFullscreen());
-        await win.setFullscreen(next);
-        setWindowFullscreenState(next);
-        await applyDecorations(false);
-      } catch { /* 非 Tauri 环境忽略 */ }
-    })();
-  }, [applyDecorations]);
+    void setWindowFullscreen(!windowFullscreenRef.current);
+  }, [setWindowFullscreen]);
 
   // 睡眠定时：不持久化，重启失效。到期前最后 1 分钟渐弱再暂停，
   // 暂停后恢复原音量；「播完当前歌曲」在 onEnded 里拦。

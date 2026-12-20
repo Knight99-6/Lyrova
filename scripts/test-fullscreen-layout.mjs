@@ -487,10 +487,11 @@ check(!fsTsx.includes('wakeChrome') && !fsTsx.includes('setFullscreenAutoHide'),
 check(css.includes('.fullscreen.chrome-hidden .fs-chrome { opacity: 0; pointer-events: none; }'), '隐藏控件不吃点击');
 check(css.includes('.fs-chrome-restore'), '显示组件恢复入口样式');
 
-// 窗口按钮手动切真全屏：进歌词页不强制全屏 + Esc 退出 + 能力权限
+// 窗口按钮手动切无边框铺满全屏（captain 批准预览，不走真全屏
+// hide/show）：进歌词页不强制全屏 + Esc 退出 + 能力权限
 const playerTsx = readFileSync(new URL('../src/lib/player.tsx', import.meta.url), 'utf8');
 check(!playerTsx.includes('getCurrentWindow().setFullscreen(v)'), '进歌词页不强制真全屏');
-check(playerTsx.includes('toggleWindowFullscreen') && playerTsx.includes('win.setFullscreen(next)'), '窗口按钮手动切换真全屏');
+check(playerTsx.includes('toggleWindowFullscreen') && !playerTsx.includes('win.setFullscreen('), '窗口按钮手动切换无边框铺满全屏');
 check(fsTsx.includes('toggleWindowFullscreen') && fsTsx.includes('窗口'), '顶栏窗口调节按钮');
 // 歌词居中屏幕：三列等宽侧栏+占位列，封面不挤偏
 check(css.includes('grid-template-columns: minmax(220px, 340px) minmax(0, 1fr) minmax(220px, 340px)'), '歌词列三列居中布局');

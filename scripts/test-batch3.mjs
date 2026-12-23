@@ -279,7 +279,7 @@ check(player.includes('resumeHintText(song.name, saved.currentTime')
   && css.includes('var(--btn-bg'), '智能续播唱片版横幅（主题色+毛玻璃）');
 
 // 默认顶栏不变，新项进更多菜单
-check(fsx.includes("FS_TOPBAR_DEFAULT_PINNED = ['volume', 'desktopLyric', 'queue', 'layout', 'preset', 'colors', 'quality']"),
+check(fsx.includes("FS_TOPBAR_DEFAULT_PINNED = ['volume', 'desktopLyric', 'queue', 'layout', 'preset', 'colors', 'subMove', 'quality']"),
   '默认顶栏不变');
 
 assert.equal(failures, 0, `${failures} 项失败`);

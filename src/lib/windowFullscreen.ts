@@ -4,12 +4,19 @@
 // 整屏、退出缩回原位，任务栏按钮不销毁。
 export interface WinRect { x: number; y: number; width: number; height: number }
 
-export const FS_WINDOW_ANIM_MS = 360;
+export const FS_WINDOW_ANIM_MS = 440;
 
-// easeInOutCubic：起步收尾都慢，中段快，扩屏不生硬不闪。
+// FLIP 反演变换：窗口一次到位后，内容先按旧矩形缩放再 GPU 动画到原样。
+export function fsFlipTransform(from: WinRect, to: WinRect): string {
+  const sx = from.width / Math.max(1, to.width);
+  const sy = from.height / Math.max(1, to.height);
+  return `translate(${from.x - to.x}px, ${from.y - to.y}px) scale(${sx}, ${sy})`;
+}
+
+// smootherstep：起步收尾都慢且加速度连续，扩屏不生硬不顿挫。
 export function fsEaseInOut(t: number): number {
   const c = Math.min(1, Math.max(0, t));
-  return c < 0.5 ? 4 * c * c * c : 1 - Math.pow(-2 * c + 2, 3) / 2;
+  return c * c * c * (c * (c * 6 - 15) + 10);
 }
 
 export function fsLerpRect(from: WinRect, to: WinRect, t: number): WinRect {

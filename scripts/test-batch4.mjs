@@ -140,7 +140,7 @@ const css = readFileSync('src/index.css', 'utf8');
 check(!fsx.includes("id: 'relay'") && !fsx.includes("'relay'")
   && fsx.includes("id: 'focus'") && fsx.includes("id: 'story'"),
   '接龙入口已删（captain 定多余），专注/故事卡入口保留');
-check(fsx.includes("FS_TOPBAR_DEFAULT_PINNED = ['volume', 'desktopLyric', 'queue', 'layout', 'preset', 'colors', 'quality']"),
+check(fsx.includes("FS_TOPBAR_DEFAULT_PINNED = ['volume', 'desktopLyric', 'queue', 'layout', 'preset', 'colors', 'subMove', 'quality']"),
   '专注/故事卡默认收进更多，不挤顶栏');
 check(fsx.includes('setStoryOpen(true)') && fsx.includes('fs-song-name'),
   '点歌名打开故事卡');

@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import type { LyricLine } from '../../lib/lyrics';
-import { fsCanvasTextMeasurer, fsCharCells, fsFitScale } from '../../lib/fullscreenLayout';
-import type { FsCharCell } from '../../lib/fullscreenLayout';
+import { fsCanvasTextMeasurer, fsCharCells, fsFitScale, fsSubContainerStyle } from '../../lib/fullscreenLayout';
+import type { FsCharCell, FsSubFit } from '../../lib/fullscreenLayout';
 
 // 窗棂流光 610 / 七色归一 611 / 影随声至 608
 // （captain 2026-12-16 定留，预览原画移植）：
@@ -27,6 +27,7 @@ interface TrioProps {
   palette: { accent: string; body: string; theme: string };
   watermarkOpacity: number;
   sub?: ReactNode;
+  subFit?: FsSubFit;
   onSeek?: () => void;
   nextColor?: string;
 }
@@ -139,7 +140,7 @@ function Shell(props: TrioProps & { children: ReactNode; shellRef?: React.RefObj
           position: 'absolute', left: 0, right: 0, bottom: 'calc(4% + 118px)', zIndex: 8,
           textAlign: 'center', fontSize: 14, lineHeight: 1.5,
           color: props.palette.body, opacity: 0.8,
-          pointerEvents: 'none', padding: '0 24px',
+          pointerEvents: 'none', padding: '0 24px', ...fsSubContainerStyle(props.subFit),
         }}>{props.sub}</div>
       ) : null}
     </div>
@@ -216,14 +217,11 @@ function RainGlassCanvas({ customBg }: { customBg?: boolean }) {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       base.width = W; base.height = H;
       bg.clearRect(0, 0, W, H);
-      if (!customBg) {
-        const g = bg.createLinearGradient(0, 0, 0, H);
-        g.addColorStop(0, 'rgba(64,80,96,1)');
-        g.addColorStop(0.28, 'rgba(44,58,72,1)');
-        g.addColorStop(0.68, 'rgba(29,40,52,1)');
-        g.addColorStop(1, 'rgba(20,29,39,1)');
-        bg.fillStyle = g; bg.fillRect(0, 0, W, H);
-      }
+      // 不铺不透明底渐变（captain 2026-12-23 实报装饰被挡）：
+      // 同款冷灰蓝渐变已在 FullscreenPlayer 背景层（装饰层
+      // 之下），画布在歌词层 z2 再铺一遍不透明底会整面盖住
+      // z1 装饰。画布只留微雾/水珠/雨痕透明叠加，装饰透出；
+      // 自定义背景同理只叠玻璃质感。
       for (let i = 0; i < (W * H) / 1400; i++) {
         bg.fillStyle = `rgba(196,214,230,${(0.04 + RAIN_HASH(i, 13.7) * 0.07).toFixed(3)})`;
         bg.beginPath();

@@ -29,7 +29,8 @@ export default function FullscreenNewLayout(props: {
   customBg?: boolean;
 }) {
   const { layout, subFit, customBg, ...rest } = props;
-  // subFit 只给落花/星轨/雨落三版译文适配，透视/三版原样。
+  // subFit 全版式译文适配（captain 2026-12-23 实报有些版式
+  // 罗马音/译文挡正文：透视/三版此前没接，长句向上换行压字）。
   switch (layout) {
     case 'rainpoem': return <RainPoem {...rest} subFit={subFit} />;
     case 'fallflower': return <FallFlower {...rest} subFit={subFit} />;
@@ -37,10 +38,10 @@ export default function FullscreenNewLayout(props: {
     case 'starcluster':
     case 'twilightrise':
     case 'tidedust':
-      return <PerspectiveLayout layout={layout} {...rest} />;
-    case 'neonblinds': return <NeonBlinds {...rest} customBg={customBg} />;
-    case 'prism': return <Prism {...rest} />;
-    case 'shadowduet': return <ShadowDuet {...rest} />;
+      return <PerspectiveLayout layout={layout} {...rest} subFit={subFit} />;
+    case 'neonblinds': return <NeonBlinds {...rest} subFit={subFit} customBg={customBg} />;
+    case 'prism': return <Prism {...rest} subFit={subFit} />;
+    case 'shadowduet': return <ShadowDuet {...rest} subFit={subFit} />;
     default: return <StarLetter {...rest} subFit={subFit} />;
   }
 }

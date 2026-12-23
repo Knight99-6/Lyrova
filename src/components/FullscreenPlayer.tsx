@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import ErrorBanner from './ErrorBanner';
 import LockIcon from './LockIcon';
-import type { CSSProperties, ReactNode } from 'react';
+import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode } from 'react';
 import { api } from '../lib/api';
 import { extractCoverColors } from '../lib/color';
 import type { CoverColors } from '../lib/color';
@@ -505,13 +505,13 @@ function SilverDust({ playing }: { playing: boolean }) {
 }
 
 // 全屏顶栏按钮全集与默认留在顶栏的常用项（其余进「更多」）。
-const FS_TOPBAR_IDS = ['volume', 'desktopLyric', 'queue', 'layout', 'preset', 'poster', 'copyLine', 'climax', 'colors', 'fontSize', 'spacing', 'opacity', 'decor', 'bg', 'pos', 'window', 'songMemory', 'globalMode', 'minimize', 'hideChrome', 'translation', 'roma', 'pinyin', 'transSize', 'quality', 'duet', 'lyricOffset', 'multiLyric', 'focus', 'story'];
-const FS_TOPBAR_DEFAULT_PINNED = ['volume', 'desktopLyric', 'queue', 'layout', 'preset', 'colors', 'quality'];
+const FS_TOPBAR_IDS = ['volume', 'desktopLyric', 'queue', 'layout', 'preset', 'poster', 'copyLine', 'climax', 'colors', 'fontSize', 'spacing', 'opacity', 'decor', 'bg', 'pos', 'window', 'songMemory', 'globalMode', 'minimize', 'hideChrome', 'translation', 'roma', 'pinyin', 'transSize', 'subMove', 'quality', 'duet', 'lyricOffset', 'multiLyric', 'focus', 'story'];
+const FS_TOPBAR_DEFAULT_PINNED = ['volume', 'desktopLyric', 'queue', 'layout', 'preset', 'colors', 'subMove', 'quality'];
 // 「更多」菜单分组（captain 2026-12-15 批准试试，预览 521）：
-// 歌词/画面/工具三组网格，30 项全覆盖一个不少；自定义顶栏
+// 歌词/画面/工具三组网格，31 项全覆盖一个不少；自定义顶栏
 // 收进二级展开。顶栏本身与 pinned 逻辑不动。
 const FS_MORE_GROUPS: { title: string; ids: string[] }[] = [
-  { title: '歌词', ids: ['desktopLyric', 'translation', 'roma', 'pinyin', 'fontSize', 'spacing', 'transSize', 'lyricOffset', 'colors', 'copyLine'] },
+  { title: '歌词', ids: ['desktopLyric', 'translation', 'roma', 'pinyin', 'fontSize', 'spacing', 'transSize', 'subMove', 'lyricOffset', 'colors', 'copyLine'] },
   { title: '画面', ids: ['layout', 'preset', 'decor', 'bg', 'opacity', 'pos', 'duet', 'multiLyric', 'window', 'hideChrome'] },
   { title: '工具', ids: ['volume', 'queue', 'quality', 'poster', 'climax', 'focus', 'story', 'songMemory', 'globalMode', 'minimize'] },
 ];
@@ -584,15 +584,16 @@ export default function FullscreenPlayer() {
   // 才隐藏顶栏/封面列/底栏/律动开关，只剩歌词；隐藏后右下
   // 留「显示组件」小入口恢复。静止/移动鼠标都不自动淡出。
   const [chromeHidden, setChromeHidden] = useState(false);
-  // 无边框铺满全屏切换时内容同步淡入（扩屏 360ms 同步），
+  // 无边框铺满全屏切换时内容同步落定（扩屏 440ms 同步，不掉透明度透黑），
   // 减少动画时不淡。首挂不触发，只响应 windowFullscreen 变化。
   const [winFsFading, setWinFsFading] = useState(false);
   const winFsFirstRef = useRef(true);
   useEffect(() => {
     if (winFsFirstRef.current) { winFsFirstRef.current = false; return; }
+    closeMenus();
     if (p.reduceMotion) return;
     setWinFsFading(true);
-    const t = setTimeout(() => setWinFsFading(false), 380);
+    const t = setTimeout(() => setWinFsFading(false), 460);
     return () => clearTimeout(t);
   }, [p.windowFullscreen, p.reduceMotion]);
   // 装饰/位置菜单（顶栏入口，互斥）。
@@ -745,10 +746,20 @@ export default function FullscreenPlayer() {
     void api.settings().then((st) => {
       if (!alive) return;
       const raw = st.fullscreen_topbar_pinned;
-      if (typeof raw === 'string' && raw) {
-        const ids = raw.split(',').filter((id) => FS_TOPBAR_IDS.includes(id));
-        if (ids.length) setPinned(ids);
-      }
+      const saved = typeof raw === 'string' && raw
+        ? raw.split(',').filter((id) => FS_TOPBAR_IDS.includes(id)) : [];
+      const ids = saved.length ? saved : FS_TOPBAR_DEFAULT_PINNED;
+      // 移动译文按钮进顶栏（captain 2026-12-23 问为什么不能放
+      // 工具栏）：老用户存的顶栏勾选里没有它，一次性补进顶栏
+      // 并打标记，之后他在自定义里取消就尊重取消、不再补。
+      if (st.fullscreen_sub_move_pinned_v1 !== '1') {
+        const next = ids.includes('subMove') ? ids : [...ids, 'subMove'];
+        setPinned(next);
+        void api.saveSettings({
+          fullscreen_topbar_pinned: next.join(','),
+          fullscreen_sub_move_pinned_v1: '1',
+        }).catch(() => undefined);
+      } else if (saved.length) setPinned(ids);
     }).catch(() => undefined);
     return () => { alive = false; };
   }, []);
@@ -760,6 +771,60 @@ export default function FullscreenPlayer() {
     pinned.includes(id) ? pinned.filter((x) => x !== id) : [...pinned, id],
   );
   const resetPinned = () => savePinned(FS_TOPBAR_DEFAULT_PINNED);
+  // 附属行（翻译/罗马音）移动按钮（captain 2026-12-23 定：
+  // 有些版式附属行挡正文，加移动按钮自己拖；随后定按钮放
+  // 顶栏工具栏，不要只藏在附属行旁悬停手柄）：顶栏「移动
+  // 译文」点开拖动模式，拖当前句附属行改偏移、双击复位、
+  // 再点按钮退出；偏移按版式存设置
+  // fullscreen_sub_offset_<layout>="x,y"，切版式各记各的。
+  // 拼音是逐字注音贴正文，不单独拖。
+  const [subMoveMode, setSubMoveMode] = useState(false);
+  const toggleSubMoveMode = () => {
+    closeMenus();
+    if (!subMoveMode && !p.fullscreenLyricTranslation && !p.fullscreenLyricRoma) {
+      showFsToast('先打开翻译或罗马音，再移动位置');
+      return;
+    }
+    setSubMoveMode(!subMoveMode);
+    showFsToast(subMoveMode
+      ? '已退出移动译文，位置按当前版式记住了'
+      : '拖动翻译/罗马音到不挡正文的位置，双击复位，再点「移动译文」退出');
+  };
+  const [subOffsets, setSubOffsets] = useState<Record<string, { x: number; y: number }>>({});
+  useEffect(() => {
+    let alive = true;
+    void api.settings().then((st) => {
+      if (!alive) return;
+      const next: Record<string, { x: number; y: number }> = {};
+      for (const [k, v] of Object.entries(st)) {
+        if (!k.startsWith('fullscreen_sub_offset_') || typeof v !== 'string') continue;
+        const [x, y] = v.split(',').map(Number);
+        if (Number.isFinite(x) && Number.isFinite(y)) next[k.slice(23)] = { x, y };
+      }
+      if (Object.keys(next).length) setSubOffsets(next);
+    }).catch(() => undefined);
+    return () => { alive = false; };
+  }, []);
+  const saveSubOffset = (id: string, off: { x: number; y: number }) => {
+    setSubOffsets((prev) => ({ ...prev, [id]: off }));
+    void api.saveSettings({ [`fullscreen_sub_offset_${id}`]: `${Math.round(off.x)},${Math.round(off.y)}` }).catch(() => undefined);
+  };
+  const startSubDrag = (e: ReactPointerEvent) => {
+    e.preventDefault(); e.stopPropagation();
+    const id = layout; const start = subOffsets[id] ?? { x: 0, y: 0 };
+    const sx = e.clientX; const sy = e.clientY;
+    const clamp = (v: number, m: number) => Math.max(-m, Math.min(m, v));
+    const move = (ev: PointerEvent) => setSubOffsets((prev) => ({
+      ...prev, [id]: { x: clamp(start.x + ev.clientX - sx, 600), y: clamp(start.y + ev.clientY - sy, 400) },
+    }));
+    const up = (ev: PointerEvent) => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      saveSubOffset(id, { x: clamp(start.x + ev.clientX - sx, 600), y: clamp(start.y + ev.clientY - sy, 400) });
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
   const closeMenus = (keepMore = false) => { setMenuOpen(false); setColorOpen(null); setOpacityOpen(false); setDecorOpen(false); setPosOpen(false); setBgOpen(false); setQueueOpen(false); setPresetOpen(false); setPosterOpen(false); setFocusOpen(false); setStoryOpen(false); if (!keepMore) { setMoreOpen(false); setMoreCustomOpen(false); } };
   // 「显示组件」按钮自动隐藏：控件隐藏后静止 3 秒淡出，
   // 鼠标移动唤醒淡入（captain 定版；控件本身仍手动隐藏）。
@@ -801,6 +866,7 @@ export default function FullscreenPlayer() {
   }, [p.fullscreen, anyMenuOpen]);
   useEffect(() => {
     if (p.fullscreen) setChromeHidden(false);
+    else setSubMoveMode(false);
     // 进出歌词页把所有菜单关干净：组件常驻挂载（退出只
     // return null），菜单开着时点「收起」/Esc 退出，状态
     // 还留着，再进来全屏 overlay 盖住控制区，首次点上下
@@ -932,10 +998,42 @@ export default function FullscreenPlayer() {
     : [...qualities, allQualities.find((q) => q.value === selectedQuality) ?? { value: selectedQuality, label: selectedQuality, format: '' }];
 
   const columnLayout = layout === 'ambience' || layout === 'petals' || layout === 'vinyl' || layout === 'minimal';
-  useEffect(() => {
+  // 打开全屏立马定位当前行（captain 实报不会立马跳）：组件常驻
+  // 不卸载、关闭只 return null，旧 effect 依赖没有 fullscreen，
+  // 打开时当前行没变就不触发，歌词列停在顶部，要等唱到下一行
+  // 才从顶部慢慢滑过去。改 useLayoutEffect 绘制前定位（不闪
+  // 顶部行），依赖带 fullscreen/歌曲：刚打开、切版式、换歌、
+  // 大跳行（seek）都瞬时定位，正常逐行推进才平滑滚动。
+  const fsScrollKeyRef = useRef<string | null>(null);
+  const fsLastActiveRef = useRef(-1);
+  useLayoutEffect(() => {
+    if (!p.fullscreen) {
+      fsScrollKeyRef.current = null;
+      fsLastActiveRef.current = -1;
+      return;
+    }
     if (!columnLayout || activeIdx < 0) return;
-    lineRefs.current.get(activeIdx)?.scrollIntoView({ behavior: p.reduceMotion ? 'auto' : 'smooth', block: 'center' });
-  }, [activeIdx, columnLayout, layout]);
+    const el = lineRefs.current.get(activeIdx);
+    if (!el) return;
+    const key = `${p.current?.id ?? ''}|${layout}`;
+    const firstPosition = fsScrollKeyRef.current !== key;
+    const bigJump = Math.abs(activeIdx - fsLastActiveRef.current) > 3;
+    const instant = p.reduceMotion || firstPosition || bigJump;
+    el.scrollIntoView({ behavior: instant ? 'auto' : 'smooth', block: 'center' });
+    fsScrollKeyRef.current = key;
+    fsLastActiveRef.current = activeIdx;
+    if (firstPosition && !p.reduceMotion) {
+      // 窗口扩屏动画 360ms 期间视口高度在变，居中位置会漂；
+      // 动画结束后按最终尺寸再瞬时居中一次（期间换歌/切版式
+      // 则 key 已变，不抢定位；逐行推进的平滑滚动不受影响）。
+      const t = window.setTimeout(() => {
+        if (fsScrollKeyRef.current !== key) return;
+        lineRefs.current.get(fsLastActiveRef.current)
+          ?.scrollIntoView({ behavior: 'auto', block: 'center' });
+      }, 400);
+      return () => window.clearTimeout(t);
+    }
+  }, [p.fullscreen, p.current?.id, activeIdx, columnLayout, layout, p.reduceMotion]);
 
   if (!p.fullscreen || !p.current) return null;
   const song = p.current;
@@ -947,12 +1045,33 @@ export default function FullscreenPlayer() {
   const nextLine = activeIdx >= 0 ? lines[activeIdx + 1] : lines[0];
   const prevLine = activeIdx > 0 ? lines[activeIdx - 1] : undefined;
 
-  const subFor = (line: LyricLine) => (
-    <>
-      {p.fullscreenLyricRoma && line.roma && <div className="lyric-sub">{line.roma}</div>}
-      {p.fullscreenLyricTranslation && line.translation && <div className="lyric-sub">{line.translation}</div>}
-    </>
-  );
+  const subFor = (line: LyricLine, draggable = true) => {
+    const roma = p.fullscreenLyricRoma && line.roma;
+    const trans = p.fullscreenLyricTranslation && line.translation;
+    if (!roma && !trans) return null;
+    const off = subOffsets[layout] ?? { x: 0, y: 0 };
+    const movable = draggable && subMoveMode;
+    return (
+      <div
+        className={`fs-sub-wrap${movable ? ' fs-sub-move' : ''}`}
+        style={(off.x || off.y) ? { transform: `translate(${off.x}px, ${off.y}px)` } : undefined}
+        title={movable ? '拖动翻译/罗马音位置（双击复位）' : undefined}
+        onPointerDown={movable ? startSubDrag : undefined}
+        onDoubleClick={movable ? (e) => { e.preventDefault(); e.stopPropagation(); saveSubOffset(layout, { x: 0, y: 0 }); } : undefined}
+        onClick={movable ? (e) => e.stopPropagation() : undefined}
+      >
+        {roma && <div className="lyric-sub">{line.roma}</div>}
+        {trans && <div className="lyric-sub">{line.translation}</div>}
+        {movable && (
+          <button type="button" className="fs-sub-drag" title="拖动翻译/罗马音位置（双击复位）"
+            aria-label="拖动翻译位置"
+            onPointerDown={startSubDrag}
+            onDoubleClick={(e) => { e.preventDefault(); e.stopPropagation(); saveSubOffset(layout, { x: 0, y: 0 }); }}
+            onClick={(e) => e.stopPropagation()}>⠿</button>
+        )}
+      </div>
+    );
+  };
 
   // 合唱分色（默认关）：当前行高亮色按声部/交替取色，
   // 下一行预告用它自己的声部色；关时 palette 原样。
@@ -1067,7 +1186,7 @@ export default function FullscreenPlayer() {
               sakura={layout === 'petals' && isActive}
               className={`lyric-line ${isActive ? 'active' : ''}`}
               onClick={() => seekLine(line)}
-              sub={subFor(line)}
+              sub={subFor(line, isActive)}
             />
           </div>
         );
@@ -2411,7 +2530,7 @@ export default function FullscreenPlayer() {
     { id: 'window', label: '窗口', node: (<><button
             className={`icon-btn light sm ${p.windowFullscreen ? 'active' : ''}`}
             title={p.windowFullscreen ? '窗口：全屏铺满中（点击回窗口模式）' : '窗口：窗口模式（点击全屏铺满屏幕）'}
-            onClick={() => p.toggleWindowFullscreen()}
+            onClick={() => { closeMenus(); p.toggleWindowFullscreen(); }}
           >
             窗口
           </button></>) },
@@ -2488,6 +2607,14 @@ export default function FullscreenPlayer() {
               译+
             </button>
           </span></>) },
+    { id: 'subMove', label: '移动译文', node: (<><button
+            className={`icon-btn light sm ${subMoveMode ? 'active' : ''}`}
+            title={subMoveMode ? '移动译文：开（拖翻译/罗马音位置，双击复位；点击退出）' : '移动译文：点开后拖翻译/罗马音到不挡正文的位置，按版式记住'}
+            aria-pressed={subMoveMode}
+            onClick={toggleSubMoveMode}
+          >
+            移动译文
+          </button></>) },
     { id: 'duet', label: '合唱模式', node: (<><button
             className={`icon-btn light sm ${p.duetMode ? 'active' : ''}`}
             title={p.duetMode ? '合唱模式：开（双人分色，点击关闭）' : '合唱模式：关（点击开启双人分色）'}

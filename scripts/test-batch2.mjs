@@ -206,7 +206,7 @@ check(views.includes('lyric-font-preview') && views.includes('FONT_PREVIEW_SAMPL
 check(css.includes('.lyric-font-preview'), '字体预览样式');
 
 // 默认顶栏不变，新项进更多菜单可勾选钉顶栏。
-check(fsx.includes("FS_TOPBAR_DEFAULT_PINNED = ['volume', 'desktopLyric', 'queue', 'layout', 'preset', 'colors', 'quality']"),
+check(fsx.includes("FS_TOPBAR_DEFAULT_PINNED = ['volume', 'desktopLyric', 'queue', 'layout', 'preset', 'colors', 'subMove', 'quality']"),
   '默认顶栏不变');
 
 assert.equal(failures, 0, `${failures} 项失败`);

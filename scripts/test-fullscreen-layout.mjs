@@ -40,7 +40,7 @@ for (const [id, label] of Object.entries({ neonblinds: '窗棂流光', prism: '�
 check(JSON.stringify(FS_TRIO_LAYOUTS) === JSON.stringify(['neonblinds', 'prism', 'shadowduet']), '三版注册表');
 const trioTsx = readFileSync('src/components/newlayouts/TrioLayouts.tsx', 'utf8');
 check(trioTsx.includes('export function NeonBlinds') && trioTsx.includes('export function Prism') && trioTsx.includes('export function ShadowDuet'), '三版组件齐');
-check(trioTsx.includes("g.addColorStop(0.28, 'rgba(44,58,72,1)')") && trioTsx.includes('(W * H) / 1400') && trioTsx.includes('(W * H) / 7200'), '659 雨后玻璃冷灰蓝底+微雾水珠原画参数');
+check(!trioTsx.includes("rgba(44,58,72,1)") && trioTsx.includes('(W * H) / 1400') && trioTsx.includes('(W * H) / 7200'), '659 雨后玻璃画布不铺不透明底（底渐变在背景层，装饰不被挡）+微雾水珠原画参数');
 check(trioTsx.includes('length: 12') && trioTsx.includes('5.5 + RAIN_HASH(i, 11.3) * 6.5') && trioTsx.includes("rgba(182,204,224,.14)"), '659 十二道雨痕缓滑+顶部柔光');
 check(!trioTsx.includes('NEON_BANDS') && !trioTsx.includes('neonShadow'), '659 旧粉青金光带叠影已删无拖影');
 check(trioTsx.includes('[255, 250, 252]') && trioTsx.includes('[252, 224, 232]') && trioTsx.includes('[236, 192, 206]') && trioTsx.includes("textShadow: 'none'"), '661A 粉白字渐变原画无阴影');
@@ -131,6 +131,13 @@ check(/\.fs-top \{[^}]*position: absolute; top: 0; left: 0; right: 0;/.test(css)
 check(/\.fs-bottombar \{[^}]*position: absolute; left: 0; right: 0; bottom: 0;/.test(css), '底栏悬浮覆盖不占高');
 check(/\.fs-spectrum \{[^}]*position: absolute; left: 0; right: 0; bottom: 0;/.test(css), '律动悬浮覆盖不占高');
 check(css.includes('.fullscreen:has(.fs-bottombar) .fs-spectrum { bottom: 72px; }'), '有底栏时律动抬到底栏上方');
+// 特异性回归（captain 2026-12-23 实报底部横边、所有版式）：
+// .fullscreen 前缀的层级规则若写 position:relative，会盖掉基础
+// 规则的 absolute，顶/底栏/律动占高裁短场景露横边。基础规则
+// 断言查不到，必须连覆盖规则一起查。
+check(/\.fullscreen \.fs-spectrum \{ position: absolute;/.test(css), '律动层级规则保持 absolute 不裁场景');
+check(/\.fullscreen \.fs-top, \.fullscreen \.fs-bottombar, \.fullscreen \.fs-error \{\s*position: absolute;/.test(css), '顶/底栏层级规则保持 absolute 不裁场景');
+check(!/\.fullscreen \.fs-(top|bottombar|spectrum|error)[^{]*\{[^}]*position: relative/.test(css), '无 relative 覆盖把悬浮栏改回占高');
 check(/\.fs-body \{[^}]*padding: 84px 40px 84px;/.test(css), 'fs-body 内容避开悬浮顶栏与律动');
 check(css.includes('.fullscreen:has(.fs-bottombar) .fs-body { padding-bottom: 150px; }'), '有底栏时 fs-body 底部加避让');
 
@@ -820,6 +827,14 @@ check(/\.fs-wordsea-wall \{[^}]*inset: 0 -12%; box-sizing: border-box; display: 
   '字墙13行整除屏高铺满上下贴齐最上最下行完整不裁');
 check(css.includes('.fs-wordsea-current .lyric-sub { font-size: calc(var(--fs-translation-size, 16px) * 1.125); }'),
   '字海译文字号未动（captain 纠正不是译文问题）');
+// 字海无阴影 + 亮主题工具按钮对比度（captain 2026-12-23 实报）：
+// 当前句紫色柔光 text-shadow 删净；全屏工具按钮浅字深衬底，
+// 不被樱粉浅色主题深粉字串进来。
+check(!/\.fs-wordsea[^{]*\{[^}]*text-shadow:\s*0/.test(css)
+  && /\.fs-wordsea-current \.fs-smooth-top \{ text-shadow: none; \}/.test(css),
+  '字海当前句无阴影柔光');
+check(/\.app\[data-theme\] \.fullscreen \.icon-btn \{[^}]*color: #f4f5fb; background: rgba\(12,14,24,\.42\)/.test(css),
+  '全屏工具按钮浅字深衬底亮主题可读');
 // 字海长句分两行高亮同步（captain 实报）：旧整块横向
 // clip 让两行同一横向位置同时亮。折行改逐词独立填充：
 // 第一行（前 4 词）唱完时第二行（后 4 词）必须全未亮，
@@ -864,11 +879,13 @@ check(subTwo.wrap === true, '罗马音+译文按较长者适配');
 check(fsSubContainerStyle(subLong)['--fs-translation-size'] === `${subLong.fontPx.toFixed(1)}px`
   && fsSubContainerStyle(subLong).whiteSpace === 'normal'
   && fsSubContainerStyle(subShort).whiteSpace === 'nowrap', '译文容器样式字号变量+折行开关');
-for (const f of ['FallFlower', 'StarLetter', 'RainPoem']) {
+for (const f of ['FallFlower', 'StarLetter', 'RainPoem', 'PerspectiveLayout', 'TrioLayouts']) {
   const tsx = readFileSync(`src/components/newlayouts/${f}.tsx`, 'utf8');
-  check(tsx.includes('fsSubContainerStyle(subFit)') && !tsx.includes('textOverflow'), `${f}译文去省略号接适配`);
+  check(tsx.includes('fsSubContainerStyle(') && !tsx.includes('textOverflow'), `${f}译文去省略号接适配`);
 }
 check(readFileSync('src/components/FullscreenPlayer.tsx', 'utf8').includes('fsSubFit('), '全屏译文适配接线');
+check(css.includes('margin-top: max(7px, .38em)') && css.includes('.fs-smooth:has(.fs-ruby)'),
+  '附属行与正文留距+注音行高预留不挡正文');
 check(trioTsx.includes('fittedFont') && trioTsx.includes('fsFitScale')
   && trioTsx.includes('--fs-letter-spacing'), '三版长句 fit 接线读字距变量');
 check(fsTsx.includes('fsFitStyle') && fsTsx.includes('fsCanvasTextMeasurer'), '大字单行版式长句 fit 接线');
@@ -1041,6 +1058,33 @@ check(trioSrc.includes("'#b39dff'") && trioSrc.includes('mixA'), '影随自选�
     && perspTsx.includes('perspectiveSmoothDisp(')
     && perspTsx.includes('size.toFixed(1)'),
     '透视平滑接线强调位移字号三处');
+}
+
+// 打开全屏立马定位当前行（captain 实报不会立马跳）：滚动定位
+// 须 useLayoutEffect 绘制前执行、依赖带 fullscreen/歌曲，刚打开
+// 瞬时定位不平滑滑行，扩屏动画后补一次居中。
+{
+  const fsTsx = readFileSync('src/components/FullscreenPlayer.tsx', 'utf8');
+  check(fsTsx.includes('const fsScrollKeyRef = useRef<string | null>(null);')
+    && fsTsx.includes('useLayoutEffect(() => {\n    if (!p.fullscreen) {')
+    && fsTsx.includes("const instant = p.reduceMotion || firstPosition || bigJump;")
+    && fsTsx.includes("el.scrollIntoView({ behavior: instant ? 'auto' : 'smooth', block: 'center' });")
+    && fsTsx.includes('}, [p.fullscreen, p.current?.id, activeIdx, columnLayout, layout, p.reduceMotion]);'),
+    '全屏打开绘制前瞬时定位当前行依赖带fullscreen');
+  check(!fsTsx.includes('}, [activeIdx, columnLayout, layout]);'),
+    '旧滚动依赖无fullscreen已删');
+}
+
+{
+  // 附属行移动按钮（captain 2026-12-23）：顶栏「移动译文」
+  // 点开拖动模式，拖附属行、双击复位、再点退出，按版式存偏移。
+  check(fsTsx.includes("id: 'subMove'") && fsTsx.includes('onClick={toggleSubMoveMode}')
+    && fsTsx.includes('const [subMoveMode, setSubMoveMode] = useState(false);')
+    && fsTsx.includes("const movable = draggable && subMoveMode;")
+    && fsTsx.includes('onPointerDown={movable ? startSubDrag : undefined}')
+    && fsTsx.includes('fullscreen_sub_offset_') && fsTsx.includes('saveSubOffset(layout, { x: 0, y: 0 })'),
+    '移动译文在工具栏开拖动模式双击复位按版式记忆');
+  check(fsTsx.includes('sub={subFor(line, isActive)}'), '滚动列只当前行可拖附属行');
 }
 
 if (failures) { console.error(`${failures} 项失败`); process.exit(1); }

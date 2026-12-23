@@ -1847,6 +1847,29 @@ async fn set_main_decorations(app: tauri::AppHandle, decorated: bool) -> Result<
     result
 }
 
+/// 单次原子定位主窗（位置+尺寸一并 SetWindowPos）：窗口/全屏
+/// 切换不再逐帧 resize 整窗重排（captain 实报还是卡），前端
+/// 一次到位后用 GPU transform 做视觉扩缩。
+#[tauri::command]
+async fn set_main_window_rect(app: tauri::AppHandle, x: i32, y: i32, width: i32, height: i32) -> Result<(), String> {
+    let window = app.get_webview_window("main").ok_or_else(|| "主窗口不存在".to_string())?;
+    #[cfg(windows)]
+    {
+        use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER}};
+        let hwnd = window.hwnd().map_err(|e| format!("取主窗句柄失败: {e}"))?;
+        unsafe {
+            SetWindowPos(HWND(hwnd.0 as *mut core::ffi::c_void), None, x, y, width.max(1), height.max(1), SWP_NOZORDER | SWP_NOACTIVATE)
+                .map_err(|e| format!("SetWindowPos 失败: {e}"))?;
+        }
+        return Ok(());
+    }
+    #[cfg(not(windows))]
+    {
+        window.set_position(tauri::PhysicalPosition::new(x, y)).map_err(|e| e.to_string())?;
+        window.set_size(tauri::PhysicalSize::new(width.max(1) as u32, height.max(1) as u32)).map_err(|e| e.to_string())
+    }
+}
+
 fn force_topmost_enabled(app: &tauri::AppHandle) -> bool {
     app.try_state::<ForceTopmostState>()
         .and_then(|s| s.enabled.lock().ok().map(|g| *g))
@@ -3136,6 +3159,7 @@ fn main() {
             main_window_action,
             get_sidecar_port,
             set_main_decorations,
+            set_main_window_rect,
             set_desktop_lyric,
             set_desktop_lyric_locked,
             set_force_topmost,

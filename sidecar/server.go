@@ -2279,12 +2279,21 @@ func (s *server) handleSettings(w http.ResponseWriter, r *http.Request) {
 				v = normalizeQuality(v)
 			}
 			switch k {
-			case "cache_max_bytes", "cache_max_count", "quality", "quality_network_auto", "desktop_lyric", "restore_playback", "playback_state", "eq_preset", "eq_gains", "lyric_translation", "lyric_roma", "lyric_translation_font_size", "desktop_lyric_translation", "desktop_lyric_roma", "fullscreen_lyric_color", "fullscreen_lyric_highlight_color", "fullscreen_lyric_color_custom", "fullscreen_lyric_highlight_custom", "fullscreen_lyric_letter_spacing", "fullscreen_lyric_translation", "fullscreen_lyric_roma", "fullscreen_lyric_translation_font_size", "desktop_lyric_style", "desktop_lyric_font", "desktop_lyric_font_size", "desktop_lyric_letter_spacing", "desktop_lyric_color", "desktop_lyric_highlight_color", "desktop_lyric_color_custom", "desktop_lyric_highlight_custom", "desktop_lyric_opacity", "desktop_lyric_badge", "desktop_lyric_multi_line", "desktop_lyric_color_deepen", "desktop_lyric_color_deepen_level", "desktop_lyric_locked", "desktop_lyric_auto_fade", "fullscreen_layout", "fullscreen_spectrum", "fullscreen_opacity", "fullscreen_autohide", "fullscreen_decor", "fullscreen_lyric_x", "fullscreen_lyric_y", "song_memory", "global_config_mode", "fullscreen_bg_file", "lyric_time_offset_ms", "app_theme", "app_theme_bg_type", "app_theme_bg_name", "app_theme_bg_shade", "fullscreen_bg_enabled", "fullscreen_bg_type", "fullscreen_bg_name", "download_dir", "crossfade_seconds", "mini_player", "volume", "volume_before_mute", "fullscreen_lyric_font_scale", "fullscreen_lyric_font", "fullscreen_topbar_pinned", "disliked_songs", "disclaimer_accepted_version", "onboarding_done", "fullscreen_presets", "fullscreen_decor_density", "fullscreen_watermark", "fullscreen_auto_recommend", "desktop_lyric_sync_fs_color", "lyric_anim_style":
+			case "cache_max_bytes", "cache_max_count", "quality", "quality_network_auto", "desktop_lyric", "restore_playback", "playback_state", "eq_preset", "eq_gains", "lyric_translation", "lyric_roma", "lyric_translation_font_size", "desktop_lyric_translation", "desktop_lyric_roma", "fullscreen_lyric_color", "fullscreen_lyric_highlight_color", "fullscreen_lyric_color_custom", "fullscreen_lyric_highlight_custom", "fullscreen_lyric_letter_spacing", "fullscreen_lyric_translation", "fullscreen_lyric_roma", "fullscreen_lyric_translation_font_size", "desktop_lyric_style", "desktop_lyric_font", "desktop_lyric_font_size", "desktop_lyric_letter_spacing", "desktop_lyric_color", "desktop_lyric_highlight_color", "desktop_lyric_color_custom", "desktop_lyric_highlight_custom", "desktop_lyric_opacity", "desktop_lyric_badge", "desktop_lyric_multi_line", "desktop_lyric_color_deepen", "desktop_lyric_color_deepen_level", "desktop_lyric_locked", "desktop_lyric_auto_fade", "fullscreen_layout", "fullscreen_spectrum", "fullscreen_opacity", "fullscreen_autohide", "fullscreen_decor", "fullscreen_lyric_x", "fullscreen_lyric_y", "song_memory", "global_config_mode", "fullscreen_bg_file", "lyric_time_offset_ms", "app_theme", "app_theme_bg_type", "app_theme_bg_name", "app_theme_bg_shade", "fullscreen_bg_enabled", "fullscreen_bg_type", "fullscreen_bg_name", "download_dir", "crossfade_seconds", "mini_player", "volume", "volume_before_mute", "fullscreen_lyric_font_scale", "fullscreen_lyric_font", "fullscreen_topbar_pinned", "fullscreen_sub_move_pinned_v1", "disliked_songs", "disclaimer_accepted_version", "onboarding_done", "fullscreen_presets", "fullscreen_decor_density", "fullscreen_watermark", "fullscreen_auto_recommend", "desktop_lyric_sync_fs_color", "lyric_anim_style":
 				if err := s.store.setSetting(k, v); err != nil {
 					writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 					return
 				}
 			default:
+				// 附属行偏移按版式存 fullscreen_sub_offset_<layout>，
+				// 键名带版式后缀没法逐个列白名单，按前缀放行。
+				if strings.HasPrefix(k, "fullscreen_sub_offset_") {
+					if err := s.store.setSetting(k, v); err != nil {
+						writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+						return
+					}
+					continue
+				}
 				writeErr(w, http.StatusBadRequest, "bad_request", "不支持的设置项: "+k)
 				return
 			}

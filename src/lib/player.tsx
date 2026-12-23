@@ -51,7 +51,7 @@ import { normalizeAccentColor, normalizeAppBgShade, normalizeAppTheme, APP_BG_SH
 import { FS_BUILTIN_PRESETS, fsPresetFromCurrent, normalizeFsPresets, serializeFsPresets } from './fsPresets';
 import type { FsPreset } from './fsPresets';
 import type { AppTheme } from './appTheme';
-import { FS_WINDOW_ANIM_MS, fsLerpRect } from './windowFullscreen';
+import { FS_WINDOW_ANIM_MS, fsFlipTransform } from './windowFullscreen';
 import type { WinRect } from './windowFullscreen';
 
 export type RepeatMode = 'off' | 'all' | 'one';
@@ -1385,7 +1385,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   // 无边框铺满式全屏（captain 批准预览）：不走真全屏
   // setFullscreen（tao 内部 hide/show 瞬间消失、任务栏按钮
-  // 闪没，knight 日志实证）。记住位置大小，360ms 平滑扩到
+  // 闪没，knight 日志实证）。记住位置大小，440ms 平滑扩到
   // 当前屏整屏（置顶盖住任务栏），退出缩回原位。减少动画
   // 开启时直接到位不动画。非 Tauri 环境静默忽略。
   const setWindowFullscreen = useCallback(async (next: boolean) => {
@@ -1403,7 +1403,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         const monitor = await currentMonitor();
         if (!monitor) return;
         savedWinRectRef.current = { rect: from, maximized: await win.isMaximized() };
-        if (savedWinRectRef.current.maximized) await win.unmaximize();
+        if (savedWinRectRef.current.maximized) {
+          await win.unmaximize();
+          // unmaximize 会瞬间跳回还原尺寸，先钉回最大化矩形再动画，
+          // 不然扩屏第一帧先缩一下再扩，别扭（captain 实报）。
+          await win.setPosition(new PhysicalPosition(from.x, from.y)).catch(() => undefined);
+          await win.setSize(new PhysicalSize(from.width, from.height)).catch(() => undefined);
+        }
         // 当前屏整屏（含任务栏区域），多屏只铺当前屏。
         to = {
           x: monitor.position.x, y: monitor.position.y,
@@ -1418,22 +1424,35 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       windowFullscreenRef.current = next;
       setWindowFullscreenState(next);
       const dur = reduceMotionRef.current ? 0 : FS_WINDOW_ANIM_MS;
-      if (dur > 0) {
-        await new Promise<void>((resolve) => {
-          const t0 = performance.now();
-          const step = (t: number) => {
-            const k = Math.min(1, (t - t0) / dur);
-            const r = fsLerpRect(from, to, k);
-            void win.setPosition(new PhysicalPosition(r.x, r.y)).catch(() => undefined);
-            void win.setSize(new PhysicalSize(r.width, r.height)).catch(() => undefined);
-            if (k < 1) requestAnimationFrame(step);
-            else resolve();
-          };
-          requestAnimationFrame(step);
-        });
+      // 单次原子定位 + FLIP：逐帧 resize 整窗重排（React 布局+
+      // canvas+毛玻璃每帧重算）是卡的真因，captain 实报还是卡。
+      // 窗口一次 SetWindowPos 到位，内容 transform 反演到旧矩形
+      // 再 GPU 动画回原样，全程不重排、60fps。
+      const el = document.querySelector<HTMLElement>('.fullscreen');
+      const flip = dur > 0 && el ? fsFlipTransform(from, to) : null;
+      if (el && flip) {
+        el.style.transformOrigin = '0 0';
+        el.style.transform = flip;
+        el.style.willChange = 'transform';
       }
-      await win.setPosition(new PhysicalPosition(to.x, to.y));
-      await win.setSize(new PhysicalSize(to.width, to.height));
+      try {
+        const { invoke } = await import('@tauri-apps/api/core');
+        await invoke('set_main_window_rect', { x: to.x, y: to.y, width: to.width, height: to.height });
+      } catch {
+        await win.setPosition(new PhysicalPosition(to.x, to.y));
+        await win.setSize(new PhysicalSize(to.width, to.height));
+      }
+      if (el && flip) {
+        try {
+          await el.animate(
+            [{ transform: flip }, { transform: 'none' }],
+            { duration: dur, easing: 'cubic-bezier(.22,1,.36,1)' },
+          ).finished;
+        } catch { /* 动画被打断直接落定 */ }
+        el.style.transform = '';
+        el.style.transformOrigin = '';
+        el.style.willChange = '';
+      }
       if (!next && savedWinRectRef.current?.maximized) await win.maximize();
       if (!next) savedWinRectRef.current = null;
       await applyDecorations(false);

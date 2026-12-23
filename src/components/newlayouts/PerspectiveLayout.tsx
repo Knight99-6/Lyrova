@@ -1,7 +1,8 @@
 import { useEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
 import type { LyricLine } from '../../lib/lyrics';
-import type { FsLayout } from '../../lib/fullscreenLayout';
+import type { FsLayout, FsSubFit } from '../../lib/fullscreenLayout';
+import { fsSubContainerStyle } from '../../lib/fullscreenLayout';
 
 // 透视空间四版（captain 2026-12-15 定，预览 554–557 为原画）：
 // 深空掠影（纵深飞掠）/星团环绕（轨道环绕）/暮光旋升
@@ -29,10 +30,11 @@ export default function PerspectiveLayout(props: {
   palette: { accent: string; body: string; theme: string };
   watermarkOpacity: number;
   sub?: ReactNode;
+  subFit?: FsSubFit;
   onSeek?: () => void;
   nextColor?: string;
 }) {
-  const { sub, onSeek } = props;
+  const { sub, subFit, onSeek } = props;
 
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -135,7 +137,7 @@ export default function PerspectiveLayout(props: {
             color: props.palette.body,
             opacity: 0.8,
             pointerEvents: 'none',
-            padding: '0 24px',
+            padding: '0 24px', ...fsSubContainerStyle(subFit),
           }}
         >
           {sub}

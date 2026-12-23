@@ -26,9 +26,19 @@ check(player.includes('savedWinRectRef.current = { rect: from, maximized:'), '�
 check(player.includes('setAlwaysOnTop(true)') && player.includes('setAlwaysOnTop(false)'), '全屏置顶盖任务栏退出恢复');
 check(player.includes('reduceMotionRef.current ? 0 : FS_WINDOW_ANIM_MS'), '减少动画时扩屏直接到位');
 const wf = readFileSync('src/lib/windowFullscreen.ts', 'utf8');
-check(wf.includes('FS_WINDOW_ANIM_MS = 360'), '扩屏动画 360ms');
+check(wf.includes('FS_WINDOW_ANIM_MS = 440'), '扩屏动画 440ms');
+check(wf.includes('c * (c * 6 - 15) + 10'), '扩屏 smootherstep 加速度连续');
 check(wf.includes('fsEaseInOut') && wf.includes('fsLerpRect'), '扩屏缓动插值');
-check(css.includes('.fullscreen.fs-window-fading { animation: fs-window-fading-in .36s ease both; }'), '全屏切换内容同步淡入');
+check(css.includes('.fullscreen.fs-window-fading { animation: fs-window-fading-in .44s cubic-bezier(.22,1,.36,1) both; }'), '全屏切换内容同步落定');
+check(css.includes('from { opacity: .98;') && !css.includes('from { opacity: .35; }'), '切换不掉透明度透黑底');
+check(css.includes('rgba(8,10,18,.55) 0%') && css.includes('rgba(8,10,18,.18) 50%') && css.includes('rgba(8,10,18,.68) 100%'), '上下遮罩多段平滑无硬边');
+check(player.includes('钉回最大化矩形'), '最大化进全屏不先缩');
+check(player.includes('set_main_window_rect') && player.includes('fsFlipTransform(from, to)'), '单次原子定位加FLIP不逐帧resize');
+check(!player.includes('requestAnimationFrame(step)'), '不再逐帧发resize');
+const mainRs = readFileSync('src-tauri/src/main.rs', 'utf8');
+check(mainRs.includes('SetWindowPos(HWND(hwnd.0') && mainRs.includes('set_main_window_rect,'), 'Rust单次SetWindowPos原子定位');
+check(fs.includes('closeMenus(); p.toggleWindowFullscreen()'), '点窗口切换先关更多菜单');
+check(!css.includes('transform: scale(1.004)'), '切换内容不再跳缩放');
 check(fs.includes('winFsFading'), '全屏切换触发淡入');
 const caps = readFileSync('src-tauri/capabilities/default.json', 'utf8');
 for (const p of ['allow-outer-size', 'allow-set-always-on-top', 'allow-unmaximize', 'allow-maximize']) {

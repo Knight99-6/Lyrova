@@ -94,7 +94,7 @@ check(formatAccelerator('Ctrl+Alt+KeyF') === 'Ctrl+Alt+F', '显示 Ctrl+Alt+F');
 check(formatAccelerator('Ctrl+Alt+KeyL') === 'Ctrl+Alt+L', '显示 Ctrl+Alt+L');
 
 // 常用组合冲突提示（OBS 被抢）：旧双修饰默认/录制常用组合警告，新三修饰默认不警告
-check(commonComboWarning('Ctrl+Alt+Space')?.includes('OBS'), 'Ctrl+Alt+空格警告');
+check(commonComboWarning('Ctrl+Alt+Space')?.includes('冲突') && !commonComboWarning('Ctrl+Alt+Space')?.includes('OBS'), 'Ctrl+Alt+空格警告不提 OBS');
 check(commonComboWarning('Ctrl+Alt+KeyF')?.includes('总开关'), 'Ctrl+Alt+F 警告带总开关提示');
 check(commonComboWarning('F9') !== null, 'F9 警告');
 check(commonComboWarning('Ctrl+Alt+Shift+Space') === null, '新默认三修饰不警告');

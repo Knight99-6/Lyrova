@@ -272,7 +272,7 @@ var streamClient = &http.Client{Transport: &http.Transport{Proxy: http.ProxyFrom
 
 // coverClient 封面代理专用：之前用无超时的 http.DefaultClient，
 // 热点下一次封面曾拖 34.9 秒；封面只是装饰，20 秒拿不到就失败。
-var coverClient = &http.Client{Timeout: 20 * time.Second}
+var coverClient = &http.Client{Timeout: 20 * time.Second, Transport: foreignProxyTransport()}
 
 // audioContentType 按档位给音频流定 Content-Type。酷狗直链常返回
 // application/octet-stream，原样透传给浏览器会影响解码判断，
@@ -360,12 +360,15 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("/api/platforms/playlists", s.handlePlatformPlaylists)
 	mux.HandleFunc("/api/platforms/playlist/songs", s.handlePlatformPlaylistSongs)
 	mux.HandleFunc("/api/official/spotify/start", s.handleSpotifyStart)
+	mux.HandleFunc("/api/official/spotify/web/start", s.handleSpotifyWebStart)
+	mux.HandleFunc("/api/spotify/stream", s.handleSpotifyStream)
 	mux.HandleFunc("/api/official/spotify/search", s.handleSpotifySearch)
 	mux.HandleFunc("/api/official/spotify/play", s.handleSpotifyPlay)
 	mux.HandleFunc("/api/official/apple/config", s.handleAppleConfig)
 	mux.HandleFunc("/api/official/apple/developer-token", s.handleAppleDeveloperToken)
 	mux.HandleFunc("/api/official/apple/user-token", s.handleAppleUserToken)
 	mux.HandleFunc("/api/official/apple/search", s.handleAppleSearch)
+	mux.HandleFunc("/api/official/apple/web/session", s.handleAppleWebSession)
 	mux.HandleFunc("/api/official/youtube/start", s.handleYouTubeStart)
 	mux.HandleFunc("/api/official/youtube/check", s.handleYouTubeCheck)
 	mux.HandleFunc("/api/official/youtube/library", s.handleYouTubeLibrary)
@@ -988,6 +991,26 @@ func (s *server) handleSongURL(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	// Spotify 歌单的歌：免密钥登录 + 原生播放组件在 +
+	// Premium（或套餐读不到不预判）时本平台原生播放进队列；
+	// 免费账号/helper 缺失/取密钥失败时落到下面全平台竞速
+	// 搜同版，界面标实际来源，不假装 Spotify 出声。
+	if song.Source == "spotify" && s.spotifyWebLoggedIn() && spotifyHelperPath() != "" {
+		if premium, known := s.spotifyPremium(); !known || premium {
+			qualityLabel := "standard"
+			if quality == "high" || quality == "lossless" || quality == "hires" {
+				qualityLabel = "high"
+			}
+			writeJSON(w, http.StatusOK, map[string]any{
+				"url": "", "quality": qualityLabel, "requested_quality": quality,
+				"ext": "ogg", "cached": false,
+				"source_platform": "spotify", "source_kind": "native",
+				"stream_url": fmt.Sprintf("/api/spotify/stream?id=%s&quality=%s",
+					url.QueryEscape(song.ID), url.QueryEscape(quality)),
+			})
+			return
+		}
+	}
 	// 全平台竞速（captain 2026-12-13 定）：不搞酷狗优先、也
 	// 不搞来源平台优先，哪个已登录平台有 VIP 且有版权、能拿到
 	// 完整可播链哪个优先，音质次之。非酷狗源歌不查酷狗缓存
@@ -1242,22 +1265,74 @@ func (s *server) handleStream(w http.ResponseWriter, r *http.Request) {
 	// 大缓冲+逐块 flush：数据一到就推给播放器起播，不等
 	// Go 默认缓冲攒满（缓冲慢的一部分，2026-12-13）。
 	flusher, _ := w.(http.Flusher)
-	buf := make([]byte, 64<<10)
-	for {
-		n, rerr := resp.Body.Read(buf)
-		if n > 0 {
-			if _, werr := w.Write(buf[:n]); werr != nil {
+	// 上游空闲超时（2026-12-23 captain 实测一直缓冲）：
+	// ResponseHeaderTimeout 只管响应头，上游发了头就断流/
+	// 滴水时 Read 永远等，前端 waiting 无限缓冲。15 秒无
+	// 新数据断开，前端 error 事件触发自动重取链换源。
+	type chunk struct {
+		data []byte
+		err  error
+	}
+	chunks := make(chan chunk, 1)
+	go func() {
+		defer close(chunks)
+		for {
+			buf := make([]byte, 64<<10)
+			n, rerr := resp.Body.Read(buf)
+			if n > 0 {
+				select {
+				case chunks <- chunk{data: buf[:n]}:
+				case <-r.Context().Done():
+					return
+				}
+			}
+			if rerr != nil {
+				select {
+				case chunks <- chunk{err: rerr}:
+				case <-r.Context().Done():
+				}
 				return
 			}
-			if flusher != nil {
-				flusher.Flush()
-			}
 		}
-		if rerr != nil {
+	}()
+	idle := time.NewTimer(streamIdleTimeout)
+	defer idle.Stop()
+	for {
+		select {
+		case c, ok := <-chunks:
+			if !ok {
+				return
+			}
+			if len(c.data) > 0 {
+				if _, werr := w.Write(c.data); werr != nil {
+					return
+				}
+				if flusher != nil {
+					flusher.Flush()
+				}
+				if !idle.Stop() {
+					select {
+					case <-idle.C:
+					default:
+					}
+				}
+				idle.Reset(streamIdleTimeout)
+			}
+			if c.err != nil {
+				return
+			}
+		case <-idle.C:
+			log.Printf("[sidecar] stream 上游空闲超时 source=%s host=%s，断开换源", streamSource, req.URL.Host)
+			return
+		case <-r.Context().Done():
 			return
 		}
 	}
 }
+
+// streamIdleTimeout 音频流上游空闲上限：正常流动的歌每块
+// 间隔远小于此，慢链路也不误杀；断流滴水 15 秒断开。
+var streamIdleTimeout = 15 * time.Second
 
 // allowedCoverHost 封面代理白名单：各已接平台的图床域名。
 // 原先只放酷狗/kgimg，网易云（p1.music.126.net）、QQ
@@ -1267,7 +1342,7 @@ func (s *server) handleStream(w http.ResponseWriter, r *http.Request) {
 var coverHostSuffixes = []string{
 	"kugou.com", "kgimg.com", // 酷狗/波点
 	"music.126.net",                        // 网易云
-	"gtimg.cn", "qpic.cn", "qpic.y.qq.com", // QQ音乐
+	"gtimg.cn", "qpic.cn", "y.qq.com", "qlogo.cn", // QQ音乐封面/头像（music-file*.y.qq.com、thirdwx.qlogo.cn 微信头像，波点头像同域；2026-12-22 captain 实报 QQ/波点头像被 403 拦成首字）
 	"douyinpic.com",           // 汽水
 	"hdslb.com",               // B站
 	"kuwo.cn",                 // 酷我
@@ -1291,7 +1366,7 @@ func coverReferer(host string) string {
 	switch {
 	case strings.HasSuffix(h, "hdslb.com"):
 		return "https://www.bilibili.com/"
-	case strings.HasSuffix(h, "gtimg.cn"), strings.HasSuffix(h, "qpic.cn"), strings.HasSuffix(h, "qpic.y.qq.com"):
+	case strings.HasSuffix(h, "gtimg.cn"), strings.HasSuffix(h, "qpic.cn"), strings.HasSuffix(h, "y.qq.com"), strings.HasSuffix(h, "qlogo.cn"):
 		return "https://y.qq.com/"
 	case strings.HasSuffix(h, "music.126.net"):
 		return "https://music.163.com/"
@@ -1719,8 +1794,10 @@ func (s *server) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
 	}
 	if variant == "lite" {
 		_ = s.creds.ClearPlatform(kugouLitePlatform)
+		s.clearProfile(kugouLitePlatform)
 	} else {
 		_ = s.creds.Clear()
+		s.clearProfile("kugou")
 	}
 	s.kugouClientFor(variant).setCookie("")
 	writeJSON(w, http.StatusOK, map[string]any{"logged_in": false, "variant": variant})

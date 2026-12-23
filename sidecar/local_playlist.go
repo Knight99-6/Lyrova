@@ -428,6 +428,9 @@ func (s *server) handleLocalPlaylistImport(w http.ResponseWriter, r *http.Reques
 		// 歌曲并入该歌单、同标识去重计数，歌单名不改；
 		// target_playlist_id 为同义别名，target_id 优先。
 		TargetID         flexInt64 `json:"target_id"`
+		// Songs 前端已取好的歌曲（Apple 网页登录歌单经伴侣窗
+		// 读取，sidecar 无凭据直取，歌曲随导入请求进来）。
+		Songs []model.Song `json:"songs,omitempty"`
 		TargetPlaylistID flexInt64 `json:"target_playlist_id"`
 	}
 	if err := decodeBody(r, &body); err != nil {
@@ -460,7 +463,9 @@ func (s *server) handleLocalPlaylistImport(w http.ResponseWriter, r *http.Reques
 	}
 	var songs []model.Song
 	var err error
-	if importSongsForTest != nil {
+	if len(body.Songs) > 0 {
+		songs = body.Songs
+	} else if importSongsForTest != nil {
 		songs, err = importSongsForTest(platform, playlistID)
 	} else {
 		switch platform {
@@ -478,19 +483,19 @@ func (s *server) handleLocalPlaylistImport(w http.ResponseWriter, r *http.Reques
 			songs, err = withTimeout(60*time.Second, func() ([]model.Song, error) {
 				return client.GetPlaylistSongs(playlistID)
 			})
-		case "netease", "qq", "soda":
+		case "netease", "qq", "soda", "spotify", "apple":
 			name := platformPlaylistNames[platform]
 			cookie := s.platformCookie(platform)
-			if cookie == "" {
+			if cookie == "" && !s.officialPlatformLoggedIn(platform) {
 				writeErr(w, http.StatusUnauthorized, "not_logged_in", "还没登录"+name)
 				return
 			}
-			client, _ := newPlatformPlaylistClient(platform, cookie)
+			client := s.playlistClientFor(platform, cookie)
 			songs, err = withTimeout(60*time.Second, func() ([]model.Song, error) {
 				return client.GetPlaylistSongs(playlistID)
 			})
 		default:
-			writeErr(w, http.StatusBadRequest, "bad_request", "平台不合法（支持酷狗/酷狗概念版/网易云/QQ音乐/汽水）")
+			writeErr(w, http.StatusBadRequest, "bad_request", "平台不合法（支持酷狗/酷狗概念版/网易云/QQ音乐/汽水/Spotify/Apple Music）")
 			return
 		}
 	}

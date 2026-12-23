@@ -2303,8 +2303,8 @@ export default function FullscreenPlayer() {
                   </span>
                   <span className="fs-color-title">
                     {decorRandomMode !== 'off'
-                      ? `本首随机抽到「${decorLabelsOf(effectiveDecor)}」，原本装饰「${decorLabelsOf(p.fullscreenDecor)}」；每切一首重抽，关随机恢复原装饰。手动勾装饰或套预设会关随机；按 Shift+D 换一组随机装饰。本次打开期间有效，重启失效。`
-                      : '开后每切一首随机抽装饰显示（只影响全屏），不改歌曲记忆/全局装饰；本次打开期间有效，重启失效。'}
+                      ? `本首抽到「${decorLabelsOf(effectiveDecor)}」，切歌重抽，按 Shift+D 换一组，关随机恢复原装饰，重启失效。`
+                      : '开启后每切一首随机抽装饰、不改歌曲记忆，重启失效；不开时按 Shift+D 轮换单装饰/素心。'}
                   </span>
                   {FS_DECORS.map((d) => {
                     const checked = d.id === 'plain' ? !effectiveDecor.length : effectiveDecor.includes(d.id);
@@ -2324,7 +2324,6 @@ export default function FullscreenPlayer() {
                       </button>
                     );
                   })}
-                  <span className="fs-color-title">全屏按 Shift+D 轮换单装饰/素心（多选叠加时按它会切成单装饰；装饰随机开时换一组随机装饰）</span>
                   <span className="fs-color-title">装饰密度</span>
                   <span className="fs-decor-density">
                     {FS_DECOR_DENSITIES.map((d) => (

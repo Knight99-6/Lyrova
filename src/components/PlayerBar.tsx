@@ -200,7 +200,7 @@ export default function PlayerBar({ onArtist, onSimilar }: {
           <ProgressBar
             currentTime={p.currentTime} duration={p.duration}
             lyricLines={p.lyric?.lines} onSeek={p.seek}
-            currentLabel={p.buffering ? '缓冲中…' : undefined}
+            currentLabel={p.loading ? '正在找播放源…' : p.buffering ? '缓冲中…' : undefined}
           />
         </div>
       </div>

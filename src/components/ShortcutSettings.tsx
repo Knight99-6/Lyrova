@@ -173,7 +173,7 @@ export default function ShortcutSettings() {
       <div className="setting-row shortcut-row">
         <label>全局快捷键总开关</label>
         <span className="shortcut-slot">
-          <span className="shortcut-key">{enabled ? '开（系统级独占，OBS 等软件同组合会被抢）' : '关（全部注销，OBS 快捷键可用，绑定保留）'}</span>
+          <span className="shortcut-key">{enabled ? '开（窗口不在前台也能用）' : '关（全部注销，绑定保留）'}</span>
           <button className="btn sm ghost" disabled={busy} onClick={() => void toggleEnabled()}>
             {enabled ? '关掉' : '打开'}
           </button>
@@ -272,11 +272,7 @@ export default function ShortcutSettings() {
         </div>
       )}
       <p className="hint">
-        每动作两组同时生效：键盘组合 + 耳机媒体键。播放/暂停、上一首、下一首的
-        媒体键默认已注册，耳机直接按就行，不用录制；键盘组合默认 Ctrl+Alt+Shift 三修饰（避开 OBS 等常用组合），点「更改」按下新组合。用 OBS 录制被抢时关上面总开关，全部注销、绑定保留。
-        窗口不在前台也能用，改完立即生效并记住，重启还在。
-        媒体键和 F1–F12 可以单独绑；普通键要带 Ctrl / Alt / Shift / Win 之一。
-        某组被系统或其他播放器占用时会标 ⚠ 冲突并保持原绑定，另一组不受影响。
+        键盘组合和耳机媒体键都能绑，点「更改」按下新组合就行，冲突会标出来。
       </p>
     </div>
   );

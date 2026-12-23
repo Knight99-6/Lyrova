@@ -42,10 +42,8 @@ assert.match(views, /api\.history\(500\)/, '历史取 500 条供搜索');
 console.log('history search ok');
 
 // 搜索历史无服务器等效：导出/导入备份文件合并去重，
-// 明说没有云服务器、不会自动跨设备同步，不假装云同步。
-assert.match(views, /没有云服务器/, '明说无云服务器');
-assert.match(views, /不会自动跨设备同步/, '明说不能自动跨设备');
-assert.match(views, /不假装云同步/, '不假装云同步');
+// 明说只存本机、换设备导出导入合并（captain 定的人话版）。
+assert.match(views, /搜索历史只存本机，换设备导出备份文件导入合并/, '搜索历史说明人话版');
 assert.match(views, /导出备份文件/, '搜索历史可导出备份文件');
 assert.match(views, /导入备份合并/, '搜索历史可导入备份合并');
 assert.match(views, /mergeSearchHistory\(current, imported\)/, '导入与本机合并去重');

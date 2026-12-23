@@ -13,7 +13,7 @@ function check(cond, msg) {
 
 check(server.includes('settings["download_dir_default"]'), '后端给前端实际默认路径');
 check(views.includes('download_dir_default'), '设置页显示默认目录实际路径');
-check(views.includes('默认目录：'), '设置页写明默认目录');
+check(views.includes('默认是 {settings.download_dir_default'), '设置页写明默认目录');
 check(views.includes('选择文件夹'), '有选择文件夹按钮');
 check(views.includes("invoke<string | null>('pick_download_dir')"), '按钮调系统选文件夹命令');
 check(views.includes('恢复默认'), '自定义后可恢复默认');

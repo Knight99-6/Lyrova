@@ -1,0 +1,19 @@
+[package]
+name = "lyrova-spotify-helper"
+version = "0.1.0"
+edition = "2021"
+
+# Spotify 原生播放组件：librespot 定位加密音频文件并拿 AES
+# 密钥，sidecar 边拉边解密。构建产物 lyrova-spotify-helper(.exe)
+# 放 sidecar 同目录；没它时 Spotify 歌回退全平台竞速搜同版。
+[dependencies]
+librespot-core = "=0.8.0"
+librespot-metadata = "=0.8.0"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+url = "2"
+
+[profile.release]
+lto = true
+codegen-units = 1

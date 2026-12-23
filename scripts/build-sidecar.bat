@@ -28,3 +28,22 @@ REM regressed the CORS fix because the third copy was stale.
 REM Best-effort: the folder only exists after a tauri build.
 if exist "%~dp0..\src-tauri\target\release" copy /y sidecar.exe "%~dp0..\src-tauri\target\release\sidecar.exe" >nul
 if exist "%~dp0..\src-tauri\target\release\sidecar.exe" echo synced to src-tauri\target\release\sidecar.exe (for direct run)
+REM Spotify native playback helper (librespot). Optional: without
+REM it Spotify tracks fall back to cross-platform same-song race.
+REM Build failure must not break the sidecar build.
+where cargo >nul 2>nul
+if errorlevel 1 (
+  echo cargo not found, skip spotify helper
+  goto :done
+)
+cd /d "%~dp0..\tools\spotify-helper"
+cargo build --release
+if errorlevel 1 (
+  echo spotify helper build FAILED, continue without it
+  goto :done
+)
+copy /y "target\release\lyrova-spotify-helper.exe" "%~dp0..\src-tauri\binaries\lyrova-spotify-helper-x86_64-pc-windows-msvc.exe" >nul
+copy /y "target\release\lyrova-spotify-helper.exe" "%~dp0..\sidecar\lyrova-spotify-helper.exe" >nul
+if exist "%~dp0..\src-tauri\target\release" copy /y "target\release\lyrova-spotify-helper.exe" "%~dp0..\src-tauri\target\release\lyrova-spotify-helper.exe" >nul
+echo spotify helper built and synced
+:done

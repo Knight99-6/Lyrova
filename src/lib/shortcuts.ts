@@ -163,7 +163,7 @@ export function formatAccelerator(accelerator: string): string {
 }
 
 /** 常用组合冲突提示：全局注册系统级独占，先注册者拿走按键，
- * OBS 录制/系统/其他播放器常用这些组合，绑了会抢。只提示不拦，
+ * 系统/其他播放器常用这些组合，绑了会抢。只提示不拦，
  * captain 确认要用仍可绑；新默认已避开（Ctrl+Alt+Shift 三修饰）。 */
 const COMMON_COMBOS = new Set([
   'Ctrl+Alt+Space', 'Ctrl+Alt+ArrowRight', 'Ctrl+Alt+ArrowLeft',
@@ -173,5 +173,5 @@ const COMMON_COMBOS = new Set([
 ]);
 export function commonComboWarning(accelerator: string): string | null {
   if (!COMMON_COMBOS.has(accelerator)) return null;
-  return `组合 ${formatAccelerator(accelerator)} 是 OBS 录制/系统常用组合，全局注册会抢走它，其他软件里按了没反应。要用 OBS 时可在上面关掉全局快捷键总开关。`;
+  return `组合 ${formatAccelerator(accelerator)} 是系统/其他软件常用组合，绑了会抢走它，其他软件里按了没反应；冲突时可在上面关掉全局快捷键总开关。`;
 }

@@ -16,6 +16,7 @@ func TestAllowedCoverHost(t *testing.T) {
 		"imge.kugou.com", "imgessl.kugou.com", "kugou.com", "c1.kgimg.com", "kgimg.com", "C1.KGIMG.COM",
 		"p1.music.126.net", "p2.music.126.net", // 网易云
 		"y.gtimg.cn", "p.qpic.cn", "qpic.y.qq.com", // QQ音乐
+		"music-file6.y.qq.com", "y.qq.com", "thirdwx.qlogo.cn", "q1.qlogo.cn", // QQ/微信头像（2026-12-22 captain 实报 QQ 头像代理 403）
 		"p3-luna.douyinpic.com", "p6-luna.douyinpic.com", // 汽水
 		"i0.hdslb.com", "i1.hdslb.com", // B站
 		"img1.kuwo.cn", "zimg.kuwo.cn", // 酷我
@@ -27,7 +28,7 @@ func TestAllowedCoverHost(t *testing.T) {
 	}
 	for _, h := range []string{
 		"evil.com", "kugou.com.evil.com", "kgimg.com.evil.com", "notkugou.com", "",
-		"music.126.net.evil.com", "126.net", "gtimg.cn.evil.com", "qq.com",
+		"music.126.net.evil.com", "126.net", "gtimg.cn.evil.com", "qq.com", "y.qq.com.evil.com", "qlogo.cn.evil.com", "notqlogo.cn",
 		"douyinpic.com.evil.com", "hdslb.com.evil.com", "kuwo.cn.evil.com",
 	} {
 		if allowedCoverHost(h) {

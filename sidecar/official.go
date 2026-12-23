@@ -37,7 +37,7 @@ import (
 )
 
 const spotifyRedirectURI = "http://127.0.0.1:8765/callback"
-const spotifyScopes = "streaming user-read-email user-read-private user-read-playback-state user-modify-playback-state"
+const spotifyScopes = "streaming user-read-email user-read-private user-read-playback-state user-modify-playback-state playlist-read-private playlist-read-collaborative user-library-read"
 
 type spotifyConfig struct {
 	ClientID string `json:"client_id"`
@@ -252,6 +252,15 @@ func (s *server) handleSpotifySearch(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	if q == "" {
 		writeErr(w, http.StatusBadRequest, "bad_request", "缺少搜索词")
+		return
+	}
+	if s.spotifyWebLoggedIn() {
+		songs, err := s.spotifyWebSearch(q, 20)
+		if err != nil {
+			writeErr(w, http.StatusBadGateway, "spotify_error", err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"songs": songs})
 		return
 	}
 	token, err := s.spotifyAccessToken()

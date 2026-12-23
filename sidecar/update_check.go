@@ -27,7 +27,7 @@ var (
 )
 
 func (s *server) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
-	client := &http.Client{Timeout: 15 * time.Second}
+	client := &http.Client{Timeout: 15 * time.Second, Transport: foreignProxyTransport()}
 	get := func(url string) (*http.Response, error) {
 		req, err := http.NewRequest(http.MethodGet, url, nil)
 		if err != nil {

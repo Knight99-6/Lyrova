@@ -266,6 +266,9 @@ export const api = {
   // Apple/Spotify 官方接入：用户填自己开发者密钥，令牌加密存本机。
   spotifyStart: (clientId: string) =>
     req<{ auth_url: string; redirect_uri: string; message: string }>('/api/official/spotify/start', { method: 'POST', body: JSON.stringify({ client_id: clientId }) }),
+  // Spotify 免密钥授权：不用建开发者应用，官方授权页点同意。
+  spotifyWebStart: () =>
+    req<{ auth_url: string; message: string }>('/api/official/spotify/web/start', { method: 'POST', body: '{}' }),
   spotifySearch: (q: string) => req<any>(`/api/official/spotify/search?q=${encodeURIComponent(q)}`),
   spotifyPlay: (uri: string) =>
     req<{ ok: boolean; message: string }>('/api/official/spotify/play', { method: 'POST', body: JSON.stringify({ uri }) }),
@@ -275,6 +278,11 @@ export const api = {
   appleUserToken: (userToken: string) =>
     req<{ logged_in: boolean; message: string }>('/api/official/apple/user-token', { method: 'POST', body: JSON.stringify({ user_token: userToken }) }),
   appleSearch: (q: string) => req<any>(`/api/official/apple/search?q=${encodeURIComponent(q)}`),
+  // Apple 网页登录标记（伴侣窗登录成功后回报，不含凭据）。
+  appleWebSession: (name: string, avatar: string, storefront: string, diag = '') =>
+    req<{ logged_in: boolean; message: string }>('/api/official/apple/web/session', {
+      method: 'POST', body: JSON.stringify({ name, avatar, storefront, diag }),
+    }),
   // YT Music 设备码 OAuth：自备 Google 客户端 ID/密钥，令牌加密存本机。
   youtubeStart: (clientId: string, clientSecret: string) =>
     req<{ key: string; user_code: string; verification_url: string; interval: number; expires_in: number; message: string }>(
@@ -372,7 +380,7 @@ export const api = {
   // 合并进已有本地歌单（同标识去重，added/duplicates/
   // skipped 分开计数，目标歌单名不改）。合并时 added=0
   // 且 duplicates>0 也是成功（歌都已在目标歌单里）。
-  importLocalPlaylist: (platform: string, playlistId: string, name: string, targetId?: string | number) =>
+  importLocalPlaylist: (platform: string, playlistId: string, name: string, targetId?: string | number, songs?: import('./types').Song[]) =>
     req<{
       ok: boolean; id: number; name: string; added: number; skipped: number;
       duplicates?: number; total: number; merged?: boolean; target_id?: number;
@@ -382,6 +390,7 @@ export const api = {
         platform, playlist_id: playlistId, name,
         ...(targetId !== undefined && targetId !== '' && Number(targetId) > 0
           ? { target_id: targetId } : {}),
+        ...(songs && songs.length ? { songs } : {}),
       }),
     }),
   removeLocalPlaylistItem: (playlistId: string, hash: string) =>

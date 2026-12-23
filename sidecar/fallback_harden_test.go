@@ -161,6 +161,7 @@ func TestPlatformBreaker(t *testing.T) {
 
 type hardenFakeClient struct {
 	searchSongs []model.Song
+	searchFn    func(keyword string) ([]model.Song, error)
 	resolveFn   func(song *model.Song, quality string) (string, error)
 	searchCalls int
 	resolveLog  []string
@@ -168,6 +169,9 @@ type hardenFakeClient struct {
 
 func (f *hardenFakeClient) Search(keyword string) ([]model.Song, error) {
 	f.searchCalls++
+	if f.searchFn != nil {
+		return f.searchFn(keyword)
+	}
 	return f.searchSongs, nil
 }
 
@@ -253,5 +257,33 @@ func TestResolveRetryAndBreakerGate(t *testing.T) {
 	}
 	if !strings.Contains(r.fail, "接口无响应") {
 		t.Fatalf("熔断文案应为接口无响应: %s", r.fail)
+	}
+}
+
+// 单平台总预算：搜索一直慢时预算内早停，不拖满竞速总超时
+// （2026-12-23 captain 实测《修炼爱情》等满 30 秒只显缓冲）。
+func TestFallbackPlatformBudget(t *testing.T) {
+	resetHardenState(t)
+	old := fallbackPlatformBudget
+	fallbackPlatformBudget = 1200 * time.Millisecond
+	t.Cleanup(func() { fallbackPlatformBudget = old })
+	src := &model.Song{Name: "修炼爱情", Artist: "林俊杰", Duration: 287}
+	fake := &hardenFakeClient{
+		searchFn: func(keyword string) ([]model.Song, error) {
+			time.Sleep(2 * time.Second)
+			return nil, errors.New("timeout")
+		},
+		resolveFn: func(song *model.Song, quality string) (string, error) {
+			return "", errors.New("不应走到取链")
+		},
+	}
+	start := time.Now()
+	r := tryFallbackPlatform("bilibili", fake, src, "", "hires")
+	elapsed := time.Since(start)
+	if r.ok {
+		t.Fatalf("慢搜索不应成功: %+v", r)
+	}
+	if elapsed > 2500*time.Millisecond {
+		t.Fatalf("预算内应早停，实际 %v", elapsed)
 	}
 }

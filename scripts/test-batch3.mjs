@@ -82,7 +82,7 @@ const smtcEmpty = batch3.buildSmtcState(null, true, 'x', -1, 0);
 check(smtcEmpty.title === '' && smtcEmpty.playing === false
   && smtcEmpty.coverUrl === '' && smtcEmpty.positionSec === 0,
   '没歌时 SMTC 清空不留残影');
-check(batch3.LOCK_SCREEN_NOTE.includes('不开放')
+check(batch3.LOCK_SCREEN_NOTE.includes('塞不进歌词行')
   && batch3.LOCK_SCREEN_NOTE.includes('桌面歌词'),
   '锁屏说明：明说不开放 + 替代方案');
 
@@ -220,8 +220,8 @@ check(player.includes("st.fullscreen_pinyin === '1'"), '拼音默认关');
 check(fsx.includes("id: 'pinyin'") && fsx.includes('annotatePinyin')
   && fsx.includes('<ruby') && css.includes('.fs-ruby rt'),
   '全屏顶栏拼音开关+ruby 注音');
-check(views.includes('PINYIN_DICT_SIZE') && views.includes('查不到的字不标注'),
-  '设置页明说字典覆盖口径');
+check(views.includes('查不到的字不标') && views.includes('多音字取最常见读音'),
+  '设置页注音说明一句人话');
 
 // 3 SMTC：Rust 命令+按钮回通道+前端同步+MediaSession
 check(rust.includes('fn set_smtc_state') && rust.includes('set_smtc_state,')

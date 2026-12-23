@@ -41,7 +41,7 @@ check(views.includes('LocalMusicView') && views.includes('webkitdirectory'), '�
 check(views.includes('ModsLanSection') && views.includes('局域网同步'), '模组+局域网设置区块');
 check(app.includes('lanCommands') && app.includes('lanPushState'), '局域网状态推送+命令执行');
 const login = readFileSync('src/components/LoginModal.tsx', 'utf8');
-check(login.includes('login2-list') && login.includes('登录账号') && login.includes('登录凭据只保存在本机'), '登录页左竖列版式');
+check(login.includes('login2-list') && login.includes('登录账号') && !login.includes('login2-info-card'), '登录页左竖列版式');
 check(css.includes('.login2-item.active') && css.includes('var(--btn-bg') && css.includes('var(--ai-panel'), '登录页颜色随主题变量');
 check(login.includes('netease') && login.includes('QQ音乐') && login.includes('platformQR'), '三平台同时登录入口');
 check(css.includes('.app > .main { grid-column: 2; grid-row: 2; overflow-y: auto; overflow-anchor: none; padding: 24px 28px 16px; background: transparent; scrollbar-width: none; }'), '主页无黑框底、滚动栏隐藏');

@@ -23,6 +23,7 @@ use tauri::{
 };
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
+mod apple_companion;
 #[cfg(windows)]
 mod smtc;
 #[cfg(windows)]
@@ -92,12 +93,12 @@ fn set_smtc_state(
     let _ = (title, artist, album, cover_url, playing, duration_sec, position_sec);
 }
 
-/// 固定外链（设置页字体下载 + 登录弹窗各平台官方注册/登录页）：
+/// 固定外链（设置页字体下载/官方模组页 + 登录弹窗各平台官方注册/登录页）：
 /// 只放行这些固定地址，用系统默认浏览器打开。
 /// 不开放任意 URL，避免前端被注入时拿主进程当跳板打开别的东西。
 #[tauri::command]
 fn open_font_download(url: String) -> Result<(), String> {
-    const ALLOWED: [&str; 16] = [
+    const ALLOWED: [&str; 18] = [
         "https://fonts.google.com/",
         "https://github.com/adobe-fonts/source-han-sans",
         "https://github.com/adobe-fonts/source-han-serif",
@@ -112,23 +113,42 @@ fn open_font_download(url: String) -> Result<(), String> {
         "https://developer.apple.com/account/resources/authkeys/list",
         "https://music.apple.com/",
         "https://open.spotify.com/",
+        "https://accounts.spotify.com/authorize",
         // YT Music 注册页 + 自备 Google 客户端的控制台
         // （漏放行曾报打开浏览器失败，captain 真机实报）。
         "https://music.youtube.com/",
         "https://console.cloud.google.com/",
+        // 设置页模组区「打开官方模组页」按钮。
+        "https://github.com/Knight99-6/Lyrova/tree/main/mods",
     ];
     if !ALLOWED.contains(&url.as_str()) && !url.starts_with("https://accounts.spotify.com/authorize?") {
         return Err("不允许打开这个链接".to_string());
     }
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        Command::new("cmd")
-            .args(["/C", "start", "", &url])
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn()
-            .map_err(|e| format!("打开浏览器失败：{e}"))?;
+        // 不能经 cmd /C start 打开：URL 里的 & 会被 cmd 当命令
+        // 分隔符，Spotify 授权链接只剩 client_id、丢掉
+        // response_type 等参数（captain 真机实报）。ShellExecuteW
+        // 把完整 URL 作为一个参数交给系统默认浏览器，不经 shell。
+        use windows::core::PCWSTR;
+        use windows::Win32::UI::Shell::ShellExecuteW;
+        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+        let verb: Vec<u16> = "open\0".encode_utf16().collect();
+        let target: Vec<u16> = url.encode_utf16().chain([0]).collect();
+        let result = unsafe {
+            ShellExecuteW(
+                None,
+                PCWSTR(verb.as_ptr()),
+                PCWSTR(target.as_ptr()),
+                PCWSTR::null(),
+                PCWSTR::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        // ShellExecuteW 返回值 >32 才算成功，<=32 是错误码。
+        if result.0 as isize <= 32 {
+            return Err(format!("打开浏览器失败：错误码 {}", result.0 as isize));
+        }
     }
     #[cfg(target_os = "macos")]
     Command::new("open")
@@ -3133,6 +3153,8 @@ fn main() {
             set_smtc_state,
             open_font_download,
             open_platform_web_login,
+            apple_companion::apple_companion_open,
+            apple_companion::apple_companion_eval,
             pick_download_dir,
             quit_app
         ])

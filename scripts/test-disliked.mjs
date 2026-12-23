@@ -90,7 +90,7 @@ check(queuePanel.includes('AddToPlaylistButton') && queuePanel.includes('Downloa
   '播放列表每首有歌曲行功能按钮（加歌单/下载/收藏）');
 check(views.includes('只存在这台电脑，不同步到任何平台账号'), '本地歌单提示改准确');
 check(views.includes("fmBody('garbage'"), 'FM 当前歌走酷狗 garbage 上报');
-check(views.includes('selectFmFresh(list') && views.includes('getDislikedCache()'), 'FM 续拉/换歌过滤黑名单');
+check(views.includes('selectFmByStyle(list') && views.includes('filterRecommended(') && views.includes('getDislikedCache()'), 'FM 续拉/换歌过滤黑名单');
 const player = readFileSync('src/lib/player.tsx', 'utf8');
 check(player.includes('removeFromQueue'), '移出队列/跳过当前在 player');
 const server = readFileSync('sidecar/server.go', 'utf8');

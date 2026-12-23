@@ -61,7 +61,7 @@ func youtubePostForm(ctx context.Context, endpoint string, form url.Values) (int
 		return 0, nil, err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := foreignHTTPClient.Do(req)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -255,7 +255,7 @@ func youtubeChannel(ctx context.Context, accessToken string) (id, title, avatar 
 		return "", "", "", err
 	}
 	req.Header.Set("Authorization", "Bearer "+accessToken)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := foreignHTTPClient.Do(req)
 	if err != nil {
 		return "", "", "", err
 	}
@@ -352,7 +352,7 @@ func (s *server) handleYouTubeLibrary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := foreignHTTPClient.Do(req)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, "youtube_unreachable", "连不上 YouTube，检查网络后重试")
 		return

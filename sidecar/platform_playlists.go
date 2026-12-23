@@ -32,6 +32,7 @@ type platformPlaylistClient interface {
 var platformPlaylistNames = map[string]string{
 	"netease": "网易云", "qq": "QQ音乐", "soda": "汽水",
 	"bilibili": "B站", "kuwo": "酷我", "bodian": "波点",
+	"spotify": "Spotify", "apple": "Apple Music",
 }
 
 func newPlatformPlaylistClient(platform, cookie string) (platformPlaylistClient, bool) {
@@ -57,7 +58,7 @@ func newPlatformPlaylistClient(platform, cookie string) (platformPlaylistClient,
 // platformPlaylistsSupported 该平台有没有真实我的歌单接口。
 func platformPlaylistsSupported(platform string) bool {
 	switch platform {
-	case "netease", "qq", "soda":
+	case "netease", "qq", "soda", "spotify", "apple":
 		return true
 	}
 	return false
@@ -76,7 +77,7 @@ func (s *server) handlePlatformPlaylists(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	cookie := s.platformCookie(platform)
-	if cookie == "" {
+	if cookie == "" && !s.officialPlatformLoggedIn(platform) {
 		writeErr(w, http.StatusUnauthorized, "not_logged_in", "还没登录"+name+"，登录后才能看我的歌单")
 		return
 	}
@@ -88,7 +89,7 @@ func (s *server) handlePlatformPlaylists(w http.ResponseWriter, r *http.Request)
 	if limit <= 0 || limit > 50 {
 		limit = 50
 	}
-	client, _ := newPlatformPlaylistClient(platform, cookie)
+	client := s.playlistClientFor(platform, cookie)
 	pl, err := withTimeout(25*time.Second, func() ([]model.Playlist, error) {
 		return client.GetUserPlaylists(page, limit)
 	})
@@ -118,11 +119,11 @@ func (s *server) handlePlatformPlaylistSongs(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	cookie := s.platformCookie(platform)
-	if cookie == "" {
+	if cookie == "" && !s.officialPlatformLoggedIn(platform) {
 		writeErr(w, http.StatusUnauthorized, "not_logged_in", "还没登录"+name)
 		return
 	}
-	client, _ := newPlatformPlaylistClient(platform, cookie)
+	client := s.playlistClientFor(platform, cookie)
 	songs, err := withTimeout(25*time.Second, func() ([]model.Song, error) {
 		return client.GetPlaylistSongs(id)
 	})
@@ -147,6 +148,21 @@ func (s *server) resolvePlatformSong(song *model.Song, quality string) (url, ext
 	}
 	cookie := s.platformCookie(platform)
 	if cookie == "" {
+		// Spotify/Apple 免密钥/网页登录令牌存独立凭据，不在
+		// platformCookie：已登录却报未登录误导 captain
+		// （2026-12-23 实测登录页昵称头像通、点歌报未登录）。
+		// 直取走不通是原生播放不可用（Premium/组件/密钥），
+		// 如实说已登录、转其他平台补播。
+		if s.officialPlatformLoggedIn(platform) {
+			// Spotify 免费账号原生播放走不通是套餐问题，
+			// 明说需 Premium，别笼统说直取不可用。
+			if platform == "spotify" {
+				if premium, known := s.spotifyPremium(); known && !premium {
+					return "", "", "", "Spotify免费账号原生播放不了，需Premium，转其他平台补播", false
+				}
+			}
+			return "", "", "", platformDisplayName(platform) + "已登录但直取不可用，转其他平台补播", false
+		}
 		return "", "", "", platformDisplayName(platform) + "未登录，请在登录页登录" + platformDisplayName(platform), false
 	}
 	client, supported := s.fallbackClient(platform, cookie)
@@ -172,4 +188,27 @@ func (s *server) resolvePlatformSong(song *model.Song, quality string) (url, ext
 		}
 	}
 	return "", "", "", fail, false
+}
+
+// officialPlatformLoggedIn Spotify/Apple 两种登录任一在即算
+// 已登录（免密钥令牌/网页会话存独立凭据，不在 platformCookie）。
+func (s *server) officialPlatformLoggedIn(platform string) bool {
+	switch platform {
+	case "spotify":
+		return s.spotifyWebLoggedIn() || s.platformCookie("spotify") != ""
+	case "apple":
+		return s.appleWebLoggedIn() || s.platformCookie("apple") != ""
+	}
+	return false
+}
+
+func (s *server) playlistClientFor(platform, cookie string) platformPlaylistClient {
+	switch platform {
+	case "spotify":
+		return &spotifyPlaylistClient{s: s}
+	case "apple":
+		return &applePlaylistClient{s: s}
+	}
+	client, _ := newPlatformPlaylistClient(platform, cookie)
+	return client
 }

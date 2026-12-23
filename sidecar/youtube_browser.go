@@ -463,7 +463,7 @@ func youtubeInnerTubePost(ctx context.Context, cookie, endpoint string, body map
 	req.Header.Set("X-Origin", "https://music.youtube.com")
 	req.Header.Set("Origin", "https://music.youtube.com")
 	req.Header.Set("Referer", "https://music.youtube.com/")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := foreignHTTPClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("连不上 YouTube Music，检查网络后重试")
 	}

@@ -68,6 +68,25 @@ func (s *server) ownPlatformLyric(song *model.Song) (string, error) {
 		cp := *song
 		cp.Source = "kuwo"
 		return kuwo.New(s.platformCookie("kuwo")).GetLyrics(&cp)
+	case "spotify":
+		// 逐行歌词（免密钥路 spclient）；自备密钥路无歌词接口，
+		// 失败跨平台找同版。
+		return s.spotifyLyrics(song.ID)
+	case "apple":
+		// 官方路 TTML 逐字；网页登录路歌词经伴侣窗前端取，
+		// sidecar 无凭据，失败跨平台找同版。
+		catalogID := ""
+		if song.Extra != nil {
+			catalogID = song.Extra["catalog_id"]
+		}
+		if catalogID == "" {
+			catalogID = song.ID
+		}
+		ttml, err := s.appleSyllableLyrics("", catalogID)
+		if err != nil {
+			return "", err
+		}
+		return convertTTMLToVerbatimLRC(ttml)
 	}
 	return "", fmt.Errorf("平台 %s 没有歌词接口", platform)
 }

@@ -64,6 +64,8 @@ func categorizeFallbackFail(fail string) (category, label string) {
 		return "no_copyright_or_rights", "无版权或取链失败"
 	case strings.Contains(fail, "无版权"):
 		return "no_copyright", "无版权"
+	case strings.Contains(fail, "免费账号"), strings.Contains(fail, "Premium"):
+		return "rights", "需 Premium"
 	case strings.Contains(fail, "权益不足"), strings.Contains(fail, "试听"),
 		strings.Contains(fail, "付费"), strings.Contains(fail, "VIP"):
 		return "rights", "权益不足"

@@ -34,26 +34,36 @@ const PLATFORMS: { id: PlatformId; label: string; registerUrl: string; icon: str
 const QR_PLATFORMS: PlatformId[] = ['kugou', 'kugou-lite', 'netease', 'qq', 'bilibili', 'soda', 'bodian'];
 
 // 账号头像：走 sidecar 封面代理加载（直连各平台图床易被
-// WebView 拦成破图，YT Music yt3.ggpht.com 实报）；加载失败
-// 或无头像时显示昵称首字占位，不留大空框破图。
+// WebView 拦成破图，YT Music yt3.ggpht.com 实报）；代理图
+// 加载失败先直连原图再兜底（QQ 头像 music-file*.y.qq.com
+// 曾被代理白名单 403 拦成首字，captain 2026-12-22 实报）；
+// 都失败或无头像时显示昵称首字占位，不留大空框破图。
 function AccountAvatar({ src, name, icon, color, className }: {
   src: string; name: string; icon: string; color: string; className: string;
 }) {
   const [url, setUrl] = useState('');
+  const [direct, setDirect] = useState(false);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     let alive = true;
-    setFailed(false); setUrl('');
+    setFailed(false); setDirect(false); setUrl('');
     if (!src) return;
     const abs = src.startsWith('//') ? `https:${src}` : src;
-    api.coverUrl(abs).then((u) => { if (alive) setUrl(u); }).catch(() => { if (alive) setUrl(abs); });
+    api.coverUrl(abs).then((u) => { if (alive) setUrl(u); }).catch(() => { if (alive) { setDirect(true); setUrl(abs); } });
     return () => { alive = false; };
   }, [src]);
   if (!src || failed || !url) {
     const initial = (name || '').trim().charAt(0).toUpperCase();
     return <span className={`${className} login2-avatar-fallback`} style={{ background: color }}>{initial || icon || '♪'}</span>;
   }
-  return <img className={className} src={url} alt="" onError={() => setFailed(true)} />;
+  return <img className={className} src={url} alt="" onError={() => {
+    if (!direct) {
+      setDirect(true);
+      setUrl(src.startsWith('//') ? `https:${src}` : src);
+    } else {
+      setFailed(true);
+    }
+  }} />;
 }
 
 export default function LoginModal({ open, onClose, onLoggedIn, loggedIn: loggedInProp, onLoggedOut }: Props) {
@@ -77,13 +87,17 @@ export default function LoginModal({ open, onClose, onLoggedIn, loggedIn: logged
   // 已登录平台右边先显示账号区（头像/昵称/ID/退出），点
   // 「重新登录」才切回登录表单，防误扫覆盖当前账号。
   const [relogin, setRelogin] = useState(false);
-  const [kugouAccount, setKugouAccount] = useState<{ user_id?: string; vip?: boolean }>({});
-  const [kugouLiteAccount, setKugouLiteAccount] = useState<{ user_id?: string; vip?: boolean; logged_in?: boolean }>({});
+  const [kugouAccount, setKugouAccount] = useState<{ vip?: boolean }>({});
+  const [kugouLiteAccount, setKugouLiteAccount] = useState<{ vip?: boolean; logged_in?: boolean }>({});
   // YT Music 设备码：自备客户端 ID/密钥，右边二维码开验证页
   // +短码，轮询 check 拿 token（sidecar 加密存）。
   const [yt, setYt] = useState({ clientId: '', clientSecret: '' });
   const [ytSession, setYtSession] = useState<{ key: string; userCode: string; qrImg: string; interval: number; kind?: 'device' | 'browser' } | null>(null);
   const [ytMode, setYtMode] = useState<'browser' | 'device'>('browser');
+  // Spotify/Apple 两种登录并存（captain 定）：免密钥/网页登录
+  // 为主，自备密钥官方路保留不删。
+  const [spotifyMode, setSpotifyMode] = useState<'web' | 'official'>('web');
+  const [appleMode, setAppleMode] = useState<'web' | 'official'>('web');
   const [ytMsg, setYtMsg] = useState('');
   const [ytPlaylists, setYtPlaylists] = useState<{ id: string; name: string; count: number }[] | null>(null);
   // 外链打不开时给可复制链接，不只报错（captain 真机实报
@@ -129,19 +143,71 @@ export default function LoginModal({ open, onClose, onLoggedIn, loggedIn: logged
   // 会覆盖新图与 key，图和轮询 key 对不上、扫了永不成功不打勾。
   const qrGenRef = useRef(0);
   const [platform, setPlatform] = useState<PlatformId>('kugou');
-  const [platforms, setPlatforms] = useState<Record<string, { logged_in: boolean; supported?: boolean; name?: string; id?: string; avatar?: string }>>({});
+  const [platforms, setPlatforms] = useState<Record<string, { logged_in: boolean; supported?: boolean; name?: string; avatar?: string }>>({});
   const platformName = PLATFORMS.find((p) => p.id === platform)?.label ?? platform;
   const registerUrl = PLATFORMS.find((p) => p.id === platform)?.registerUrl ?? '';
   const isQR = QR_PLATFORMS.includes(platform);
   useEffect(() => {
     if (open) {
       void api.platforms().then(setPlatforms).catch(() => undefined);
+      // 账号头像/昵称后台异步刷新，延时重拉一次拿新资料。
+      const t = setTimeout(() => { void api.platforms().then(setPlatforms).catch(() => undefined); }, 2500);
+      // 登录页打开期间每 5 秒轮询资料原地更新（captain 定：
+      // 头像昵称自己更新，不用关掉登录页重开、不用重新登录）。
+      // 后端资料 1 分钟过期自动刷、同平台节流防连环打接口，
+      // 这里只读状态不打平台接口。
+      const poll = setInterval(() => {
+        void api.platforms().then(setPlatforms).catch(() => undefined);
+      }, 5000);
       void api.authStatus().then((st) => {
-        setKugouAccount({ user_id: st.user_id, vip: st.vip });
-        setKugouLiteAccount({ user_id: st.lite?.user_id, vip: st.lite?.vip, logged_in: st.lite?.logged_in });
+        setKugouAccount({ vip: st.vip });
+        setKugouLiteAccount({ vip: st.lite?.vip, logged_in: st.lite?.logged_in });
       }).catch(() => undefined);
+      return () => { clearTimeout(t); clearInterval(poll); };
     }
   }, [open, qrRound]);
+
+  // Apple 网页登录资料重同步：资料只在登录瞬间从伴侣窗读一次，
+  // 那时社交资料没就绪就会存空、之后永不更新（captain 真机
+  // 实报已登录没昵称头像）。登录页打开期间已登录就定期经伴侣
+  // 窗重读资料同步回 sidecar，缺资料 15 秒重试、齐全 60 秒
+  // 跟一次平台改名改头像，不用重新登录。
+  const platformsRef = useRef(platforms);
+  platformsRef.current = platforms;
+  const appleSyncBusyRef = useRef(false);
+  const appleSyncAtRef = useRef(0);
+  useEffect(() => {
+    if (!open) return;
+    const syncApple = async () => {
+      const cur = platformsRef.current.apple;
+      if (!cur?.logged_in || appleSyncBusyRef.current) return;
+      const complete = !!(cur.name && cur.avatar);
+      const waitMs = complete ? 60000 : 15000;
+      if (Date.now() - appleSyncAtRef.current < waitMs) return;
+      appleSyncBusyRef.current = true;
+      appleSyncAtRef.current = Date.now();
+      try {
+        const { appleProfile } = await import('../lib/appleCompanion');
+        const prof = await appleProfile();
+        if ((prof.name || prof.avatar) &&
+            (prof.name !== cur.name || prof.avatar !== cur.avatar)) {
+          await api.appleWebSession(prof.name, prof.avatar, prof.storefront || '', prof.diag || '');
+          void api.platforms().then(setPlatforms).catch(() => undefined);
+        } else if (!prof.name && !prof.avatar) {
+          // 空资料也回报诊断到 sidecar 日志（不含凭据），
+          // 分清未就绪、接口拒绝还是账号没建社交资料。
+          await api.appleWebSession('', '', prof.storefront || '', prof.diag || 'empty').catch(() => undefined);
+        }
+      } catch (e) {
+        await api.appleWebSession('', '', '',
+          'eval err:' + (e instanceof Error ? e.message : String(e))).catch(() => undefined);
+      }
+      finally { appleSyncBusyRef.current = false; }
+    };
+    const first = setTimeout(() => { void syncApple(); }, 1500);
+    const timer = setInterval(() => { void syncApple(); }, 15000);
+    return () => { clearTimeout(first); clearInterval(timer); };
+  }, [open]);
 
   // 打开弹窗时同步外部登录状态，决定是否显示「退出登录」。
   useEffect(() => {
@@ -174,7 +240,7 @@ export default function LoginModal({ open, onClose, onLoggedIn, loggedIn: logged
       setImported(null);
       setKuwoImported('');
       setCookie('');
-      setPlatforms((prev) => ({ ...prev, [platform]: { ...prev[platform], logged_in: false } }));
+      setPlatforms((prev) => ({ ...prev, [platform]: { logged_in: false, supported: true } }));
       onLoggedOut?.();
       setMode(platform === 'kuwo' || platform === 'spotify' || platform === 'apple' || platform === 'youtube' || platform === 'soda' ? 'cookie' : 'qr');
       if (isQR) setQrRound((r) => r + 1);
@@ -332,7 +398,7 @@ export default function LoginModal({ open, onClose, onLoggedIn, loggedIn: logged
         if (stopped) return;
         setYtMsg(res.message || '');
         if (res.status === 'success' && res.logged_in) {
-          setPlatforms((prev) => ({ ...prev, youtube: { logged_in: true, supported: true, name: res.name, id: res.id, avatar: res.avatar } }));
+          setPlatforms((prev) => ({ ...prev, youtube: { logged_in: true, supported: true, name: res.name, avatar: res.avatar } }));
           setYtSession(null);
           setRelogin(false);
           onLoggedIn();
@@ -485,33 +551,44 @@ export default function LoginModal({ open, onClose, onLoggedIn, loggedIn: logged
   const curLoggedIn = platform === 'kugou' ? loggedIn
     : platform === 'kugou-lite' ? !!kugouLiteAccount.logged_in
     : !!platforms[platform]?.logged_in;
-  const curAccount = platform === 'kugou'
-    ? { name: kugouAccount.user_id ? `酷狗用户 ${kugouAccount.user_id}` : '酷狗账号', id: kugouAccount.user_id ?? '', avatar: '', extra: kugouAccount.vip ? 'VIP' : '' }
-    : platform === 'kugou-lite'
-    ? { name: kugouLiteAccount.user_id ? `概念版用户 ${kugouLiteAccount.user_id}` : '酷狗概念版账号', id: kugouLiteAccount.user_id ?? '', avatar: '', extra: kugouLiteAccount.vip ? 'VIP' : '' }
-    : { name: platforms[platform]?.name || `${platformName}账号`, id: platforms[platform]?.id ?? '', avatar: platforms[platform]?.avatar ?? '', extra: '' };
+  // 头像昵称（v3）：拉不到昵称显示平台名，绝不显示账号 ID。
+  const curVip = (platform === 'kugou' && kugouAccount.vip) || (platform === 'kugou-lite' && kugouLiteAccount.vip);
+  const curAccount = {
+    name: platforms[platform]?.name || platformName,
+    avatar: platforms[platform]?.avatar ?? '',
+    extra: curVip ? 'VIP' : '',
+  };
+  const loggedCount = PLATFORMS.filter(({ id }) =>
+    id === 'kugou' ? loggedIn : id === 'kugou-lite' ? !!kugouLiteAccount.logged_in : !!platforms[id]?.logged_in).length;
   const curMeta = PLATFORMS.find((x) => x.id === platform);
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal login2" onClick={(e) => e.stopPropagation()}>
         <div className="login2-side">
-          <h2>登录账号</h2>
+          <div className="login2-side-head">
+            <h2>登录账号</h2>
+            <span className="login2-count">{loggedCount} / {PLATFORMS.length}</span>
+          </div>
           <div className="login2-list">
             {PLATFORMS.map(({ id, label, icon, color }) => {
               const info = platforms[id];
               const isIn = id === 'kugou' ? loggedIn : id === 'kugou-lite' ? !!kugouLiteAccount.logged_in : !!info?.logged_in;
               const vip = (id === 'kugou' && kugouAccount.vip) || (id === 'kugou-lite' && kugouLiteAccount.vip);
-              const sub = isIn ? `已登录${vip ? ' · VIP' : ''}` : '未登录';
+              const displayName = isIn && info?.name ? info.name : label;
+              const sub = isIn ? `${label} · 已登录${vip ? ' · VIP' : ''}` : '未登录';
               return (
                 <button key={id} className={`login2-item${platform === id ? ' active' : ''}`}
                   onClick={() => switchPlatform(id)}>
-                  <span className="login2-icon" style={{ background: `color-mix(in srgb, ${color} 20%, transparent)`, color }}>{icon || '♪'}</span>
+                  <span className="login2-avatar-wrap">
+                    <AccountAvatar src={isIn ? info?.avatar ?? '' : ''} name={displayName} icon={icon} color={color} className="login2-item-avatar" />
+                    <span className="login2-badge">{icon || '♪'}</span>
+                  </span>
                   <span className="login2-item-text">
-                    <span className="login2-item-name">{label}</span>
+                    <span className="login2-item-name">{displayName}</span>
                     <span className={`login2-item-sub${isIn ? ' in' : ''}`}>{isIn && <i className="login2-dot" />}{sub}</span>
                   </span>
-                  {isIn && info?.avatar && <AccountAvatar src={info.avatar} name={info.name || label} icon={icon} color={color} className="login2-item-avatar" />}
+                  {platform === id && <span className="login2-chevron">›</span>}
                 </button>
               );
             })}
@@ -526,26 +603,34 @@ export default function LoginModal({ open, onClose, onLoggedIn, loggedIn: logged
           {!(curLoggedIn && !relogin) && <h3>登录到 {platformName}</h3>}
           {curLoggedIn && !relogin ? (
             <div className="login2-account">
-              <AccountAvatar src={curAccount.avatar} name={curAccount.name} icon={curMeta?.icon || ''} color="" className="login2-avatar" />
-              <div className="login2-account-name">{curAccount.name}</div>
-              <div className="login2-account-sub">{platformName}{curAccount.id ? ` · ID ${curAccount.id}` : ''}</div>
-              <div className="login2-account-status"><i className="login2-dot" />已登录{curAccount.extra ? ` · ${curAccount.extra}` : ''}</div>
-              <div className="login2-account-actions">
-                {platform === 'youtube' && (
-                  <button className="btn login2-btn-primary" disabled={busy} onClick={async () => {
-                    setBusy(true); setError('');
-                    try { const res = await api.youtubeLibrary(); setYtPlaylists(res.playlists); }
-                    catch (e) { setError(e instanceof Error ? e.message : '拉歌单失败'); }
-                    finally { setBusy(false); }
-                  }}>{busy ? '拉取中…' : '查看歌单'}</button>
-                )}
-                <button className="btn ghost login2-btn-secondary" onClick={() => { setRelogin(true); if (isQR) setQrRound((r) => r + 1); }}>重新登录</button>
-                <button className="login2-btn-danger" onClick={() => void doLogout()}>退出登录</button>
+              <div className="login2-account-card">
+                <div className="login2-account-top">
+                  <span className="login2-avatar-wrap lg">
+                    <AccountAvatar src={curAccount.avatar} name={curAccount.name} icon={curMeta?.icon || ''} color={curMeta?.color || ''} className="login2-avatar" />
+                    <span className="login2-badge lg">{curMeta?.icon || '♪'}</span>
+                  </span>
+                  <div className="login2-account-meta">
+                    <div className="login2-account-name">{curAccount.name}</div>
+                    <div className="login2-account-sub">{platformName} · 已登录{curAccount.extra ? ` · ${curAccount.extra}` : ''}</div>
+                    <span className="login2-status-pill"><i className="login2-dot" />登录正常</span>
+                  </div>
+                </div>
+                <div className="login2-account-actions">
+                  <button className="btn login2-btn-primary" onClick={() => { setRelogin(true); if (isQR) setQrRound((r) => r + 1); }}>重新登录</button>
+                  {platform === 'youtube' && (
+                    <button className="btn ghost login2-btn-secondary" disabled={busy} onClick={async () => {
+                      setBusy(true); setError('');
+                      try { const res = await api.youtubeLibrary(); setYtPlaylists(res.playlists); }
+                      catch (e) { setError(e instanceof Error ? e.message : '拉歌单失败'); }
+                      finally { setBusy(false); }
+                    }}>{busy ? '拉取中…' : '查看歌单'}</button>
+                  )}
+                  <button className="login2-btn-danger" onClick={() => void doLogout()}>退出登录</button>
+                </div>
               </div>
               {platform === 'youtube' && ytPlaylists && (ytPlaylists.length
                 ? <ul className="login2-yt-list">{ytPlaylists.map((pl) => <li key={pl.id}>{pl.name}（{pl.count} 首）</li>)}</ul>
                 : <p className="hint small">官方接口没返回歌单（YT Music 资料库歌单不一定在 YouTube 歌单里）。</p>)}
-              <p className="login2-account-note">登录凭据只保存在本机。过期后点「重新登录」即可，不影响其他平台。</p>
             </div>
           ) : (<>
           {platform === 'soda' ? (
@@ -566,13 +651,13 @@ export default function LoginModal({ open, onClose, onLoggedIn, loggedIn: logged
                 <button className={ytMode === 'device' ? 'active' : ''} onClick={() => setYtMode('device')}>设备码（备用）</button>
               </div>
               {ytMode === 'browser' ? (<>
-              <p className="hint small">点下面按钮打开浏览器，在里面登录你的 Google 账号就行，不用建 Google Cloud 项目。登录后自动导入，只取 YouTube/Google 必需的登录凭据加密存本机，不碰你日常浏览器的其他站点。凭据几周会过期，过期再点一次重新登录。能读资料库/歌单，不参与补播。</p>
+              <p className="hint small">点下面在浏览器里登录 Google 账号，登录后自动导入，过期重新登录即可。</p>
               <button className="btn" disabled={busy} onClick={() => void startYouTubeBrowser()}>
                 {busy ? '打开中…' : '浏览器登录 Google 账号'}
               </button>
               {ytMsg && <p className="hint">{ytMsg}</p>}
               </>) : (<>
-              <p className="hint small">官方设备码登录（没有 App 扫码），要用你自己的 Google 客户端。点下面按钮直达 Google Cloud，照步骤建好把 ID 和密钥填回来：</p>
+              <p className="hint small">要用你自己的 Google 客户端，按下面步骤建好填回来：</p>
               <button className="btn ghost" onClick={() => void openExternal('https://console.cloud.google.com/')}>
                 去 Google Cloud 创建客户端
               </button>
@@ -583,7 +668,7 @@ export default function LoginModal({ open, onClose, onLoggedIn, loggedIn: logged
                 <li>「凭据 → 创建凭据 → OAuth 客户端 ID」，类型选「电视和受限输入设备」；</li>
                 <li>把客户端 ID 和密钥填下面，生成后手机扫码输短码授权。</li>
               </ol>
-              <p className="hint small">令牌加密存本机、可自动续期，能读资料库/歌单，不参与补播。未实测，不一定成功；失败不影响其他平台。</p>
+              <p className="hint small">未实测，不一定成功，失败不影响其他平台。</p>
               <input value={yt.clientId} onChange={(e) => setYt({ ...yt, clientId: e.target.value })}
                 placeholder="你的 Google 客户端 ID" />
               <input value={yt.clientSecret} onChange={(e) => setYt({ ...yt, clientSecret: e.target.value })}
@@ -604,7 +689,25 @@ export default function LoginModal({ open, onClose, onLoggedIn, loggedIn: logged
             </div>
           ) : platform === 'spotify' ? (
             <div className="cookie-box">
-              <p className="hint small">官方接入，用你自己的开发者应用：去 developer.spotify.com/dashboard 建应用，Redirect URI 填 http://127.0.0.1:8765/callback，把 Client ID 粘下面。播放控制需 Premium 且先打开 Spotify 设备；不参与补播。注意：Spotify 接入未实测，不一定成功；失败不影响其他平台登录与播放。</p>
+              <div className="login131-pills">
+                <button className={spotifyMode === 'web' ? 'active' : ''} onClick={() => setSpotifyMode('web')}>免密钥授权</button>
+                <button className={spotifyMode === 'official' ? 'active' : ''} onClick={() => setSpotifyMode('official')}>自备密钥（官方）</button>
+              </div>
+              {spotifyMode === 'web' ? (<>
+              <p className="hint small">点下面打开 Spotify 授权页登录同意即可，播放需 Premium，非官方接入可能失效。</p>
+              <button className="btn" disabled={busy} onClick={async () => {
+                setBusy(true); setError('');
+                try {
+                  const res = await api.spotifyWebStart();
+                  setOfficialMsg(res.message);
+                  const { invoke } = await import('@tauri-apps/api/core');
+                  await invoke('open_font_download', { url: res.auth_url });
+                } catch (e) { setError(e instanceof Error ? e.message : '启动 Spotify 授权失败'); }
+                finally { setBusy(false); }
+              }}>{busy ? '启动中…' : '用 Spotify 账号授权登录'}</button>
+              {officialMsg && <p className="hint">{officialMsg}，授权完点任意平台再切回看 ✓。</p>}
+              </>) : (<>
+              <p className="hint small">去 developer.spotify.com/dashboard 建应用，Redirect URI 填 http://127.0.0.1:8765/callback，把 Client ID 粘下面（未实测，播放需 Premium）。</p>
               <input value={official.clientId} onChange={(e) => setOfficial({ ...official, clientId: e.target.value })}
                 placeholder="你的 Spotify Client ID" />
               <button className="btn" disabled={busy || !official.clientId.trim()} onClick={async () => {
@@ -618,10 +721,51 @@ export default function LoginModal({ open, onClose, onLoggedIn, loggedIn: logged
                 finally { setBusy(false); }
               }}>{busy ? '启动中…' : '用 Spotify 官方授权登录'}</button>
               {officialMsg && <p className="hint">{officialMsg}，授权完点任意平台再切回看 ✓。</p>}
+              </>)}
             </div>
           ) : platform === 'apple' ? (
             <div className="cookie-box">
-              <p className="hint small">官方接入，用你自己的 Apple Developer：填 Team ID、Key ID、.p8 私钥（或现成 Developer Token），保存后点授权登录你的 Apple Music。需 Apple Music 订阅；不参与补播。注意：Apple Music 接入未实测，不一定成功；失败不影响其他平台登录与播放。</p>
+              <div className="login131-pills">
+                <button className={appleMode === 'web' ? 'active' : ''} onClick={() => setAppleMode('web')}>网页登录</button>
+                <button className={appleMode === 'official' ? 'active' : ''} onClick={() => setAppleMode('official')}>自备密钥（官方）</button>
+              </div>
+              {appleMode === 'web' ? (<>
+              <p className="hint small">点下面打开 Apple Music 网页登录 Apple ID，播放需订阅，非官方接入可能失效。</p>
+              <button className="btn" disabled={busy} onClick={async () => {
+                setBusy(true); setError('');
+                try {
+                  const { appleCompanionOpen, appleStatus, appleProfile } =
+                    await import('../lib/appleCompanion');
+                  await appleCompanionOpen(true);
+                  setOfficialMsg('已打开 Apple Music 网页，登录后点下面「我已登录」确认');
+                  // 轮询登录态：登好自动记录并隐藏伴侣窗。
+                  for (let i = 0; i < 150; i++) {
+                    await new Promise((r) => setTimeout(r, 2000));
+                    try {
+                      const st = await appleStatus();
+                      if (st.authorized) {
+                        // 社交资料可能还没就绪：空资料重试几次再存，
+                        // 存空了靠打开登录页的定期重同步补（见上）。
+                        let prof = await appleProfile().catch(() => ({ name: '', avatar: '', storefront: st.storefront }));
+                        for (let k = 0; k < 3 && !prof.name && !prof.avatar; k++) {
+                          await new Promise((r) => setTimeout(r, 2000));
+                          prof = await appleProfile().catch(() => prof);
+                        }
+                        const saved = await api.appleWebSession(prof.name, prof.avatar, prof.storefront || st.storefront);
+                        setOfficialMsg(saved.message);
+                        setPlatforms((prev) => ({ ...prev, apple: { logged_in: true, supported: true, name: prof.name, avatar: prof.avatar } }));
+                        await appleCompanionOpen(false);
+                        onLoggedIn();
+                        break;
+                      }
+                    } catch { /* 页面还没加载好，继续等 */ }
+                  }
+                } catch (e) { setError(e instanceof Error ? e.message : '打开 Apple Music 网页失败'); }
+                finally { setBusy(false); }
+              }}>{busy ? '等待登录…' : '打开 Apple Music 网页登录'}</button>
+              {officialMsg && <p className="hint">{officialMsg}</p>}
+              </>) : (<>
+              <p className="hint small">填 Team ID、Key ID 和 .p8 私钥（或 Developer Token）保存后授权，未实测，播放需订阅。</p>
               <input value={official.teamId} onChange={(e) => setOfficial({ ...official, teamId: e.target.value })} placeholder="Team ID" />
               <input value={official.keyId} onChange={(e) => setOfficial({ ...official, keyId: e.target.value })} placeholder="Key ID" />
               <textarea value={official.p8} onChange={(e) => setOfficial({ ...official, p8: e.target.value })}
@@ -652,11 +796,12 @@ export default function LoginModal({ open, onClose, onLoggedIn, loggedIn: logged
                 finally { setBusy(false); }
               }}>{busy ? '授权中…' : '保存配置并授权 Apple Music'}</button>
               {officialMsg && <p className="hint">{officialMsg}</p>}
+              </>)}
             </div>
           ) : platform === 'kuwo' ? (
             <div className="cookie-box">
-              <button className="btn" onClick={() => void openWebLogin()}>网页登录（自动抓取）</button>
-              <p className="hint small">在应用内打开酷我官网登录（手机号或 QQ/微信/微博第三方登录都行，第三方会弹出授权窗），登录后自动保存，不用手动复制。自动抓取失败再手动导入：</p>
+              <button className="btn" onClick={() => void openWebLogin()}>微信/QQ扫码登录（官网网页）</button>
+              <p className="hint small">点上面打开酷我官网，选微信或 QQ 图标扫码登录，自动保存；失败再手动导入：</p>
               <ol className="hint steps">
                 <li>浏览器打开 www.kuwo.cn 登录（没账号先点下面去官方注册）；</li>
                 <li>F12 → 网络 → 刷新 → 点任意请求 → 请求标头里复制 Cookie 整串；</li>
@@ -699,11 +844,11 @@ export default function LoginModal({ open, onClose, onLoggedIn, loggedIn: logged
                  `${platformName} App 扫一扫 · 等待扫码`}
               </p>
               {platform === 'kugou-lite' && (
-                <p className="hint small">用酷狗概念版 App 扫这张码。概念版与正式版分开存、互不覆盖；播放时正式版优先，正式版没版权或取链失败才用概念版补，来源会标「酷狗概念版」。</p>
+                <p className="hint small">用酷狗概念版 App 扫码，与正式版分开存，播放优先正式版、取不到才用概念版补。</p>
               )}
               {platform === 'soda' && !smsExtra && (
                 <>
-                  <p className="hint small">备用方式：汽水 App 扫码查询很容易被限流，优先用上面「抖音扫码」。二维码约 5 分钟过期。先用汽水 App 扫码并在手机上确认，再点下面按钮完成登录，不要提前点、不要连点；确认后可能还要短信验证，验证完才打勾。</p>
+                  <p className="hint small">优先用抖音扫码；用汽水 App 扫码确认后（可能还要短信验证）再点下面完成，不要提前点。</p>
                   <button className="btn" disabled={!qrImg || sodaArmed || sodaCooling || status === 'failed' || status === 'expired'}
                     onClick={() => { sodaArmedRef.current = true; setSodaArmed(true); }}>
                     {sodaArmed ? '正在确认登录…' : sodaCooling ? '稍等几秒再点…' : '我已扫码确认，完成登录'}
@@ -756,10 +901,10 @@ export default function LoginModal({ open, onClose, onLoggedIn, loggedIn: logged
             <div className="cookie-box">
               <button className="btn" onClick={() => void openWebLogin()}>{platform === 'soda' ? '抖音扫码登录' : '网页登录（自动抓取）'}</button>
               <p className="hint small">{platform === 'soda'
-                ? '在应用内打开抖音官网，点登录后用抖音 App 扫码确认，登录后自动保存为汽水登录，不用手动复制。汽水和抖音是同一账号，歌单/补播都用这个登录。'
+                ? '在应用内打开抖音官网用抖音 App 扫码，登录后自动保存为汽水登录。'
                 : platform === 'qq'
-                ? '在应用内打开 QQ音乐官网登录（QQ 或微信入口都行），登录后自动保存，不用手动复制。微信扫码也可以直接切到扫码页的「微信扫码」。'
-                : `在应用内打开${platformName}官网登录，登录后自动保存，不用手动复制。`}</p>
+                ? '在应用内打开 QQ音乐官网登录（QQ 或微信都行），登录后自动保存。'
+                : `在应用内打开${platformName}官网登录，登录后自动保存。`}</p>
               {kuwoImported && (
                 <div>
                   <p className="hint">{kuwoImported}</p>
@@ -770,7 +915,7 @@ export default function LoginModal({ open, onClose, onLoggedIn, loggedIn: logged
           ) : (
             <div className="cookie-box">
               <button className="btn" onClick={() => void openWebLogin()}>网页登录（自动合并）</button>
-              <p className="hint small">在应用内打开酷狗官网登录，登录后自动合并，不用手动复制 Cookie。也可以手动导入：</p>
+              <p className="hint small">在应用内打开酷狗官网登录后自动合并，也可以手动导入：</p>
               <ol className="hint steps">
                 <li>浏览器打开 www.kugou.com 登录；</li>
                 <li>F12 → 网络 → 刷新 → 点任意请求 → 请求标头里复制 Cookie 整串；</li>

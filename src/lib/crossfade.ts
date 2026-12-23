@@ -122,3 +122,21 @@ export function retryDelayMs(attempt: number): number {
 export function shouldRetryPlayback(failedAttempts: number): boolean {
   return failedAttempts < MAX_PLAYBACK_RETRIES;
 }
+
+// 缓冲看门狗（2026-12-23 captain 实测《修炼爱情》一直缓冲）：
+// waiting/stalled 只显「缓冲中」没有超时，上游发了响应头就
+// 断流/滴水时 error 事件不触发、play() 不结算，能无限缓冲。
+// 缓冲持续本值且播放进度没推进，判定卡死，自动重取链换源；
+// 重试用尽走最终失败自动下一首，不无限等。
+export const BUFFERING_STALL_MS = 12000;
+
+/** 缓冲是否卡死：bufferingSince 为进入缓冲时刻（ms），
+ * lastProgressAt 为最近一次进度推进时刻（ms）。 */
+export function bufferingStalled(
+  bufferingSince: number, lastProgressAt: number, now: number,
+  stallMs: number = BUFFERING_STALL_MS,
+): boolean {
+  if (!Number.isFinite(bufferingSince) || bufferingSince <= 0) return false;
+  const since = Math.max(bufferingSince, Number.isFinite(lastProgressAt) ? lastProgressAt : 0);
+  return now - since >= stallMs;
+}

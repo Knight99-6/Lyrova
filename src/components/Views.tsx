@@ -1,5 +1,6 @@
 import { memo, useEffect, useRef, useState } from 'react';
 import { api, sidecarBase } from '../lib/api';
+import { applePlaylists, applePlaylistSongs } from '../lib/appleCompanion';
 import { normalizeSongMemory } from '../lib/songMemory';
 import { OPEN_FONT_DOWNLOADS, downloadOpenFont } from '../lib/customFonts';
 import { usePlayer, usePlayerSettings } from '../lib/player';
@@ -22,7 +23,8 @@ import { AUTO_UPDATE_KEY, CURRENT_VERSION, autoUpdateEnabled, checkForUpdate } f
 import type { UpdateResult } from '../lib/updateCheck';
 import { filterDislikedSongs, filterRecommended } from '../lib/disliked';
 import { getDislikedCache, markDisliked, useDisliked } from '../lib/dislikedStore';
-import { FM_FETCH_BATCHES, FM_HISTORY_KEEP, FM_MODES, FM_REFILL_REMAINING, FM_SEEN_STORAGE_KEY, FM_TARGET_FRESH, fmRetryDelayMs, mergeFmSeen, parseFmSeen, pickFmFallback, recycleFmBatch, selectFmFresh } from '../lib/fm';
+import { FM_HISTORY_KEEP, FM_MODES, FM_REFILL_REMAINING, FM_SEEN_STORAGE_KEY, FM_STYLES, FM_STYLE_STORAGE_KEY, FM_TARGET_FRESH, fetchFmPool, fmFetchBatches, fmRetryDelayMs, mergeFmSeen, parseFmSeen, parseFmStyle, pickFmFallback, recycleFmBatch, selectFmByStyle } from '../lib/fm';
+import type { FmStyle } from '../lib/fm';
 import { parsePlaylistCoverSelection, pickPlaylistCovers, playlistCoverSelectionKey, togglePlaylistCoverSelection } from '../lib/playlistCover';
 import { ALBUM_SORTS, sortAlbums } from '../lib/batch7';
 import type { AlbumSort } from '../lib/batch7';
@@ -34,7 +36,6 @@ import {
   groupHistoryByDay, historyTimeLabel, isLocalSong, probeBatches,
 } from '../lib/batch3';
 import type { DuplicateGroup, ProbeVerdict } from '../lib/batch3';
-import { PINYIN_DICT_SIZE } from '../lib/pinyin';
 import type { FsWheelAction, MonitorInfoLike } from '../lib/batch2';
 import type { WeeklyReport } from '../lib/weeklyReport';
 
@@ -482,7 +483,13 @@ export function ListView({ view, go, onBack }: { view: Extract<View, { name: 'pl
   useEffect(() => {
     setLoading(true);
     setError('');
-    const load = view.name === 'playlist' && view.platform ? api.platformPlaylistSongs(view.platform, view.id)
+    const load = view.name === 'playlist' && view.platform === 'apple'
+      ? applePlaylistSongs(view.id).then((songs) => ({ songs })).catch(async (e) => {
+          // 官方路（自备密钥）歌单经 sidecar，伴侣窗没登录时回退。
+          try { return await api.platformPlaylistSongs('apple', view.id); }
+          catch { throw e; }
+        })
+      : view.name === 'playlist' && view.platform ? api.platformPlaylistSongs(view.platform, view.id)
       : view.name === 'playlist' ? api.playlistSongs(view.id)
       : view.name === 'album' ? api.albumSongs(view.id)
       : api.toplistSongs(view.id);
@@ -600,6 +607,8 @@ const PLATFORM_PLAYLIST_SECTIONS = [
   { platform: 'netease', name: '网易云' },
   { platform: 'qq', name: 'QQ音乐' },
   { platform: 'soda', name: '汽水' },
+  { platform: 'spotify', name: 'Spotify' },
+  { platform: 'apple', name: 'Apple Music' },
 ] as const;
 
 export function MyView({ go, onLogin, refreshKey = 0 }: { go: (v: View) => void; onLogin: () => void; refreshKey?: number }) {
@@ -645,6 +654,18 @@ export function MyView({ go, onLogin, refreshKey = 0 }: { go: (v: View) => void;
         // 「登录已失效」旧错误（captain 重扫仍没歌单）。
         setPlatformErrors((prev) => ({ ...prev, [sec.platform]: '' }));
         void (async () => {
+          if (sec.platform === 'apple') {
+            // 网页登录歌单经伴侣窗；失败再试官方路 sidecar。
+            try {
+              const pls = await applePlaylists();
+              setPlatformLists((prev) => ({ ...prev, apple: pls }));
+              return;
+            } catch {
+              const r = await api.platformPlaylists('apple', 1, 50);
+              setPlatformLists((prev) => ({ ...prev, apple: r.playlists }));
+              return;
+            }
+          }
           const all: Playlist[] = [];
           const seen = new Set<string>();
           for (let page = 1; page <= 20; page++) {
@@ -686,13 +707,13 @@ export function MyView({ go, onLogin, refreshKey = 0 }: { go: (v: View) => void;
       {error && <p className="error">{error}</p>}
       {auth?.logged_in && auth.app_expired && (
         <p className="hint">
-          酷狗 App 登录已被顶掉（多为手机端登录互踢或风控，不是自然过期）：高音质取链和云歌单暂时不可用，网页登录不受影响。重新扫码可恢复，但会反过来顶掉手机端，请自行决定。
+          酷狗 App 登录被顶掉了，重新扫码能恢复，但会顶掉手机端。
           {' '}<button className="btn ghost sm" onClick={onLogin}>重新扫码</button>
         </p>
       )}
       {auth?.logged_in && auth.cookie_source === 'web' && (
         <p className="hint">
-          当前仅网页登录，拿不到真实的我的歌单。用酷狗 App 扫码补上 App 登录字段后会自动导入。
+          只网页登录看不到我的歌单，用酷狗 App 扫码补登录后自动导入。
           {' '}<button className="btn ghost sm" onClick={onLogin}>扫码补登录</button>
         </p>
       )}
@@ -717,7 +738,7 @@ export function MyView({ go, onLogin, refreshKey = 0 }: { go: (v: View) => void;
           </div>
         </div>
       ))}
-      <p className="hint">B站/酷我/波点没有可用的用户歌单接口，暂不能导入歌单（补播不受影响）。</p>
+      <p className="hint">B站、酷我、波点的歌单导入不了，不影响补播。</p>
     </div>
   );
 }
@@ -1044,9 +1065,7 @@ export function CachedView({ go }: { go: (v: View) => void }) {
     <div className="view">
       <h1>已缓存</h1>
       <p className="hint">
-        听过的歌会自动缓存到本地，点这里的歌直接从本地播，断网也能听。
-        {items.length > 0 && `共 ${items.length} 首 / ${formatBytes(totalBytes)}。`}
-        想换个音质重新下载，先删掉这首的缓存再播。
+        听过的歌会自动存到本地，断网也能听{items.length > 0 ? `（共 ${items.length} 首 / ${formatBytes(totalBytes)}）` : ''}，想换音质先删掉缓存再播。
       </p>
       {loading && <p className="hint">加载中…</p>}
       {error && <p className="error">{error}</p>}
@@ -1102,7 +1121,7 @@ export function LocalMusicView() {
   return (
     <div className="view">
       <h1>本地音乐</h1>
-      <p className="hint">导入本地音频文件或整个文件夹，拷进数据目录保存，之后点歌直接播。支持 mp3/flac/wav/ogg/m4a/aac/opus/wma。</p>
+      <p className="hint">导入文件或整个文件夹，支持 mp3/flac/wav/ogg/m4a/aac/opus/wma，导入后点歌直接播。</p>
       <div className="setting-row local-import-row">
         <label className="local-import-field"><span>导入文件</span><input type="file" multiple accept="audio/*,.flac,.wma" disabled={busy}
           onChange={(e) => { void doImport(e.target.files); e.target.value = ''; }} /></label>
@@ -1132,11 +1151,28 @@ function ModsLanSection() {
     void api.mods().then((r) => { setMods(r.mods); setModsDir(r.dir); }).catch(() => undefined);
     void api.lan().then(setLan).catch(() => undefined);
   }, []);
+  // 官方模组页：走现有安全外链函数（主进程只放行固定地址，
+  // 系统默认浏览器打开），打不开给可复制的完整链接。
+  const openOfficialMods = async () => {
+    const url = 'https://github.com/Knight99-6/Lyrova/tree/main/mods';
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      await invoke('open_font_download', { url });
+    } catch {
+      if (!window.open(url, '_blank', 'noopener')) {
+        setMsg('打开浏览器失败，复制这个链接到浏览器打开：' + url);
+      }
+    }
+  };
   return (
     <>
       <section className="setting-block">
         <h2>模组</h2>
-        <p className="hint">模组放数据目录 mods/ 下（每个模组一个文件夹，含 mod.json，可带 mod.css/mod.js），启用后重启或刷新生效。只加载你自己放的模组，示例模组默认禁用。目录：{modsDir}</p>
+        <p className="hint">模组放 {modsDir}（每个模组一个文件夹，含 mod.json，可带 mod.css/mod.js），启用后刷新生效，只加载你自己放的，示例模组默认禁用。</p>
+        <div className="setting-row">
+          <span className="hint">官方模组在 GitHub 仓库 mods/ 目录（歌词柔光、界面字号加大、全屏顶栏自动隐藏），下载后把文件夹放进上面的目录再启用；模组 JS 以本机权限运行，只装可信来源。</span>
+          <button className="btn sm ghost" onClick={() => void openOfficialMods()}>打开官方模组页（GitHub）</button>
+        </div>
         {mods.map((m) => (
           <div className="setting-row" key={m.id}>
             <label>{m.name} {m.version}</label>
@@ -1159,8 +1195,7 @@ function ModsLanSection() {
           </button>
         </div>
         <p className="hint">
-          开启后同一局域网的手机/电脑打开下面地址（带配对码），能看当前播放并遥控上一首/播放暂停/下一首。关闭立即停监听。
-          {lan?.enabled && <>地址：{lan.url}</>}
+          开启后同一 Wi-Fi 下的手机打开下面地址就能遥控播放，关闭立即停。{lan?.enabled && <>地址：{lan.url}</>}
         </p>
         {msg && <p className="hint">{msg}</p>}
       </section>
@@ -1481,8 +1516,7 @@ function SearchHistoryBackup() {
     <section className="setting-block">
       <h2>搜索历史备份</h2>
       <p className="hint">
-        Lyrova 没有云服务器，搜索历史不会自动跨设备同步——这里不假装云同步。
-        换设备时在本机导出备份文件，带到另一台导入，会和那台的搜索历史合并去重。
+        搜索历史只存本机，换设备导出备份文件导入合并。
       </p>
       <div className="setting-row backup-row">
         <label>备份文件</label>
@@ -1733,9 +1767,7 @@ export const SettingsView = memo(function SettingsView() {
           <span className="hint">{p.appThemeBgShade}%</span>
         </div>
         <p className="hint">
-          自定义上传图片或视频作主界面背景，界面半透明叠在上面，视频循环静音播放；
-          背景太亮看不清字就把暗遮罩调大。
-          文件存数据目录（D 盘），上限 200MB。{p.appThemeBgName ? `当前背景：${p.appThemeBgName}` : '还没上传背景。'}
+          上传图片或视频作主界面背景（上限 200MB），太亮看不清字就调大暗遮罩{p.appThemeBgName ? `，当前：${p.appThemeBgName}` : ''}。
         </p>
       </section>
       <section className="setting-block">
@@ -1763,9 +1795,7 @@ export const SettingsView = memo(function SettingsView() {
           )}
         </div>
         <p className="hint">
-          上传图片或视频作全屏歌词背景（视频循环静音，上限 200MB，存 D 盘数据目录，与主界面背景分开）。
-          开启后替代版式渐变/封面底；全屏「透明」滑杆控制它透出桌面的程度，装饰仍叠在背景上面，歌词在最上层。
-          {p.fullscreenBgName ? `当前：${p.fullscreenBgName}` : '还没上传。'}
+          上传图片或视频作全屏歌词背景（上限 200MB，与主界面背景分开），开启后替代版式背景，装饰和歌词仍在上面{p.fullscreenBgName ? `，当前：${p.fullscreenBgName}` : ''}。
         </p>
       </section>
       <section className="setting-block">
@@ -1780,9 +1810,7 @@ export const SettingsView = memo(function SettingsView() {
           </button>
         </div>
         <p className="hint">
-          每首歌单独记住版式、装饰、透明度、歌词位置、音质、全屏自定义背景（音量是全局的，不按歌记），以及桌面/全屏各自的颜色、字间距、翻译设置和桌面歌词样式，
-          调好自动存，下次播这首直接按记好的效果播；没记过的歌用全局设置。
-          关闭后不套用也不记录，全局设置照常。
+          每首歌单独记住版式、装饰、背景、颜色等设置，下次播这首自动套用，没记过的用全局设置。
         </p>
         <div className="setting-row">
           <label>全局模式</label>
@@ -1794,9 +1822,7 @@ export const SettingsView = memo(function SettingsView() {
           </button>
         </div>
         <p className="hint">
-          开启后，当前选定的版式、装饰、背景等整套变成全局，所有歌都用这套，
-          不再被每首歌的歌曲记忆覆盖，之后调整也只改全局；歌曲记忆记录保留不删，
-          关闭全局模式后恢复按歌套用。全屏顶栏「更多」里也能开关。
+          开启后所有歌都用当前这套版式、装饰和背景，不再按每首歌的记忆切换，关掉恢复按歌套用。
         </p>
         <div className="setting-row">
           <label>新歌自动推荐版式</label>
@@ -1808,10 +1834,7 @@ export const SettingsView = memo(function SettingsView() {
           </button>
         </div>
         <p className="hint">
-          第一次播的歌按曲风自动套一个版式（古风→落花化蝶、英文歌→深空掠影、
-          长时长慢歌→雨落成诗），全屏会短暂提示，
-          推荐结果记进这首歌的歌曲记忆；之后你手动改版式以手动为准，不再自动覆盖。
-          拿不准的歌不乱套，照常用全局版式。需要歌曲记忆开启才生效。
+          第一次播的歌按曲风自动选版式并记进歌曲记忆，你手动改过就以手动为准，需要歌曲记忆开启。
         </p>
         <SongMemoryManage />
       </section>
@@ -1824,18 +1847,14 @@ export const SettingsView = memo(function SettingsView() {
             ...qualityOptions.map((q) => ({ value: q.value, label: qualityLabel(q.value), badge: q.vip ? 'VIP' : undefined })),
           ]}
           onChange={(val) => void save({ quality: val })} />
-        <p className="hint">只列服务端真实有的四档：标准 128k、高品质 320k、无损、Hi-Res。实际拿到什么以播放条显示为准，取不到所选档位时自动回退（可能返回更高音质）。</p>
+        <p className="hint">拿不到所选音质会自动降档，实际音质看播放条。</p>
         <div className="setting-row">
           <label>弱网自动降音质</label>
           <button className="btn" onClick={() => p.setQualityNetworkAuto(!p.qualityNetworkAuto)}>
             {p.qualityNetworkAuto ? '已开启，点击关闭' : '已关闭，点击开启'}
           </button>
         </div>
-        <p className="hint">
-          网络差时自动把取链档位降下来少卡顿（2G/省流→标准，3G→高品质，带宽低→无损封顶），
-          只降这一次播放，不改你选的档位和歌曲记忆；网络恢复后下一首自动回所选档。
-          播放条左边实际音质会如实显示降后的档。读不到网络状态时不降。
-        </p>
+        <p className="hint">弱网自动降档只影响当前这首。</p>
       </section>
       <section className="setting-block">
         <h2>重启恢复</h2>
@@ -1851,8 +1870,7 @@ export const SettingsView = memo(function SettingsView() {
           </button>
         </div>
         <p className="hint">
-          打开应用时把上次的队列、歌曲和进度放回播放条，暂停等你按播放，不自动出声。
-          关闭时会清掉已保存的播放状态。
+          打开应用时恢复上次的队列、歌曲和进度，暂停等你按播放，不自动出声。
         </p>
       </section>
       <section className="setting-block">
@@ -1910,7 +1928,7 @@ export const SettingsView = memo(function SettingsView() {
             onChange={(e) => void save({ cache_max_bytes: String(Math.round(Number(e.target.value) * (1 << 30))) })}
           />
         </div>
-        <p className="hint">超出上限按最久没播的顺序淘汰（LRU）。已缓存的歌在左侧「已缓存」页里，点播直接走本地，断网也能听。</p>
+        <p className="hint">超出上限先删最久没播的，已缓存的歌断网也能听。</p>
         <button className="btn danger" onClick={() => { void api.clearCache().then(refresh); }}>清空缓存</button>
       </section>
       <section className="setting-block">
@@ -1941,8 +1959,7 @@ export const SettingsView = memo(function SettingsView() {
           )}
         </div>
         <p className="hint">
-          默认目录：{settings.download_dir_default || '数据目录下的 downloads 文件夹'}（Lyrova 数据目录里的 downloads 文件夹）。
-          点「选择文件夹」在弹窗里点选即可，不用粘贴路径；选完立即保存。点歌曲后面的 ⬇ 下载到这里，完成会显示落盘路径。
+          点歌曲后面的 ⬇ 就下载到这里，默认是 {settings.download_dir_default || '数据目录下的 downloads 文件夹'}，选完立即保存。
         </p>
         {downloadDirErr && <p className="hint">{downloadDirErr}</p>}
         <div className="setting-row">
@@ -2026,9 +2043,7 @@ export const SettingsView = memo(function SettingsView() {
             onChange={(val) => p.setFullscreenWheelAction(val as FsWheelAction)} />
         </div>
         <p className="hint">
-          全屏歌词页滚鼠标滚轮做什么：默认关闭（和原来一样，滚轮只在音量控件上调音量）；
-          切句是下滚跳下一句、上滚跳上一句；调音量是整页滚轮调音量。
-          菜单和播放列表打开时滚轮照常滚动菜单，不劫持。
+          选全屏页滚轮是切句还是调音量，菜单打开时滚轮照常滚菜单。
         </p>
         <div className="setting-row">
           <label>合唱模式</label>
@@ -2037,15 +2052,10 @@ export const SettingsView = memo(function SettingsView() {
           </button>
         </div>
         <p className="hint">
-          双人对唱分色：当前行和下一行两种颜色交替预告；
-          歌词带「男：/女：/合：」声部标记时按标记分色，合唱句用两色混合。
-          默认关，关时全屏观感和原来完全一样；全屏顶栏「合唱」按钮也能开关。
+          开启后对唱歌词按声部分两种颜色显示，合唱句用两色混合。
         </p>
         <p className="hint">
-          全屏歌词的字体、颜色、字号、字间距、翻译与桌面歌词分开设置，互不影响；
-          全屏页顶栏颜色圆点、「A−/A+」、「距−/距+」、「译」与这里同步。
-          歌词快慢对不齐时在全屏顶栏「歌词微调」用 −0.1/+0.1 步进（±2 秒），
-          每首歌单独记住，桌面歌词和多屏歌词同步偏移。
+          全屏的字体、颜色、字号、字间距和翻译与桌面歌词分开设置，互不影响。
         </p>
       </section>
       <section className="setting-block">
@@ -2074,11 +2084,7 @@ export const SettingsView = memo(function SettingsView() {
           <button className="btn sm ghost" onClick={refreshMonitors}>刷新屏幕列表</button>
         </div>
         <p className="hint">
-          在选定的屏幕上全屏显示歌词（当前句逐字填充 + 下一句预告 + 封面歌名），
-          跟随全屏的配色、字体、字号、合唱分色和歌词微调，与主窗口播放同步；
-          主窗口照常操作。自动选屏优先选非主屏；只有一块屏时会开在主屏上全屏，
-          盖住主窗口，关掉多屏歌词即可回来。插拔显示器后点「刷新屏幕列表」再选。
-          {monitors.length === 0 ? '当前读不到显示器列表（浏览器预览开不了多屏窗口）。' : ''}
+          在选的屏幕上全屏显示歌词、跟主窗口同步播放，只有一块屏时会盖住主窗口，关掉即可回来。{monitors.length === 0 ? '当前读不到显示器列表。' : ''}
         </p>
       </section>
       <section className="setting-block">
@@ -2094,9 +2100,7 @@ export const SettingsView = memo(function SettingsView() {
           </button>
         </div>
         <p className="hint">
-          透明置顶的歌词条贴在桌面上，逐字高亮；可拖动改位置（会记住），
-          主窗口最小化到托盘时继续显示。鼠标悬停歌词条会出现工具条
-          （切歌/喜欢/随机/循环/锁定）和关闭按钮。
+          透明歌词条贴在桌面上逐字高亮，可拖动，悬停出现工具条，主窗口收起也继续显示。
         </p>
         <div className="setting-row">
           <label>同步全屏配色</label>
@@ -2108,10 +2112,7 @@ export const SettingsView = memo(function SettingsView() {
           </button>
         </div>
         <p className="hint">
-          开启后桌面歌词正文/高亮色跟随全屏当前配色（切版式、改全屏双色都会跟），
-          只同步颜色，桌面样式、字号、字间距不变。手动改桌面歌词颜色（工具条色块
-          或下面设置）会自动关掉同步、以手动色为准；关掉同步恢复桌面自己记的颜色，
-          重新开启即再跟随全屏。
+          开启后桌面歌词颜色跟随全屏，手动改桌面颜色会自动关掉同步。
         </p>
         <div className="setting-row">
           <label>歌词翻译</label>
@@ -2142,7 +2143,7 @@ export const SettingsView = memo(function SettingsView() {
           />
           <span>{p.desktopLyricStyle.colorDeepenLevel}%</span>
         </div>
-        <p className="hint">歌词太淡时拉深：0=关，越大未唱、次行和前后句越浓，有色颜色越饱和压暗，鼠标远离自动半透明也淡得越浅；60 以上加强得更快，100 最深。样式形状和动画不变。桌面歌词工具条「深」按钮也能拉同一条深度。默认 0。</p>
+        <p className="hint">歌词太淡就拉大，越大颜色越浓，默认 0 是关。</p>
         <div className="setting-row">
           <label>样式</label>
           <Dropdown value={p.desktopLyricStyle.variant} ariaLabel="桌面歌词样式"
@@ -2156,11 +2157,7 @@ export const SettingsView = memo(function SettingsView() {
             onChange={(val) => p.setDesktopLyricStyle({ badge: val as typeof p.desktopLyricStyle.badge })} />
         </div>
         <p className="hint">
-          字角标是唱到的字右上角的小装饰（旧版定版形状位置不变，
-          另有薄膜微泡、远星微辉两个新角标）：
-          跟随样式为原样（星芒逐字四角星芒、樱雪诗行/月下听澜/冰晶凝霜各带角标，
-          其余样式无）；选无则全部去掉（星芒逐字其他效果不动）；
-          选具体角标则所有桌面样式都显示该角标。
+          字角标是唱到的字右上角的小装饰，可选跟随样式、无或具体角标。
         </p>
         <div className="setting-row">
           <label>歌词动画</label>
@@ -2169,11 +2166,7 @@ export const SettingsView = memo(function SettingsView() {
             onChange={(val) => p.setLyricAnim(val as LyricAnimStyle)} />
         </div>
         <p className="hint">
-          歌词动画桌面歌词与全屏通用：点亮（原有逐字点亮）/逐字升起/波浪律动/
-          模糊聚焦/逐字填充。作用于桌面横排样式（素心细语/双行对望）与全屏
-          普通行式版式；自带动画的版式不叠加、以版式自身为准——全屏星轨折信/
-          雨落成诗/落花化蝶/深空掠影/星团环绕/暮光旋升/潮汐星尘、竖琴诗行、漫天星词，桌面星芒逐字与竖排
-          家族保持原动画。
+          桌面和全屏共用这套逐字动画，自带动画的版式不叠加。
         </p>
         <div className="setting-row">
           <label>字体</label>
@@ -2273,11 +2266,7 @@ export const SettingsView = memo(function SettingsView() {
           <span>{p.desktopLyricStyle.opacity}%</span>
         </div>
         <p className="hint">
-          样式、字体、字号、字间距、颜色、透明度改完即时生效，不用重开桌面歌词；字间距 0 为各样式基础字距，桌面歌词工具条「距−/距+」和「式」样式菜单也能调，与这里同步。
-          正文颜色是未唱部分，高亮颜色是已唱覆盖那层；未改色时显示当前样式定版色（樱花粉/冰晶蓝等），改色后显示自定义色，点样式默认色块回定版；
-          全部样式都支持双色：正文色管未唱/次行，高亮色管已唱/当前/角标/粒子；未自定义时星芒逐字与竖排四版保持定版配色，改了哪色哪色立即跟随，点样式默认回定版。
-          双行/竖排的次行有译文时显示译文，没有才显示下一句。
-          背景透明度 0 为全透明，调高给歌词加深色衬底。
+          样式、字体、字号、字间距、颜色和透明度改完立即生效，工具条里调的与这里同步。
         </p>
         <div className="setting-row">
           <label>锁定桌面歌词</label>
@@ -2289,9 +2278,7 @@ export const SettingsView = memo(function SettingsView() {
           </button>
         </div>
         <p className="hint">
-          锁定后歌词窗鼠标穿透：拖不动、点不着，不挡桌面操作，
-          悬停工具条（切歌/喜欢/随机/循环/锁定）也不再出现。
-          解锁在这里或托盘菜单「解锁桌面歌词」，任一处都行。
+          锁定后鼠标穿透、不挡桌面操作，解锁在这里或托盘菜单。
         </p>
         <div className="setting-row">
           <label>强制覆盖所有窗口</label>
@@ -2303,21 +2290,14 @@ export const SettingsView = memo(function SettingsView() {
           </button>
         </div>
         <p className="hint">
-          开启后迷你播放器和桌面歌词强制置顶、定时重申，
-          尽量盖在所有窗口和全屏应用之上（独占全屏游戏仍可能盖过，
-          这是 Windows 机制）；关闭后恢复普通窗口层级，
-          会被其他窗口遮住。默认开启。
+          开启后迷你播放器和桌面歌词尽量盖在所有窗口之上，独占全屏游戏仍可能盖过它。
         </p>
       </section>
       <section className="setting-block">
         <h2>全局快捷键</h2>
         <ShortcutSettings />
         <p className="hint">
-          应用内快捷键（窗口在前时）：空格 播放/暂停 · ← 上一首 · → 下一首
-          · ↑ 音量加 · ↓ 音量减 · 全屏歌词时 L 下一个版式 / Shift+L 上一个版式。
-          在搜索框等输入框里打字时不触发。
-          全屏歌词（默认 Ctrl+Alt+Shift+F）和桌面歌词（默认 Ctrl+Alt+Shift+L）是全局快捷键，
-          应用内外都能开关，可在上面改绑。
+          窗口在前时：空格播放/暂停，←/→切歌，↑/↓调音量，全屏时 L/Shift+L 换版式，输入框打字时不触发；全屏/桌面歌词的全局快捷键在上面改绑。
         </p>
       </section>
       <section className="setting-block">
@@ -2356,9 +2336,7 @@ export const SettingsView = memo(function SettingsView() {
           ))}
         </div>
         <p className="hint">
-          10 段均衡，预设或手动滑杆。歌曲记忆开时按歌记：这首调的只记这首，切歌套各首自己的，没记过的歌用全局均衡；记忆关/全局模式改的是全局。
-          平直等于关闭（不接音频处理链）；选了非平直才启用，
-          播放中调整立即生效。
+          选预设或手动拉滑杆立即生效，歌曲记忆开时按歌记，平直等于关闭。
         </p>
       </section>
       <ModsLanSection />
@@ -2371,9 +2349,7 @@ export const SettingsView = memo(function SettingsView() {
           </button>
         </div>
         <p className="hint">
-          开启后全屏装饰动画关闭（星轨/雨丝/气泡等不再飘动，律动条静止），
-          逐字动画（升起/波浪/模糊）降级为静态点亮，桌面歌词同步降级；
-          版式本身的 CSS 动画也停。歌词填充进度照常显示。默认关。
+          开启后关掉装饰和逐字动画，歌词进度照常显示。
         </p>
         <div className="setting-row">
           <label>歌词字号档位</label>
@@ -2399,20 +2375,12 @@ export const SettingsView = memo(function SettingsView() {
           </button>
         </div>
         <p className="hint">
-          全屏歌词每个汉字上方标拼音（普通行式版式：氛围/双行大字/粒子/
-          唱片/极简；自带排版的版式不叠加）。本地字典内置 {PINYIN_DICT_SIZE} 字，
-          覆盖歌词高频字和阑珊、缱绻、旖旎这类常见生僻字；查不到的字不标注，
-          多音字取最常见读音，个别句子可能标错。全屏顶栏「拼」按钮也能开关。默认关。
+          开启后全屏歌词汉字上方标拼音，查不到的字不标，多音字取最常见读音。
         </p>
       </section>
       <section className="setting-block">
         <h2>锁屏与系统媒体</h2>
         <p className="hint">{LOCK_SCREEN_NOTE}</p>
-        <p className="hint">
-          锁屏/音量浮层上的播放、暂停、上一首、下一首按钮可直接控制 Lyrova；
-          键盘媒体键同样可用。想在别的屏幕上看歌词，用上面「多屏歌词」；
-          贴在桌面上看，用「桌面歌词」。
-        </p>
       </section>
       <section className="setting-block">
         <h2>音量与上手引导</h2>
@@ -2482,13 +2450,10 @@ export const SettingsView = memo(function SettingsView() {
           }}>{autoUpdate ? '已开启，点击关闭' : '已关闭，点击开启'}</button>
         </div>
         <p className="hint">
-          更新从 GitHub 的 Lyrova 发布页来。自动检查开启时，启动后每天最多查一次，
-          有新版会在主界面顶部提示，不会自动下载或安装；手动点「检查更新」随时可查。
+          自动检查开启时每天最多查一次，有新版只提示不自动下载。
         </p>
         <p className="hint">
-          Lyrova v0.1.0-mvp · 音源：酷狗音乐（第三方封装的私有接口，非官方开放 API，随时可能因官方改接口而失效）
-          <br />本地没音乐时，首页靠推荐和榜单填充；登录状态、播放历史、收藏、歌词缓存存在本机 SQLite。
-          <br />本地导入、AI主题、模组、局域网同步已支持。
+          Lyrova，音源为各平台非官方接口、随时可能失效，登录、历史、收藏和缓存都存在本机。
         </p>
       </section>
       {msg && <p className="hint">{msg}</p>}
@@ -2843,6 +2808,17 @@ export function LocalPlaylistsView({ go }: { go: (v: View) => void }) {
     const secs = [{ platform: 'kugou', name: '酷狗' }, { platform: 'kugou-lite', name: '酷狗概念版' }, ...PLATFORM_PLAYLIST_SECTIONS];
     for (const sec of secs) {
       void (async () => {
+        if (sec.platform === 'apple') {
+          try {
+            const pls = await applePlaylists();
+            setImportLists((prev) => ({ ...prev, apple: pls }));
+            return;
+          } catch {
+            const r = await api.platformPlaylists('apple', 1, 50);
+            setImportLists((prev) => ({ ...prev, apple: r.playlists }));
+            return;
+          }
+        }
         const all: Playlist[] = [];
         const seen = new Set<string>();
         for (let page = 1; page <= 20; page++) {
@@ -2864,7 +2840,11 @@ export function LocalPlaylistsView({ go }: { go: (v: View) => void }) {
 
   const doImport = (platform: string, pl: Playlist) => {
     void run(async () => {
-      const r = await api.importLocalPlaylist(platform, pl.id, pl.name, importTarget || undefined);
+      // Apple 网页登录歌曲经伴侣窗取，随导入请求进 sidecar。
+      const songs = platform === 'apple'
+        ? await applePlaylistSongs(pl.id).catch(() => undefined)
+        : undefined;
+      const r = await api.importLocalPlaylist(platform, pl.id, pl.name, importTarget || undefined, songs);
       setImportMsg(`${r.merged ? '已合并进' : '已导入'}「${r.name}」新增 ${r.added} 首${r.duplicates ? `，重复跳过 ${r.duplicates} 首` : ''}${r.skipped ? `，无标识跳过 ${r.skipped} 首` : ''}`);
       await loadList();
     }, '导入失败');
@@ -2891,7 +2871,7 @@ export function LocalPlaylistsView({ go }: { go: (v: View) => void }) {
             </button>
             {coverPickOpen && (
               <div>
-                <p className="hint">勾选最多四首，歌单封面按勾选顺序拼 2×2；不选就自动用前四首有封面的歌。选的歌删掉后自动补齐。</p>
+                <p className="hint">最多选四首拼成 2×2 封面，不选就自动用前四首有封面的歌。</p>
                 {items.filter((x) => x.cover).map((x) => (
                   <label key={x.id} className="setting-row">
                     <input
@@ -2949,7 +2929,7 @@ export function LocalPlaylistsView({ go }: { go: (v: View) => void }) {
       {importMsg && <p className="hint">{importMsg}</p>}
       {importOpen && (
         <div>
-          <p className="hint">从已登录平台导入歌单为本地歌单（酷狗/酷狗概念版/网易云/QQ音乐/汽水），歌曲来源会保存，播放走来源直取或严格补播。</p>
+          <p className="hint">把已登录平台（酷狗/概念版/网易云/QQ音乐/汽水/Spotify/Apple Music）的歌单导入成本地歌单，播放时优先用原平台、取不到再补播。</p>
           <label className="hint">导入到：
             <Dropdown value={importTarget} ariaLabel="导入到"
               options={[
@@ -3138,11 +3118,16 @@ export function FmView({ go, active }: { go: (v: View) => void; active: boolean 
   const [msg, setMsg] = useState('');
   const [garbageBusy, setGarbageBusy] = useState(false);
   const [retryTick, setRetryTick] = useState(0);
+  const [fmStyle, setFmStyle] = useState<FmStyle>(() => parseFmStyle(
+    typeof localStorage !== 'undefined' ? localStorage.getItem(FM_STYLE_STORAGE_KEY) : null));
+  const fmStyleRef = useRef(fmStyle);
+  fmStyleRef.current = fmStyle;
+  const historyRef = useRef<{ at: number; songs: Song[] }>({ at: 0, songs: [] });
   const fetchingRef = useRef(false);
   const attemptRef = useRef(0);
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const loadedRef = useRef(false);
-  // 已播/已入队记忆（持久化 300 键）：去重不只看当前队列，
+  // 已播/已入队记忆（持久化 2000 键）：去重不只看当前队列，
   // 重启/换一批也不再把刚播过的歌推回来打转。
   const seenRef = useRef<string[] | null>(null);
   if (seenRef.current === null) {
@@ -3159,6 +3144,16 @@ export function FmView({ go, active }: { go: (v: View) => void; active: boolean 
   const playerRef = useRef(p);
   playerRef.current = p;
 
+  const loadFmHistory = async (): Promise<Song[]> => {
+    if (Date.now() - historyRef.current.at < 5 * 60_000) return historyRef.current.songs;
+    try {
+      const r = await api.history(200);
+      const songs = r.items.map((x) => ({ ...x, id: x.id || x.hash }));
+      historyRef.current = { at: Date.now(), songs };
+      return songs;
+    } catch { return historyRef.current.songs; }
+  };
+
   const fmBody = (action: string, remain: number, seed?: Song | null, mode = 'normal') => ({
     action,
     remain,
@@ -3170,51 +3165,43 @@ export function FmView({ go, active }: { go: (v: View) => void; active: boolean 
     mode,
   });
 
-  // 扩池拉歌：最多 FM_FETCH_BATCHES 批，normal/small/peak
-  // 轮换、种子歌逐批推进到上一批最后一首、remain 恒 0 要
-  // 整批（旧逻辑 remain=剩余数，服务端只补几首小池反复回）。
-  // 凑够 FM_TARGET_FRESH 首全新歌（挡已播记忆+黑名单）才停；
-  // 拉到的全部候选也带回，拉不到全新时供最久没播回炉。
+  // 扩池拉歌：真机每批只回 5 首，旧四批最多 20 首凑不满
+  // 24 首目标。按风格打 6-10 批、模式起点轮换，先攒候选
+  // 池再按熟悉/尝鲜/混合挑，不再每批先到先得。批与批
+  // 并行打（首批单独拿种子、其余每波 4 批，种子轮换），
+  // 旧串行逐批 await 要等 5-8 个接口往返，换一批明显慢。
   const fetchFmExpanded = async (
-    queue: Song[], index: number, seed: Song | null,
+    queue: Song[], index: number, seed: Song | null, style = fmStyleRef.current,
   ): Promise<{ fresh: Song[]; returned: Song[] }> => {
-    const fresh: Song[] = [];
-    const returned: Song[] = [];
-    let curSeed = seed;
-    let lastError: unknown = null;
-    for (let i = 0; i < FM_FETCH_BATCHES && fresh.length < FM_TARGET_FRESH; i++) {
-      let list: Song[];
-      try {
-        list = await api.fm(fmBody(
-          i === 0 && !curSeed ? 'login' : 'play', 0, curSeed, FM_MODES[i % FM_MODES.length]));
-      } catch (e) {
-        lastError = e;
-        if (fresh.length > 0) break;
-        if (i === FM_FETCH_BATCHES - 1) throw e;
-        continue;
-      }
-      if (list.length === 0) break;
-      returned.push(...list);
-      const batch = filterRecommended(
-        selectFmFresh(list, [...queue, ...fresh], index, seenRef.current || []),
-        getDislikedCache());
-      fresh.push(...batch);
-      const last = list[list.length - 1];
-      if (last && last.id !== curSeed?.id) curSeed = last;
-    }
+    const history = await loadFmHistory();
+    const maxBatches = fmFetchBatches(style);
+    const modeOffset = Math.floor(Math.random() * FM_MODES.length);
+    const pickFrom = (returned: Song[]) => filterRecommended(
+      selectFmByStyle(returned, queue, index, seenRef.current || [], history, style),
+      getDislikedCache());
+    const { returned, lastError } = await fetchFmPool<Song>({
+      maxBatches,
+      initialSeed: seed,
+      fetchBatch: (i, curSeed) => api.fm(fmBody(
+        i === 0 && !curSeed ? 'login' : 'play', 0, curSeed,
+        FM_MODES[(modeOffset + i) % FM_MODES.length])),
+      pickCount: (list) => pickFrom(list).length,
+    });
+    const fresh = pickFrom(returned);
     if (fresh.length === 0 && returned.length === 0 && lastError) throw lastError;
     return { fresh, returned };
   };
 
-  const loadInitial = async () => {
+  const loadInitial = async (style = fmStyleRef.current) => {
     loadedRef.current = true;
     setLoading(true);
     setError('');
     try {
-      const { fresh, returned } = await fetchFmExpanded([], 0, null);
+      const { fresh, returned } = await fetchFmExpanded(songs, 0, null, style);
       const list = fresh.length > 0 ? fresh
-        : filterRecommended(pickFmFallback(returned, [], 0, seenRef.current || [], FM_TARGET_FRESH), getDislikedCache());
-      rememberFm(list);
+        : filterRecommended(pickFmFallback(returned, songs, 0, seenRef.current || [], FM_TARGET_FRESH), getDislikedCache());
+      // 只显示不入队不记已播：旧逻辑换一批就把整批记成
+      // 已播，池子被自己烧小、回炉总挑回同一批。
       setSongs(list);
     } catch (e) {
       setError(e instanceof Error ? e.message : '私人 FM 加载失败');
@@ -3236,12 +3223,46 @@ export function FmView({ go, active }: { go: (v: View) => void; active: boolean 
     if (list.length === 0) return;
     attemptRef.current = 0;
     setMsg('');
+    rememberFm(list);
     void p.playSong(list[0], list, { source: 'fm' });
   };
 
-  const visible = filterRecommended(songs, disliked);
   const remaining = p.queue.length - 1 - p.index;
   const fmActive = p.queueSource === 'fm' && !!p.current;
+  // FM 在播时列表直接跟队列走（当前+待播），续拉自动出现；
+  // 旧逻辑停在首批列表，看着像一直那一批歌。
+  const visible = filterRecommended(fmActive ? p.queue.slice(p.index) : songs, disliked);
+
+  // 换一批：在播时列表跟队列走，只 setSongs 界面看不见
+  // （captain 实报点了没反应）——必须把待播整批换掉，
+  // 当前歌不动；没在播才走首批列表刷新。
+  const refreshBatch = async () => {
+    if (loading) { return; }
+    if (!fmActive) { void loadInitial(); return; }
+    setLoading(true);
+    setError('');
+    setMsg('正在换一批…');
+    try {
+      const { fresh: expanded, returned } = await fetchFmExpanded(p.queue, p.index, p.current);
+      if (playerRef.current.queueSource !== 'fm') return;
+      const fresh = expanded.length > 0 ? expanded
+        : filterRecommended(
+          pickFmFallback(returned, p.queue, p.index, seenRef.current || [], FM_TARGET_FRESH),
+          getDislikedCache());
+      if (fresh.length === 0) {
+        setMsg('没拉到新歌，待播先不变，再点换一批重试。');
+        return;
+      }
+      attemptRef.current = 0;
+      rememberFm(fresh);
+      p.replaceUpcomingQueue(fresh);
+      setMsg(`已换一批 ${fresh.length} 首，当前歌播完接新批。`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '换一批失败');
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const scheduleRetry = (why: string) => {
     const delay = fmRetryDelayMs(attemptRef.current);
@@ -3292,7 +3313,6 @@ export function FmView({ go, active }: { go: (v: View) => void; active: boolean 
         } else {
           p.appendQueue(fresh, FM_HISTORY_KEEP);
         }
-        setSongs((prev) => [...prev, ...fresh.filter((s) => !prev.some((x) => x.id === s.id))].slice(-120));
         setMsg(`已续拉 ${fresh.length} 首进队列，无限连播中。`);
       })
       .catch((e) => {
@@ -3334,7 +3354,8 @@ export function FmView({ go, active }: { go: (v: View) => void; active: boolean 
       const list = await api.fm(fmBody('garbage', Math.max(0, remaining)));
       const prefix = p.queue.slice(0, p.index + 1);
       const fresh0 = filterRecommended(
-        selectFmFresh(list, prefix, p.index, seenRef.current || []), getDislikedCache());
+        selectFmByStyle(list, prefix, p.index, seenRef.current || [],
+          await loadFmHistory(), fmStyleRef.current), getDislikedCache());
       const fresh = fresh0.length > 0 ? fresh0
         : filterRecommended(pickFmFallback(list, prefix, p.index, seenRef.current || []), getDislikedCache());
       if (fresh.length === 0) {
@@ -3360,16 +3381,27 @@ export function FmView({ go, active }: { go: (v: View) => void; active: boolean 
     <div className="view">
       <div className="view-head-row">
         <h1>私人 FM</h1>
-        <button className="btn ghost sm" disabled={loading} onClick={() => void loadInitial()}>
+        <button className="btn ghost sm" disabled={loading} onClick={() => void refreshBatch()}>
           {loading ? '加载中…' : '换一批'}
         </button>
       </div>
+      <div className="tabs" role="tablist" aria-label="私人 FM 风格">
+        {FM_STYLES.map((x) => (
+          <button key={x.id} role="tab" aria-selected={fmStyle === x.id}
+            className={fmStyle === x.id ? 'active' : ''} disabled={loading}
+            onClick={() => {
+              setFmStyle(x.id); fmStyleRef.current = x.id;
+              try { localStorage.setItem(FM_STYLE_STORAGE_KEY, x.id); } catch { /* 存不了只影响记忆 */ }
+              if (!fmActive) void loadInitial(x.id);
+            }}>{x.label}</button>
+        ))}
+      </div>
       <p className="hint">
-        按你的口味无限连播，队列快播完自动续拉。
-        {fmActive ? `当前队列还剩 ${Math.max(0, remaining)} 首。` : '点播放全部或任意一首开始。'}
+        {FM_STYLES.find((x) => x.id === fmStyle)?.hint}，队列快播完自动续拉。
+        {fmActive ? `当前队列还剩 ${Math.max(0, remaining)} 首，换风格从下一批续拉生效。` : '点播放全部或任意一首开始。'}
       </p>
       {error && (
-        <p className="error">{error} <button className="btn ghost sm" onClick={() => void loadInitial()}>重试</button></p>
+        <p className="error">{error} <button className="btn ghost sm" onClick={() => void refreshBatch()}>重试</button></p>
       )}
       {msg && <p className="hint">{msg}</p>}
       {loading && visible.length === 0 && <p className="hint">加载中…</p>}
@@ -3381,6 +3413,7 @@ export function FmView({ go, active }: { go: (v: View) => void; active: boolean 
           key={s.id + i} song={s} index={i} queue={visible}
           onPlay={(song) => {
             attemptRef.current = 0;
+            rememberFm(visible);
             void p.playSong(song, visible, { source: 'fm' });
           }}
           onArtist={(song) => goArtist(go, song)}

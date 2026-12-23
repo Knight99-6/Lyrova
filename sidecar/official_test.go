@@ -29,8 +29,10 @@ func TestSpotifyAuthURL(t *testing.T) {
 		t.Fatal(err)
 	}
 	q := u.Query()
-	if q.Get("client_id") != "client123" || q.Get("redirect_uri") != spotifyRedirectURI ||
-		q.Get("code_challenge_method") != "S256" || q.Get("state") != "state1" ||
+	if q.Get("client_id") != "client123" || q.Get("response_type") != "code" ||
+		q.Get("redirect_uri") != spotifyRedirectURI ||
+		q.Get("code_challenge_method") != "S256" || q.Get("code_challenge") == "" ||
+		q.Get("state") != "state1" ||
 		!strings.Contains(q.Get("scope"), "streaming") {
 		t.Fatalf("auth url params wrong: %s", u)
 	}

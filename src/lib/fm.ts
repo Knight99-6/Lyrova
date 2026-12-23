@@ -15,16 +15,89 @@ export const FM_REFILL_REMAINING = 4;
 export const FM_RECENT_EXCLUDE = 10;
 export const FM_HISTORY_KEEP = 20;
 export const FM_RECYCLE_BATCH = 5;
-export const FM_SEEN_KEEP = 300;
-export const FM_FETCH_BATCHES = 4;
+export const FM_SEEN_KEEP = 2000;
+export const FM_FETCH_BATCHES = 8;
 export const FM_TARGET_FRESH = 24;
+// 扩池并行度：首批单独打（拿种子歌），其余每波最多
+// 4 批并行。旧逻辑 6-10 批串行 await，每批一次酷狗
+// 接口往返，换一批要等 5-8 个往返叠起来（captain
+// 实报响应慢）；并行后最多 3 波往返。封顶 4 是防
+// 同账号瞬间打太多批招风控，不全开。
+export const FM_FETCH_CONCURRENCY = 4;
 export const FM_MODES = ['normal', 'small', 'peak', 'normal'] as const;
 export const FM_SEEN_STORAGE_KEY = 'lyrova-fm-seen-v1';
+export const FM_STYLE_STORAGE_KEY = 'lyrova-fm-style-v1';
+export type FmStyle = 'familiar' | 'fresh' | 'mixed';
+export const FM_STYLES: readonly { id: FmStyle; label: string; hint: string }[] = [
+{ id: 'familiar', label: '熟悉', hint: '多推常听歌手和听过的歌' },
+{ id: 'fresh', label: '尝鲜', hint: '避开听过的歌，优先没听过的歌手' },
+{ id: 'mixed', label: '混合', hint: '熟悉和尝鲜各一半' },
+];
+export function parseFmStyle(raw: string | null | undefined): FmStyle {
+return raw === 'familiar' || raw === 'fresh' || raw === 'mixed' ? raw : 'mixed';
+}
+export function fmFetchBatches(style: FmStyle): number {
+return style === 'fresh' ? 10 : style === 'familiar' ? 6 : FM_FETCH_BATCHES;
+}
 
 export interface FmSongLike {
 id: string;
 name?: string;
 artist?: string;
+}
+
+// 扩池拉歌编排：首批单独打拿种子歌，之后每波最多
+// concurrency 批并行，种子从已返回的歌里轮换取不同
+// 的（保住旧串行逻辑逐批换种子扩池的多样性，不拿
+// 同一种子并行打回同一批）。凑够 target 首可挑的就
+// 停；一整波没新增歌也停（旧逻辑连续两批没新增停，
+// 并行一波四批全没新增更说明池子见底）；单批失败
+// 不拖垮整波，全失败才把 lastError 交回调用方。
+export async function fetchFmPool<T extends FmSongLike>(options: {
+  maxBatches: number;
+  target?: number;
+  concurrency?: number;
+  initialSeed?: T | null;
+  fetchBatch: (batch: number, seed: T | null) => Promise<T[]>;
+  pickCount: (returned: T[]) => number;
+}): Promise<{ returned: T[]; lastError: unknown }> {
+  const target = options.target ?? FM_TARGET_FRESH;
+  const concurrency = Math.max(1, Math.floor(options.concurrency ?? FM_FETCH_CONCURRENCY));
+  const initialSeed = options.initialSeed ?? null;
+  const returned: T[] = [];
+  let lastError: unknown = null;
+  let batch = 0;
+  const uniqueCount = () => new Set(returned.map((x) => x.id)).size;
+  while (batch < options.maxBatches) {
+    if (returned.length > 0 && options.pickCount(returned) >= target) break;
+    const waveSize = batch === 0 ? 1 : Math.min(concurrency, options.maxBatches - batch);
+    const seedPool = returned.filter((x) => x.id !== initialSeed?.id);
+    const jobs = Array.from({ length: waveSize }, (_, j) => {
+      const seed = batch === 0 || seedPool.length === 0
+        ? initialSeed
+        : seedPool[(batch + j) % seedPool.length];
+      return options.fetchBatch(batch + j, seed).then(
+        (list) => ({ list, error: null as unknown }),
+        (error: unknown) => ({ list: [] as T[], error }),
+      );
+    });
+    const before = uniqueCount();
+    const results = await Promise.all(jobs);
+    let waveError = false;
+    for (const r of results) {
+      if (r.error) { lastError = r.error; waveError = true; }
+      returned.push(...r.list);
+    }
+    batch += waveSize;
+    if (returned.length === 0) {
+      // 全空且没报错是接口没歌，旧逻辑直接停；报错则
+      // 继续下一波重试（首批瞬时失败不整批放弃）。
+      if (!waveError) break;
+      continue;
+    }
+    if (uniqueCount() === before) break;
+  }
+  return { returned, lastError };
 }
 
 function normPart(s: string | undefined): string {
@@ -74,6 +147,90 @@ if (keys.some((k) => blocked.has(k) || batch.has(k))) return false;
 for (const k of keys) batch.add(k);
 return true;
 });
+}
+
+
+function artistParts(artist: string | undefined): string[] {
+return (artist || '').split(/[、,，/&＆+＋;；|｜]/).map(normPart).filter(Boolean);
+}
+
+// 熟悉度只看本机播放历史：常听歌手权重高，听过的原歌
+// 次之；FM 已播记忆只作轻微熟悉信号，不冒充喜好。
+export function fmFamiliarityScore(
+song: FmSongLike,
+history: readonly FmSongLike[],
+seen: readonly string[] = [],
+): number {
+const keys = new Set(fmSongKeys(song));
+let score = 0;
+for (const h of history) {
+if (fmSongKeys(h).some((k) => keys.has(k))) score += 30;
+const parts = new Set(artistParts(h.artist));
+for (const part of artistParts(song.artist)) if (parts.has(part)) score += 4;
+}
+if (fmSongKeys(song).some((k) => seen.includes(k))) score += 2;
+return score;
+}
+
+function fmCandidates<T extends FmSongLike>(
+list: T[], queue: readonly FmSongLike[], index: number,
+): T[] {
+const from = Math.max(0, index - FM_RECENT_EXCLUDE);
+const blocked = new Set<string>();
+for (const s of queue.slice(from)) for (const k of fmSongKeys(s)) blocked.add(k);
+const batch = new Set<string>();
+return list.filter((s) => {
+const keys = fmSongKeys(s);
+if (!keys.length || keys.some((k) => blocked.has(k) || batch.has(k))) return false;
+for (const k of keys) batch.add(k);
+return true;
+});
+}
+
+// 三种风格共用候选池：熟悉按熟悉度排；尝鲜硬挡已播记忆
+// 与历史原歌、优先陌生歌手；混合把熟悉/尝鲜两路交错，
+// 一路不够时另一路补齐。当前+待播+最近播过三路都挡。
+export function selectFmByStyle<T extends FmSongLike>(
+list: T[],
+queue: readonly FmSongLike[],
+index: number,
+seen: readonly string[] = [],
+history: readonly FmSongLike[] = [],
+style: FmStyle = 'mixed',
+limit = FM_TARGET_FRESH,
+): T[] {
+const candidates = fmCandidates(list, queue, index);
+const seenSet = new Set(seen);
+const historyKeys = new Set(history.flatMap((s) => fmSongKeys(s)));
+const historyArtists = new Set(history.flatMap((s) => artistParts(s.artist)));
+const decorated = candidates.map((song, order) => ({
+song, order,
+score: fmFamiliarityScore(song, history, seen),
+knownSong: fmSongKeys(song).some((k) => seenSet.has(k) || historyKeys.has(k)),
+knownArtist: artistParts(song.artist).some((a) => historyArtists.has(a)),
+}));
+const familiar = decorated.filter((x) => x.score > 0)
+.sort((a, b) => b.score - a.score || a.order - b.order);
+const fresh = decorated.filter((x) => !x.knownSong)
+.sort((a, b) => Number(a.knownArtist) - Number(b.knownArtist)
+|| a.score - b.score || a.order - b.order);
+let ordered: typeof decorated;
+if (style === 'familiar') {
+ordered = [...familiar, ...fresh.filter((x) => !familiar.includes(x))];
+} else if (style === 'fresh') {
+ordered = fresh;
+} else {
+ordered = [];
+const used = new Set<T>();
+for (let i = 0; ordered.length < decorated.length; i++) {
+for (const x of [fresh[i], familiar[i]]) {
+if (x && !used.has(x.song)) { used.add(x.song); ordered.push(x); }
+}
+if (i >= fresh.length && i >= familiar.length) break;
+}
+for (const x of decorated) if (!used.has(x.song)) ordered.push(x);
+}
+return ordered.slice(0, Math.max(0, limit)).map((x) => x.song);
 }
 
 // 把一批歌记进已播记忆：键按新旧排队（越靠后越新），

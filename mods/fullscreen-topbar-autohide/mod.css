@@ -1,0 +1,16 @@
+/* 官方模组·全屏顶栏自动隐藏（纯 CSS，没有 JS）
+   .fullscreen 是全屏歌词根层，.fs-top 是全屏顶栏
+   （收起、音量、版式、更多等按钮所在的那一排）。
+   平时淡出；鼠标移到顶部（悬停在顶栏区域）或用键盘
+   Tab 聚焦到顶栏里的按钮时恢复显示，菜单打开期间
+   鼠标还在顶栏内，也不会中途消失。
+   不动主窗口的 .titlebar，最小化/最大化/关闭按钮照常在。 */
+.fullscreen .fs-top {
+  opacity: 0;
+  transition: opacity 0.25s ease;
+}
+
+.fullscreen .fs-top:hover,
+.fullscreen .fs-top:focus-within {
+  opacity: 1;
+}

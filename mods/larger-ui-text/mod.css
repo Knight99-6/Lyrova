@@ -1,0 +1,58 @@
+/* 官方模组·界面字号加大（纯 CSS，没有 JS）
+   选择器都是主界面真实类名（src/index.css）：
+   body 基础字号、.sidebar nav button 侧栏导航、
+   .view h1/h2 页面标题、.hint 说明文字、.btn 按钮、
+   .pl-name/.pl-sub 歌单卡片、.song-name/.song-artist 歌曲行、
+   .pb-name/.pb-artist 底部播放栏歌名歌手。
+   全屏歌词字号有自己的调节（顶栏 A-/A+），这里不动。 */
+body {
+  font-size: 15.5px;
+}
+
+.sidebar nav button {
+  font-size: 15px;
+}
+
+.view h1 {
+  font-size: 24px;
+}
+
+.view h2 {
+  font-size: 17.5px;
+}
+
+.hint {
+  font-size: 14.5px;
+}
+
+.btn {
+  font-size: 15px;
+}
+
+.btn.sm {
+  font-size: 13px;
+}
+
+.pl-name {
+  font-size: 14.5px;
+}
+
+.pl-sub {
+  font-size: 13px;
+}
+
+.song-name {
+  font-size: 15.5px;
+}
+
+.song-artist {
+  font-size: 13px;
+}
+
+.pb-name {
+  font-size: 14.5px;
+}
+
+.pb-artist {
+  font-size: 13px;
+}

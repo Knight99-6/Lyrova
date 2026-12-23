@@ -42,7 +42,7 @@ check(modal.includes("api.logout('lite')") && modal.includes("api.logout('app')"
 check(!modal.includes('kugouLoginType'), '不再有正式/概念版切换覆盖');
 check(main.includes('"https://music.youtube.com/"'), '主进程放行 YT Music 注册链接');
 check(modal.includes('login2-copy-link') && modal.includes('复制链接'), '外链打不开给可复制链接');
-check(modal.includes('网页登录（自动抓取）'), '酷我网页登录自动抓取按钮');
+check(modal.includes('微信/QQ扫码登录（官网网页）'), '酷我扫码入口明说微信/QQ官网授权');
 check(!modal.includes('暂时不能登录波点'), '波点不再报未接通');
 check(modal.includes('去波点官网下载 App'), '波点入口如实标下载 App，不冒充注册/登录');
 check(main.includes('open_platform_web_login'), '主进程内嵌网页登录命令');
@@ -54,15 +54,20 @@ check(multi.includes('"bodian": true'), '后端波点已接通');
 check(css.includes('.qr-box img') && css.includes('width: 220px') && css.includes('height: 220px'), '二维码显示限 220px');
 // 登录页改版回归（captain 批准预览）：左竖列十平台+右二维码区，
 // 框加宽限高、左右栏可滚动，矮窗口看全所有内容。
-check(css.includes('.modal.login2') && css.includes('width:820px') && css.includes('max-height:calc(100vh - 32px)'), '登录框精致化 820px 并限高');
+check(css.includes('.modal.login2') && css.includes('width:880px') && css.includes('max-height:calc(100vh - 32px)'), '登录框精致化 820px 并限高');
 // 精致化预览回归（captain 批准）：选中淡底+指示条无白框、
 // 圆形头像、三级按钮、细滚动条、账号区底部说明。
 check(css.includes('color-mix(in srgb, var(--btn-bg,#7d8fd0) 15%, transparent)') && css.includes('.login2-item.active::before'), '选中主题色淡底+指示条');
-check(modal.includes('login2-btn-danger') && modal.includes('查看歌单') && modal.includes('登录凭据只保存在本机'), '账号区三级按钮与底部说明');
+check(modal.includes('login2-btn-danger') && modal.includes('查看歌单') && !modal.includes('login2-info-card') && !modal.includes('login2-account-note'), '账号区三级按钮，信息卡与ID说明已删');
 check(css.includes('.login2-avatar { width:76px') && css.includes('border-radius:50%'), '圆形头像');
 check(modal.includes('login2-list') && modal.includes('YT Music') && modal.includes('login2-account'), '左竖列平台含 YT Music 与账号区');
 check(css.includes('.login2-main') && css.includes('overflow-y:auto'), '登录右栏可滚动看全');
 check(css.includes('.login2-side') && css.includes('overflow-y:auto'), '登录左列可滚动看全十平台');
+// v3 头像昵称回归（captain 批准）：左列头像+平台小标识+昵称、
+// 账号卡+状态胶囊+信息卡、不再显示 ID、登录计数。
+check(modal.includes('login2-badge') && modal.includes('login2-count') && !modal.includes('login2-side-sub'), 'v3 左列头像徽标与登录计数，副标题已删');
+check(modal.includes('login2-account-card') && modal.includes('login2-status-pill') && modal.includes('登录正常'), 'v3 账号卡状态胶囊');
+check(!modal.includes('· ID ') && !modal.includes('酷狗用户 ${') && !modal.includes('login2-account-note'), '登录页不再显示账号 ID');
 // YT Music 设备码：自备密钥、二维码+短码、未实测标注、不补播。
 check(modal.includes('youtubeStart') && modal.includes('生成设备码登录') && modal.includes('未实测，不一定成功'), 'YT Music 设备码登录入口');
 check(api.includes('/api/official/youtube/start') && api.includes('/api/official/youtube/library'), 'YT Music api 接入');
@@ -112,7 +117,7 @@ check(multi.includes('isQQWXQRKey'), '后端按 key 分发微信轮询');
 check(main.includes('"qq-login"') && main.includes('https://y.qq.com/'), '主进程 QQ 内嵌网页登录');
 check(main.includes('&["qm_keyst"]'), 'QQ 网页登录判定 qm_keyst');
 check(multi.includes('validateQQCookie'), '后端校验 QQ 网页 Cookie');
-check(modal.includes('在应用内打开 QQ音乐官网登录（QQ 或微信入口都行）'), 'QQ 网页登录真入口不只是提示扫码');
+check(modal.includes('在应用内打开 QQ音乐官网登录（QQ 或微信都行）'), 'QQ 网页登录真入口不只是提示扫码');
 
 // 酷我第三方登录回归：QQ/微信/微博靠 window.open 弹授权窗，
 // Tauri 默认拒绝新窗口、点了没反应（captain 实报）。登录窗必须
@@ -124,7 +129,8 @@ for (const suffix of ['"kuwo.cn"', '"qq.com"', '"weibo.com"', '"sina.com.cn"']) 
   check(main.includes(suffix), `弹窗白名单含 ${suffix}`);
 }
 check(main.includes('url.as_str() == "about:blank"'), 'about:blank 先开空窗写法放行');
-check(modal.includes('QQ/微信/微博第三方登录都行，第三方会弹出授权窗'), '酷我界面说明第三方登录弹授权窗');
+check(modal.includes('选微信或 QQ 图标扫码登录'), '酷我界面说明官网微信/QQ扫码');
+check(modal.includes('自动保存；失败再手动导入'), '酷我界面说明自动保存与手动导入兜底');
 
 // 网页登录页签回归：除酷狗外其他平台网页登录以前只指向扫码
 //（captain 实报）。网易云/B站必须有真入口（内嵌官方站自动抓
@@ -133,7 +139,7 @@ check(modal.includes('QQ/微信/微博第三方登录都行，第三方会弹出
 check(!modal.includes('去扫码登录'), '网页登录页签不再只指向扫码');
 check(modal.includes('在应用内打开${platformName}官网登录，登录后自动保存'), '各平台网页登录真入口文案');
 check(modal.includes("platform !== 'bodian'"), '波点不显示假网页登录页签');
-check(modal.includes('抖音扫码登录') && modal.includes('用抖音 App 扫码确认'), '汽水抖音扫码入口');
+check(modal.includes('抖音扫码登录') && modal.includes('用抖音 App 扫码，登录后自动保存为汽水登录'), '汽水抖音扫码入口');
 check(modal.includes('汽水 App 扫码（备用）'), '汽水 App 扫码留备用');
 check(modal.includes('去汽水官网下载 App'), '汽水入口如实标下载 App');
 check(main.includes('https://www.douyin.com/') && main.includes('抖音扫码登录汽水'), '主进程汽水内嵌抖音官网');
@@ -161,8 +167,8 @@ check(!multi.includes('只有酷我/QQ 用网页登录'), '后端不再拒绝其
 
 // Spotify/Apple 官方接入未真机实测（captain 定加声明）：
 // 两个登录页都必须如实写未实测、不一定成功，不能只写官方接入。
-check(modal.includes('Spotify 接入未实测，不一定成功'), 'Spotify 登录页未实测声明');
-check(modal.includes('Apple Music 接入未实测，不一定成功'), 'Apple Music 登录页未实测声明');
+check(modal.includes('（未实测，播放需 Premium）'), 'Spotify 登录页未实测声明');
+check(modal.includes('未实测，播放需订阅'), 'Apple Music 登录页未实测声明');
 
 
 // QQ 微信扫码坏图回归：接口回 open.weixin.qq.com 远程图，
@@ -191,7 +197,9 @@ check(modal.includes('不要重新扫码'), '汽水短信撞限流提示等冷�
 check(multi.includes('sodaRealSessionCookie'), '后端汽水假成功 sid_guard 不打勾');
 check(modal.includes('qrMsg'), '扫码状态显示后端文案区分请确认/等待下发');
 check(multi.includes('extra_keys='), '后端日志记 Extra 键名定位卡点');
-check(!modal.includes('setInterval'), '不再固定间隔重叠轮询');
+// 扫码轮询必须串行（上次查完才排下次），固定间隔会重叠
+// 烧汽水查询次数；资料轮询/Apple 同步的 setInterval 不在此列。
+check(modal.includes('串行轮询') && modal.includes('timer = setTimeout(poll, 2500)'), '扫码串行轮询不重叠');
 check(modal.includes('平台说登录成功但凭据没存上'), '成功没打勾如实报错');
 check(modal.includes('汽水接口有时慢，稍等几秒'), '汽水生成慢有提示');
 check(multi.includes('platform qr create') && multi.includes('platform qr check'), '后端记二维码生成耗时与轮询状态');
@@ -207,7 +215,15 @@ check(main.includes('web_login_cookie_urls'), 'Cookie 查站点+裸域');
 check(main.includes('lyrova-web-login.log') && main.includes('cookie_names='), '网页登录日志只记 Cookie 名');
 
 check(modal.includes('AccountAvatar') && modal.includes('api.coverUrl') && modal.includes('onError'), '账号头像走封面代理+失败首字兜底');
+check(modal.includes('setDirect(true)') && modal.includes('代理图'), '账号头像代理失败先直连原图再兜底（QQ 头像 403 回归）');
 check(modal.includes('login2-item-avatar') && modal.includes('className="login2-avatar"'), '左列与右边头像同兜底');
 
 if (failures) { console.error(`${failures} 项失败`); process.exit(1); }
 console.log('multi-platform-login OK');
+
+// 头像昵称自动更新回归（captain 定）：登录页打开期间 5 秒
+// 轮询原地更新，不用关掉重开、不用重新登录；Apple 网页登录
+// 资料定期经伴侣窗重同步，登录瞬间存空也能补上。
+check(modal.includes('setInterval') && modal.includes('api.platforms().then(setPlatforms)') && modal.includes('5000'), '登录页打开期间轮询资料原地更新');
+check(modal.includes('syncApple') && modal.includes('appleProfile()') && modal.includes('api.appleWebSession(prof.name, prof.avatar'), 'Apple 资料定期重同步不用重登');
+check(modal.includes('clearInterval(poll)'), '关登录页停轮询不后台打接口');

@@ -21,6 +21,7 @@ const {
   normalizeCrossfadeSeconds, crossfadeGains, nextAutoIndex,
   shouldPreload, fadeDurationSeconds, effectiveFadeSeconds, retryDelayMs,
   shouldRetryPlayback, MAX_PLAYBACK_RETRIES, PRELOAD_LEAD_SECONDS,
+  bufferingStalled, BUFFERING_STALL_MS,
 } = await import(pathToFileURL(path.join(os.tmpdir(), 'crossfade-out', 'crossfade.js')).href);
 const { mediaErrorKind, isRetryableMediaError, isRetryablePlaybackError } =
   await import(pathToFileURL(path.join(os.tmpdir(), 'crossfade-out', 'playbackError.js')).href);
@@ -123,6 +124,14 @@ notAllowed.name = 'NotAllowedError';
 check(!isRetryablePlaybackError(notAllowed), 'NotAllowedError 不重试');
 check(!isRetryablePlaybackError(new Error('取链失败：无版权')), 'sidecar 中文业务错误不重试');
 check(!isRetryablePlaybackError(null) && !isRetryablePlaybackError('network'), '非错误对象不重试');
+
+// 缓冲看门狗：12 秒无进展判定卡死，进度推进重置计时。
+check(BUFFERING_STALL_MS === 12000, '缓冲卡死阈值 12 秒');
+check(!bufferingStalled(1000, 1000, 1000 + 11999), '缓冲未满 12 秒不判定');
+check(bufferingStalled(1000, 1000, 1000 + 12000), '缓冲满 12 秒无进展判定卡死');
+check(!bufferingStalled(1000, 10000, 1000 + 12000), '进度刚推进不判定');
+check(bufferingStalled(1000, 10000, 10000 + 12000), '推进后又停 12 秒判定');
+check(!bufferingStalled(0, 0, 999999), '未进入缓冲不判定');
 
 if (failures > 0) {
   console.error(`${failures} 个失败`);

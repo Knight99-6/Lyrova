@@ -1,0 +1,6 @@
+/* 官方模组·歌词柔光
+   .fullscreen 是全屏歌词根层，.fs-smooth-base 是歌词文字的
+   底层（逐字填充的底字）。只加柔光阴影，不改字号和位置。 */
+.fullscreen .fs-smooth-base {
+  text-shadow: 0 0 18px rgba(120, 180, 255, 0.55);
+}

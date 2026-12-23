@@ -11,7 +11,7 @@ import { parsePlaybackState, serializePlaybackState } from './playbackState';
 import { isAutoSkippablePlaybackError, isInterruptedPlayError, isRetryableMediaError, isRetryablePlaybackError, playbackErrorMessage } from './playbackError';
 import { AUTO_SKIP_DELAY_MS, autoSkipExhausted, nextAutoSkipIndex, songFailureKey } from './autoSkip';
 import { platformDisplayName } from './sourcePlatform';
-import { crossfadeGains, effectiveFadeSeconds, fadeDurationSeconds, nextAutoIndex, normalizeCrossfadeSeconds, retryDelayMs, shouldPreload, shouldRetryPlayback } from './crossfade';
+import { bufferingStalled, crossfadeGains, effectiveFadeSeconds, fadeDurationSeconds, nextAutoIndex, normalizeCrossfadeSeconds, retryDelayMs, shouldPreload, shouldRetryPlayback } from './crossfade';
 import { applyNetworkQuality, currentNetworkInfo, normalizeQuality } from './quality';
 import { parseVolumeSettings, volumeSettingsPatch } from './volume';
 import { SONG_MEMORY_DEFAULT, normalizeSongMemory, songMemoryFromSettings, withDefaultLayoutDecor, withoutSharedImageBg, perSongMemoryActive, globalConfigToSettings } from './songMemory';
@@ -285,6 +285,7 @@ interface PlayerApi extends PlayerState {
   cancelFocusTimer: () => void;
   dismissFocusDone: () => void;
   appendQueue: (songs: Song[], keepHistory?: number) => void;
+  replaceUpcomingQueue: (songs: Song[]) => void; // FM 换一批：当前歌不动，待播整批换掉
   // 下一首播放：插到当前歌正后面并锁定，随机/单曲循环也先
   // 播它一次，播完恢复原模式；没在播则直接播这首。返回
   // false=选的就是当前歌，没做任何事。
@@ -545,6 +546,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const eqGraphRef = useRef<{ ctx: AudioContext; filters: BiquadFilterNode[] } | null>(null);
   const eqFailedRef = useRef(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  // Apple Music 外部播放（伴侣窗 MusicKit 出声，DRM 无音频
+  // 地址）：当前歌 catalog id + 进度轮询定时器。非 Apple
+  // 播放时为 null，原 audio 链完全不变。
+  const appleExternalRef = useRef<{ catalogId: string; timer: number } | null>(null);
+  const appleNextRef = useRef<((auto?: boolean) => Promise<void>) | null>(null);
   const stateRef = useRef(state);
   stateRef.current = state;
   // 无缝淡变（功能 7）：crossfade_seconds 默认 0 关。提前缓存
@@ -1583,6 +1589,21 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const loadLyric = useCallback(async (song: Song) => {
     dispatch({ type: 'SET_LYRIC', lyric: null, loading: true });
     try {
+      // Apple 网页登录逐字歌词经伴侣窗 TTML，转换后同格式。
+      if (song.source === 'apple' && song.extra?.catalog_id) {
+        try {
+          const m = await import('./appleCompanion');
+          const ttml = await m.appleLyrics(song.extra.catalog_id);
+          if (ttml) {
+            const { convertTtmlToVerbatimLrc } = await import('./ttml');
+            const text = convertTtmlToVerbatimLrc(ttml);
+            if (text) {
+              dispatch({ type: 'SET_LYRIC', lyric: parseLyric(text), loading: false });
+              return;
+            }
+          }
+        } catch { /* 伴侣窗没登录/无歌词，落到 sidecar 跨平台 */ }
+      }
       const res = await api.lyric(song);
       dispatch({ type: 'SET_LYRIC', lyric: parseLyric(res.text), loading: false });
     } catch {
@@ -1763,6 +1784,17 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     }
     dispatch({ type: 'SET_QUEUE', queue: [...s.queue.slice(drop), ...songs], index: s.index - drop });
   }, []);
+
+  // FM 换一批：当前歌继续播，当前歌之后的待播整批换成
+  // 新歌；预载的下一首作废。没队列/空批不动。
+  const replaceUpcomingQueue = useCallback((songs: Song[]) => {
+    if (songs.length === 0) return;
+    const s = stateRef.current;
+    if (s.index < 0 || s.queue.length === 0) return;
+    pinnedNextRef.current = null;
+    invalidatePreload();
+    dispatch({ type: 'SET_QUEUE', queue: [...s.queue.slice(0, s.index + 1), ...songs], index: s.index });
+  }, [invalidatePreload]);
 
   // 读设置里的默认音质 + 桌面歌词开关 + 收藏列表 + 恢复上次播放。
   // 恢复只把歌放回播放条并定位进度，暂停等 captain 按播放，
@@ -2205,6 +2237,63 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     void beginPreload(nextIdx, `${base}:${s.current.id}`);
   }, [beginPreload, invalidatePreload, startFade, pinnedNextIndex]);
 
+  // Apple 外部播放停轮询（切歌/暂停出声由 MusicKit 侧管）。
+  const stopAppleExternal = useCallback((pauseCompanion: boolean) => {
+    const ext = appleExternalRef.current;
+    if (!ext) return;
+    window.clearInterval(ext.timer);
+    appleExternalRef.current = null;
+    if (pauseCompanion) {
+      void import('./appleCompanion').then((m) => m.applePause()).catch(() => undefined);
+    }
+  }, []);
+
+  // Apple 歌单的歌走伴侣窗原生播放：起播后 500ms 轮询进度
+  // 驱动歌词时钟，播完走队列下一首。失败抛错由 startPlayback
+  // 回退全平台竞速搜同版（界面标实际来源）。
+  const startAppleExternal = useCallback(async (song: Song, startAt: number) => {
+    const catalogId = song.extra?.catalog_id || '';
+    if (!catalogId) throw new Error('Apple 歌曲缺少目录 id');
+    const m = await import('./appleCompanion');
+    const st = await m.appleStatus();
+    if (!st.authorized) throw new Error('Apple Music 网页登录已失效，请在登录页重新登录');
+    stopAppleExternal(false);
+    audioRef.current?.pause();
+    await m.applePlay(catalogId, stateRef.current.volume, st.storefront);
+    if (startAt > 0) await m.appleSeek(startAt).catch(() => undefined);
+    let sawPlaying = false;
+    const timer = window.setInterval(() => {
+      void m.applePlaybackStatus().then((ps) => {
+        const ext = appleExternalRef.current;
+        if (!ext || ext.catalogId !== catalogId) return;
+        if (ps.duration > 0) dispatch({ type: 'SET_DURATION', d: ps.duration });
+        dispatch({ type: 'SET_TIME', t: ps.currentTime });
+        if (ps.isPlaying) {
+          sawPlaying = true;
+          dispatch({ type: 'SET_BUFFERING', buffering: false });
+        }
+        const ended = sawPlaying && !ps.isPlaying && ps.duration > 0
+          && ps.currentTime >= ps.duration - 1.5;
+        if (ended) {
+          stopAppleExternal(false);
+          if (sleepRef.current.mode === 'song') {
+            playbackIntentRef.current = false;
+            sleepRef.current = SLEEP_OFF;
+            setSleepState(SLEEP_OFF);
+            setSleepRemaining(null);
+            dispatch({ type: 'SET_PLAYING', playing: false });
+            return;
+          }
+          void appleNextRef.current?.(true);
+        }
+      }).catch(() => undefined);
+    }, 500);
+    appleExternalRef.current = { catalogId, timer };
+    dispatch({ type: 'SET_QUALITY', quality: stateRef.current.quality, resolved: 'standard', sourcePlatform: 'apple', sourceKind: 'native' });
+    dispatch({ type: 'SET_PLAYING', playing: true });
+    dispatch({ type: 'SET_BUFFERING', buffering: true });
+  }, [stopAppleExternal]);
+
   // isRetry=true 是弱网自动重试的续播尝试：失败不直接报错，
   // 交给 scheduleRetry 决定再试还是最终报错；也不重复记历史。
   const startPlayback = useCallback(async (
@@ -2223,6 +2312,21 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const fetchQuality = applyNetworkQuality(quality, currentNetworkInfo(), qualityNetworkAutoRef.current);
     let resolvedPlatform = '';
     try {
+      // Apple 歌先走伴侣窗原生播放，失败回退竞速搜同版。
+      if (song.source === 'apple' && song.extra?.catalog_id) {
+        try {
+          await startAppleExternal(song, startAt);
+          if (seq !== playbackSeqRef.current) return { ok: false };
+          if (!isRetry) void api.addHistory(song).catch(() => undefined);
+          return { ok: true };
+        } catch (e) {
+          if (seq !== playbackSeqRef.current) return { ok: false };
+          // 伴侣窗没登录/无订阅/起播失败：落到竞速，不报错没声。
+          console.warn('Apple 原生播放失败，回退搜同版', e);
+        }
+      } else {
+        stopAppleExternal(true);
+      }
       const res = await api.songUrl(song, fetchQuality);
       resolvedPlatform = platformDisplayName(res.source_platform);
       if (seq !== playbackSeqRef.current) return { ok: false }; // 已切到更新的歌，旧链作废
@@ -2277,7 +2381,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     } finally {
       if (seq === playbackSeqRef.current) dispatch({ type: 'SET_LOADING', loading: false });
     }
-  }, [ensureEqGraph, cancelRetry, handleFinalPlaybackFailure]);
+  }, [ensureEqGraph, cancelRetry, handleFinalPlaybackFailure, startAppleExternal, stopAppleExternal]);
 
   // 弱网自动重取链续播断点：限 3 次、退避 1/2/4 秒（纯逻辑
   // 在 crossfade.ts）。等待期间显 buffering 不报错；用户切歌/
@@ -2421,6 +2525,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     }
     await playAt(idx);
   }, [playAt, pinnedNextIndex]);
+  appleNextRef.current = next;
 
   const prev = useCallback(async () => {
     // 淡变中按上一首：先瞬间完成淡变（界面当前歌转正），
@@ -2721,6 +2826,38 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     return () => clearInterval(timer);
   }, [state.playing, checkCrossfade]);
 
+  // 缓冲看门狗（2026-12-23 captain 实测一直缓冲）：缓冲
+  // 持续 12 秒且进度没推进判定卡死，自动重取链换源续播；
+  // 重试用尽走最终失败自动下一首。取链中（loading）不算
+  // 缓冲卡死，竞速有自己的超时；重试等待中不重复排。
+  useEffect(() => {
+    if (!state.playing || !state.buffering || state.loading) return;
+    const bufferingSince = Date.now();
+    let lastProgressAt = bufferingSince;
+    let lastTime = currentDeck()?.currentTime ?? 0;
+    const timer = setInterval(() => {
+      const deck = currentDeck();
+      const t = deck?.currentTime ?? 0;
+      if (t > lastTime + 0.25) {
+        lastTime = t;
+        lastProgressAt = Date.now();
+        return;
+      }
+      if (!bufferingStalled(bufferingSince, lastProgressAt, Date.now())) return;
+      clearInterval(timer);
+      const s = stateRef.current;
+      if (!s.current || !s.playing || retryRef.current.timer) return;
+      const resumeAt = deck?.currentTime || s.currentTime;
+      if (scheduleRetry(s.current, resumeAt, s.quality)) return;
+      handleFinalPlaybackFailure(
+        s.current,
+        `音频播不了：${platformDisplayName(s.sourcePlatform) || '音频'}链接太慢或已失效，稍后重试或换一首。`,
+        undefined,
+      );
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [state.playing, state.buffering, state.loading, currentDeck, scheduleRetry, handleFinalPlaybackFailure]);
+
   // 音量同步到 audio 元素。淡变中用户拖音量只改新歌的
   // 淡入目标，旧歌尾巴按冻结音量继续淡出，不跳变。
   useEffect(() => {
@@ -2733,11 +2870,23 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     } else if (audioRef.current) {
       audioRef.current.volume = state.volume;
     }
+    if (appleExternalRef.current) {
+      void import('./appleCompanion').then((m) => m.appleVolume(state.volume))
+        .catch(() => undefined);
+    }
   }, [state.volume, applyVolumes]);
 
   const togglePlay = useCallback(() => {
     const audio = audioRef.current;
     if (!audio || !stateRef.current.current) return;
+    if (appleExternalRef.current) {
+      const playing = stateRef.current.playing;
+      playbackIntentRef.current = !playing;
+      dispatch({ type: 'SET_PLAYING', playing: !playing });
+      void import('./appleCompanion').then((m) => (playing ? m.applePause() : m.appleResume()))
+        .catch(() => undefined);
+      return;
+    }
     if (stateRef.current.playing) {
       // 淡变中暂停：先瞬间完成淡变再停新歌，免得旧 deck
       // 停了新 deck 还在响。重试等待中暂停作废重试。
@@ -2778,6 +2927,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }, [startPlayback, ensureEqGraph, settleFade, cancelRetry, cancelAutoSkip, resetAutoSkipStreak, handleFinalPlaybackFailure]);
 
   const seek = useCallback((sec: number) => {
+    if (appleExternalRef.current) {
+      dispatch({ type: 'SET_TIME', t: sec });
+      void import('./appleCompanion').then((m) => m.appleSeek(sec)).catch(() => undefined);
+      return;
+    }
     // 淡变中 seek：先瞬间完成淡变，seek 落在界面当前的新歌上。
     settleFade();
     const audio = audioRef.current;
@@ -3523,8 +3677,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     audioOutputLabel,
     focus, focusRemaining, startFocusTimer, pauseFocusTimer,
     resumeFocusTimer, cancelFocusTimer, dismissFocusDone,
-    appendQueue, removeFromQueue, removeQueueAt, reorderQueue, playNext,
-  }), [state, playSong, playAt, togglePlay, next, prev, seek, getMediaTimeMs, setVolume, toggleMute, cycleRepeat, toggleShuffle, changeQuality, toggleFavorite, desktopLyric, desktopLyricPending, setDesktopLyric, desktopLyricStyle, setDesktopLyricStyle, desktopLyricLocked, setDesktopLyricLocked, forceTopmost, setForceTopmost, forceTopmost, setForceTopmost, desktopLyricTranslation, setDesktopLyricTranslation, desktopLyricRoma, setDesktopLyricRoma, fullscreenLyricStyle, setFullscreenLyricStyle, customFonts, importCustomFont, deleteCustomFont, fullscreenLyricTranslation, setFullscreenLyricTranslation, fullscreenLyricTranslationFontSize, setFullscreenLyricTranslationFontSize, fullscreenLyricFontScale, setFullscreenLyricFontScale, fullscreenLyricRoma, setFullscreenLyricRoma, fullscreenLayout, setFullscreenLayout, fullscreenSpectrum, setFullscreenSpectrum, fullscreenOpacity, setFullscreenOpacity, windowFullscreen, toggleWindowFullscreen, fullscreenDecor, setFullscreenDecor, fullscreenDecorDensity, setFullscreenDecorDensity, fullscreenWatermark, setFullscreenWatermark, customPresets, applyFullscreenPreset, saveCurrentAsPreset, deleteFullscreenPreset, fullscreenLyricOffset, setFullscreenLyricOffset, songMemory, setSongMemory, globalMode, setGlobalMode, autoRecommendLayout, setAutoRecommendLayout, dlSyncFsColor, setDlSyncFsColor, lyricAnim, setLyricAnim, layoutNotice, dismissLayoutNotice, appTheme, setAppTheme, appThemeBgType, appThemeBgName, appThemeBgTick, refreshAppThemeBg, appThemeBgShade, setAppThemeBgShade, fullscreenBgEnabled, setFullscreenBgEnabled, fullscreenBgType, fullscreenBgName, fullscreenBgTick, fullscreenBgFile, uploadFullscreenBg, clearFullscreenBg, setFullscreen, eqPreset, eqGains, setEqualizer, sleep, sleepRemaining, setSleepTimer, crossfadeSeconds, setCrossfadeSeconds, miniPlayer, setMiniPlayer, fullscreenWheelAction, setFullscreenWheelAction, duetMode, setDuetMode, lyricTimeOffsetMs, setLyricTimeOffsetMs, qualityNetworkAuto, setQualityNetworkAuto, layoutFavorites, toggleLayoutFavorite, layoutRecent, multiLyric, multiLyricPending, setMultiLyric, multiMonitorIndex, setMultiMonitorIndex, fullscreenPinyin, setFullscreenPinyin, reduceMotion, setReduceMotion, resumeHint, dismissResumeHint, continueResume, audioOutputLabel, focus, focusRemaining, startFocusTimer, pauseFocusTimer, resumeFocusTimer, cancelFocusTimer, dismissFocusDone, appendQueue, removeFromQueue, removeQueueAt, reorderQueue, playNext, cancelAutoSkip]);
+    appendQueue, replaceUpcomingQueue, removeFromQueue, removeQueueAt, reorderQueue, playNext,
+  }), [state, playSong, playAt, togglePlay, next, prev, seek, getMediaTimeMs, setVolume, toggleMute, cycleRepeat, toggleShuffle, changeQuality, toggleFavorite, desktopLyric, desktopLyricPending, setDesktopLyric, desktopLyricStyle, setDesktopLyricStyle, desktopLyricLocked, setDesktopLyricLocked, forceTopmost, setForceTopmost, forceTopmost, setForceTopmost, desktopLyricTranslation, setDesktopLyricTranslation, desktopLyricRoma, setDesktopLyricRoma, fullscreenLyricStyle, setFullscreenLyricStyle, customFonts, importCustomFont, deleteCustomFont, fullscreenLyricTranslation, setFullscreenLyricTranslation, fullscreenLyricTranslationFontSize, setFullscreenLyricTranslationFontSize, fullscreenLyricFontScale, setFullscreenLyricFontScale, fullscreenLyricRoma, setFullscreenLyricRoma, fullscreenLayout, setFullscreenLayout, fullscreenSpectrum, setFullscreenSpectrum, fullscreenOpacity, setFullscreenOpacity, windowFullscreen, toggleWindowFullscreen, fullscreenDecor, setFullscreenDecor, fullscreenDecorDensity, setFullscreenDecorDensity, fullscreenWatermark, setFullscreenWatermark, customPresets, applyFullscreenPreset, saveCurrentAsPreset, deleteFullscreenPreset, fullscreenLyricOffset, setFullscreenLyricOffset, songMemory, setSongMemory, globalMode, setGlobalMode, autoRecommendLayout, setAutoRecommendLayout, dlSyncFsColor, setDlSyncFsColor, lyricAnim, setLyricAnim, layoutNotice, dismissLayoutNotice, appTheme, setAppTheme, appThemeBgType, appThemeBgName, appThemeBgTick, refreshAppThemeBg, appThemeBgShade, setAppThemeBgShade, fullscreenBgEnabled, setFullscreenBgEnabled, fullscreenBgType, fullscreenBgName, fullscreenBgTick, fullscreenBgFile, uploadFullscreenBg, clearFullscreenBg, setFullscreen, eqPreset, eqGains, setEqualizer, sleep, sleepRemaining, setSleepTimer, crossfadeSeconds, setCrossfadeSeconds, miniPlayer, setMiniPlayer, fullscreenWheelAction, setFullscreenWheelAction, duetMode, setDuetMode, lyricTimeOffsetMs, setLyricTimeOffsetMs, qualityNetworkAuto, setQualityNetworkAuto, layoutFavorites, toggleLayoutFavorite, layoutRecent, multiLyric, multiLyricPending, setMultiLyric, multiMonitorIndex, setMultiMonitorIndex, fullscreenPinyin, setFullscreenPinyin, reduceMotion, setReduceMotion, resumeHint, dismissResumeHint, continueResume, audioOutputLabel, focus, focusRemaining, startFocusTimer, pauseFocusTimer, resumeFocusTimer, cancelFocusTimer, dismissFocusDone, appendQueue, replaceUpcomingQueue, removeFromQueue, removeQueueAt, reorderQueue, playNext, cancelAutoSkip]);
 
   const settingsValue = useMemo<PlayerSettingsApi>(() => ({
     desktopLyric, desktopLyricPending, setDesktopLyric, desktopLyricStyle,

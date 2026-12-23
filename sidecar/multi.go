@@ -239,20 +239,34 @@ func mergePlatformCookie(platform, existing, incoming string) string {
 func (s *server) savePlatformCookieMerged(platform, cookie string) error {
 	merged := mergePlatformCookie(platform, s.platformCookie(platform), cookie)
 	// 登录时刻记续期时间戳（platform_renew.go 到期判断用）。
-	return s.creds.SavePlatform(platform, withRenewStamp(merged, time.Now()))
+	if err := s.creds.SavePlatform(platform, withRenewStamp(merged, time.Now())); err != nil {
+		return err
+	}
+	// 新凭据到达即清资料重试节流，重登后立刻能拉头像昵称，
+	// 不被旧凭据失败的 10 分钟节流挡住。
+	resetProfileThrottle(platform)
+	return nil
 }
 
 func (s *server) handlePlatforms(w http.ResponseWriter, r *http.Request) {
+	// 账号头像/昵称（captain 定 v3）：回缓存资料、后台刷新，
+	// 不再回账号 ID。拉不到 name/avatar 为空，前端显示平台名。
+	kgProfile := s.profileFor("kugou", s.kg.Cookie())
+	kgLiteProfile := s.profileFor(kugouLitePlatform, s.kgLite.Cookie())
 	out := map[string]any{
-		"kugou": map[string]any{"logged_in": s.kg.LoggedIn(), "supported": true},
+		"kugou": map[string]any{
+			"logged_in": s.kg.LoggedIn(), "supported": true,
+			"name": kgProfile.Name, "avatar": kgProfile.Avatar,
+		},
 		// 概念版独立项：状态/账号/VIP 与正式版分开显示。
 		kugouLitePlatform: map[string]any{
 			"logged_in": s.kgLite.LoggedIn(), "supported": true,
-			"id": cookieUserID(s.kgLite.Cookie()),
+			"name": kgLiteProfile.Name, "avatar": kgLiteProfile.Avatar,
 		},
-		// Apple/Spotify 官方接入：用户填自己开发者密钥登录，不参与补播。
-		"spotify": map[string]any{"logged_in": s.platformCookie("spotify") != "", "supported": true},
-		"apple":   map[string]any{"logged_in": s.platformCookie("apple") != "", "supported": true},
+		// Apple/Spotify 两种登录并存：免密钥授权/网页登录 +
+		// 自备密钥官方路（captain 定不删旧入口）。
+		"spotify": s.officialPlatformStatus("spotify"),
+		"apple":   s.officialPlatformStatus("apple"),
 	}
 	// YT Music 设备码 OAuth：令牌存 youtube 平台，账号名/头像
 	// 登录时顺手存下，登录页左列与账号区直接显示。
@@ -268,12 +282,15 @@ func (s *server) handlePlatforms(w http.ResponseWriter, r *http.Request) {
 	}
 	out["youtube"] = map[string]any{
 		"logged_in": ytLogged, "supported": true,
-		"name": ytName, "id": yt.ChannelID, "avatar": ytAvatar,
+		"name": ytName, "avatar": ytAvatar,
 	}
 	for _, platform := range fallbackOrder {
+		cookie := s.platformCookie(platform)
+		profile := s.profileFor(platform, cookie)
 		out[platform] = map[string]any{
-			"logged_in": s.platformCookie(platform) != "",
+			"logged_in": cookie != "",
 			"supported": true,
+			"name":      profile.Name, "avatar": profile.Avatar,
 		}
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -637,8 +654,15 @@ func (s *server) handlePlatformLogout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = s.creds.ClearPlatform(body.Platform)
+	s.clearProfile(body.Platform)
 	if body.Platform == "youtube" {
 		_ = s.creds.ClearPlatform("youtube-browser")
+	}
+	if body.Platform == "spotify" {
+		_ = s.creds.ClearPlatform("spotify-web")
+	}
+	if body.Platform == "apple" {
+		_ = s.creds.ClearPlatform("apple-web")
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"logged_in": false})
 }
@@ -655,7 +679,7 @@ func normalizeSongTitle(v string) string {
 	// Bauklötze 的 ö 同理。只折形近字母，歌名本体仍须全等。
 	var b strings.Builder
 	for _, r := range strings.Join(strings.Fields(v), "") {
-		b.WriteRune(foldTitleRune(r))
+		b.WriteRune(foldTitleRune(simpRune(r)))
 	}
 	return b.String()
 }
@@ -737,7 +761,7 @@ func isTranslationTag(inner string) bool {
 // 异版录音，歌手+时长仍严格卡。Explicit 未经 captain 批准
 // 放宽，仍算标记；Live/DJ/翻唱等版本词优先保留。
 func canonicalVersionTag(inner, main string, angle ...bool) (string, bool) {
-	low := strings.ToLower(strings.TrimSpace(inner))
+	low := strings.ToLower(toSimplified(strings.TrimSpace(inner)))
 	// 尖括号与圆括号标记不互认：captain 实测 Call your name
 	// 播成伴奏——Season3 OST 人声版「(Gv)」与伴奏版
 	// 「<gv> (Instrumental)」同专辑同时长，波点搜索把
@@ -900,7 +924,7 @@ func versionTag(name string) string {
 		if endRune > 0 {
 			inner = strings.TrimSpace(string(runes[1:endRune]))
 		}
-		low := strings.ToLower(inner)
+		low := strings.ToLower(toSimplified(inner))
 		if inner != "" && inner != "完整版" && inner != "原版" && inner != "单曲" &&
 			!isTranslationTag(inner) &&
 			!strings.HasPrefix(low, "feat") && !strings.HasPrefix(low, "with ") &&
@@ -919,7 +943,7 @@ func versionTag(name string) string {
 	// 「歌名 - Part 2 / - Live / - 副标题」：normalizeSongTitle 把
 	// 横线后全切掉，不记后缀 Part1/Part2、原版/现场就同名串版。
 	if i := strings.Index(name, " - "); i > 0 {
-		suffix := strings.TrimSpace(strings.ToLower(name[i+3:]))
+		suffix := strings.TrimSpace(strings.ToLower(toSimplified(name[i+3:])))
 		if suffix != "" {
 			tags = append(tags, "dash:"+suffix)
 		}
@@ -938,7 +962,7 @@ func versionTag(name string) string {
 }
 
 func normalizeArtist(v string) string {
-	return strings.Join(strings.Fields(strings.ToLower(strings.TrimSpace(v))), "")
+	return toSimplified(strings.Join(strings.Fields(strings.ToLower(strings.TrimSpace(v))), ""))
 }
 
 // artistParts 把多歌手拆开：各平台分隔符不一（酷狗「徐良、小凌」、
@@ -1120,9 +1144,7 @@ func normalizeArtistPartMode(v string, bangI bool) string {
 		case r == '$' || r == '＄':
 			b.WriteRune('s')
 		case unicode.IsLetter(r) || unicode.IsDigit(r):
-			if simp, ok := artistCharVariant[r]; ok {
-				r = simp
-			}
+			r = simpRune(r)
 			b.WriteRune(foldDiacritic(r))
 		}
 	}
@@ -1177,9 +1199,7 @@ func normalizeAlbum(v string) string {
 	var b strings.Builder
 	for _, r := range strings.ToLower(strings.TrimSpace(v)) {
 		if unicode.IsLetter(r) || unicode.IsDigit(r) {
-			if simp, ok := artistCharVariant[r]; ok {
-				r = simp
-			}
+			r = simpRune(r)
 			b.WriteRune(foldDiacritic(r))
 		}
 	}
@@ -1229,7 +1249,7 @@ func artistMatch(want, cand string) bool {
 // 「Close To 蔡健雅 Original X Tanya Demo」229s，歌名歌手都
 // 一样无标记，只查歌名版本标记漏掉这一版。
 func albumVersionTag(album string) string {
-	lower := strings.ToLower(album)
+	lower := strings.ToLower(toSimplified(album))
 	for _, tag := range []string{"demo", "live", "演唱会", "现场", "伴奏", "翻唱", "dj", "remix", "unplugged", "acoustic", "instrumental", "消音", "cover"} {
 		if strings.Contains(lower, tag) {
 			return tag
@@ -1247,7 +1267,7 @@ func albumVersionTag(album string) string {
 // 这类软标记在歌手全对上+时长精确相等时认同一录音，硬标记仍拒
 // （消愁 Live/STAY Explicit/中英文版儿歌防线不变）。
 func hardVersionTag(name string) bool {
-	low := strings.ToLower(name)
+	low := strings.ToLower(toSimplified(name))
 	for _, kw := range []string{"live", "dj", "remix", "cover", "karaoke", "instrumental", "acoustic", "demo", "sped", "slowed", "nightcore", "explicit", "clean", "part", "伴奏", "翻唱", "现场", "直播", "演唱会", "合唱", "片段", "试听", "男版", "女版", "烟嗓", "变速", "加速", "环绕", "3d", "8d", "混音", "纯音乐", "氛围版", "情绪版", "伤感版", "节奏版", "改编", "新唱", "中英文", "英文版", "英语版", "中文版", "国语", "普通话", "粤语", "韩语", "日语", "韩文版", "日文版", "korean ver", "japanese ver", "english ver", "jp version"} {
 		if strings.Contains(low, kw) {
 			return true
@@ -1349,7 +1369,8 @@ func pickFallbackSongs(candidates []model.Song, song *model.Song) []*model.Song 
 		if !titlesMatch(c.Name, song.Name) {
 			continue
 		}
-		if versionTag(c.Name) != wantTag || albumVersionTag(c.Album) != wantAlbumTag {
+		versionOK, versionMaxDiff := versionTagsCompatible(song, c)
+		if !versionOK {
 			// 软标记例外：歌手全对上+时长精确相等+双方都无硬
 			// 异版标记时，括号副标题/出处/编制差异认同一录音
 			// （200 首审计实证，见 hardVersionTag）。专辑版本
@@ -1377,7 +1398,10 @@ func pickFallbackSongs(candidates []model.Song, song *model.Song) []*model.Song 
 				}
 			}
 		}
-		fullArtist := artistMatch(song.Artist, c.Artist)
+		if !versionOK {
+			versionMaxDiff = 10 // 软标记/人声/语种例外已要求时长精确，沿用原上限
+		}
+		fullArtist := artistMatch(song.Artist, c.Artist) || remixQualifierArtistOK(song, c)
 		if !fullArtist {
 			// 署名子集例外：同专辑（归一精确相等、非空）+
 			// 时长差 ≤2s + 歌名/版本标记已精确一致时，
@@ -1420,7 +1444,7 @@ func pickFallbackSongs(candidates []model.Song, song *model.Song) []*model.Song 
 			if diff < 0 {
 				diff = -diff
 			}
-			if diff > 10 {
+			if diff > versionMaxDiff {
 				continue
 			}
 		}
@@ -1636,6 +1660,12 @@ func fallbackKeywords(song *model.Song) []string {
 			out = append(out, kw)
 		}
 	}
+	add(toSimplified(song.Name + " " + song.Artist))
+	// Live/Remix 版完整后缀国内搜索常只回录音室版，紧跟补
+	// 版本词变体（主标题+Live/现场版/Remix），候选池先有同版。
+	for _, kw := range versionSearchKeywords(song) {
+		add(toSimplified(kw))
+	}
 	add(song.Name + " " + song.Artist)
 	parts := strings.FieldsFunc(song.Artist, func(r rune) bool {
 		switch r {
@@ -1645,8 +1675,10 @@ func fallbackKeywords(song *model.Song) []string {
 		return false
 	})
 	if len(parts) > 0 {
+		add(toSimplified(song.Name + " " + strings.TrimSpace(parts[0])))
 		add(song.Name + " " + strings.TrimSpace(parts[0]))
 	}
+	add(toSimplified(song.Name))
 	add(song.Name)
 	return out
 }
@@ -1760,11 +1792,34 @@ func bilibiliTitleCandidates(candidates []model.Song, song *model.Song) []model.
 	return out
 }
 
+// fallbackPlatformBudget 单平台补播总预算（搜索+取链）：
+// 三级关键词串行、单次 8 秒超时还重试，最坏一家拖 50 秒，
+// 竞速只能等满总超时（2026-12-23 captain 实测一直缓冲）。
+// 预算内单次超时取剩余时间，耗尽早停如实报，不拖整轮。
+var fallbackPlatformBudget = 14 * time.Second
+
+// errFallbackBudget 预算耗尽标记：文案避开瞬时错误标记词，
+// 不被重试逻辑再打一轮。
+var errFallbackBudget = fmt.Errorf("补播预算耗尽")
+
 func tryFallbackPlatform(name string, client fallbackClient, song *model.Song, keyword, quality string) fallbackResult {
 	// 熔断中直接跳过该平台（其他平台竞速不受影响），不顶着
 	// 风控/接口故障连打。只拦新尝试，在途请求不中断。
 	if !breakerAllow(name) {
 		return fallbackResult{platform: name, fail: platformDisplayName(name) + "接口无响应"}
+	}
+	deadline := time.Now().Add(fallbackPlatformBudget)
+	// 单次调用超时：常规 8 秒，预算剩余更少时按剩余截断；
+	// 剩余不足 1 秒视为预算耗尽，调用方早停。
+	callTimeout := func() (time.Duration, bool) {
+		remain := time.Until(deadline)
+		if remain < time.Second {
+			return 0, false
+		}
+		if remain < 8*time.Second {
+			return remain, true
+		}
+		return 8 * time.Second, true
 	}
 	// 候选池合并：三级关键词结果合并去重再严格匹配，全歌手
 	// 优先与子集歧义防线在完整池上判断，不再第一关键词命中
@@ -1778,7 +1833,12 @@ func tryFallbackPlatform(name string, client fallbackClient, song *model.Song, k
 		var songs []model.Song
 		var err error
 		for attempt := 0; attempt < 2; attempt++ {
-			songs, err = withTimeout(8*time.Second, func() ([]model.Song, error) {
+			timeout, ok := callTimeout()
+			if !ok {
+				err = errFallbackBudget
+				break
+			}
+			songs, err = withTimeout(timeout, func() ([]model.Song, error) {
 				return client.Search(kw)
 			})
 			breakerRecord(name, err)
@@ -1839,7 +1899,12 @@ func tryFallbackPlatform(name string, client fallbackClient, song *model.Song, k
 			var u string
 			var err error
 			for attempt := 0; attempt < 2; attempt++ {
-				u, err = withTimeout(8*time.Second, func() (string, error) {
+				timeout, ok := callTimeout()
+				if !ok {
+					err = errFallbackBudget
+					break
+				}
+				u, err = withTimeout(timeout, func() (string, error) {
 					return client.GetDownloadURLWithQuality(hit, q)
 				})
 				breakerRecord(name, err)
@@ -2170,7 +2235,10 @@ func (s *server) resolveAcrossPlatformsReport(song *model.Song, quality string, 
 			}, "search")
 		}
 	}
-	r := racePlatformAttempts(attempts, quality, 30*time.Second, platformRaceGrace)
+	// 竞速总超时 20 秒（2026-12-23 captain 实测《修炼爱情》
+	// 全平台没同版等满 30 秒只显缓冲）：单平台另有总预算
+	// fallbackPlatformBudget，慢平台不再拖满整轮。
+	r := racePlatformAttempts(attempts, quality, 20*time.Second, platformRaceGrace)
 	if r.ok {
 		if r.platform != source || r.kind == "fallback" {
 			log.Printf("[sidecar] 全平台竞速胜出 %s quality=%s（源平台 %s）", r.platform, r.quality, source)

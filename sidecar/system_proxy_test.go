@@ -47,9 +47,11 @@ func TestParseWinInetProxyServer(t *testing.T) {
 
 func TestProxyForRequestEnvFirst(t *testing.T) {
 	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:9999")
+	t.Setenv("NO_PROXY", "")
+	t.Setenv("no_proxy", "")
 	req, _ := http.NewRequest("GET", "https://yt3.ggpht.com/x", nil)
 	u, err := proxyForRequest(req)
-	if err != nil || u == nil { // 环境已有代理时 ProxyFromEnvironment 缓存旧值，只断言走代理
+	if err != nil || u == nil || u.Port() != "9999" {
 		t.Fatalf("环境变量代理应优先: u=%v err=%v", u, err)
 	}
 }

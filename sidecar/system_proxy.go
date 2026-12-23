@@ -11,6 +11,7 @@ package main
 
 import (
 	"net/http"
+	"os"
 	"net/url"
 	"os/exec"
 	"runtime"
@@ -123,8 +124,38 @@ func regQueryValue(key, name string) string {
 
 // proxyForRequest 环境变量代理优先（用户显式配置）；没有
 // 环境变量时境外域名走 Windows 系统代理，国内直连。
+// envProxy 手动读环境变量代理：http.ProxyFromEnvironment
+// 只读一次就缓存，进程启动后改环境变量不生效（CI 测试
+// 实证），手动读每次都跟当前环境。
+func envProxy(req *http.Request) (*url.URL, error) {
+	if req.URL == nil {
+		return nil, nil
+	}
+	for _, k := range []string{"NO_PROXY", "no_proxy"} {
+		for _, pat := range strings.Split(os.Getenv(k), ",") {
+			pat = strings.TrimSpace(strings.ToLower(pat))
+			if pat == "*" || (pat != "" && (req.URL.Hostname() == strings.TrimPrefix(pat, ".") || strings.HasSuffix(req.URL.Hostname(), pat))) {
+				return nil, nil
+			}
+		}
+	}
+	keys := []string{"HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"}
+	if req.URL.Scheme == "http" {
+		keys = []string{"HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"}
+	}
+	for _, k := range keys {
+		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
+			if !strings.Contains(v, "://") {
+				v = "http://" + v
+			}
+			return url.Parse(v)
+		}
+	}
+	return nil, nil
+}
+
 func proxyForRequest(req *http.Request) (*url.URL, error) {
-	if u, err := http.ProxyFromEnvironment(req); u != nil || err != nil {
+	if u, err := envProxy(req); u != nil || err != nil {
 		return u, err
 	}
 	if req.URL != nil && needsSystemProxy(req.URL.Hostname()) {

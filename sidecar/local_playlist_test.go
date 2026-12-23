@@ -226,7 +226,7 @@ func TestLocalPlaylistImport(t *testing.T) {
 	// 不合法平台拒绝（清注入走真实分支）。
 	importSongsForTest = nil
 	req = httptest.NewRequest(http.MethodPost, "/api/local-playlists/import",
-		bytes.NewReader([]byte(`{"platform":"spotify","playlist_id":"1","name":"x"}`)))
+		bytes.NewReader([]byte(`{"platform":"youtube","playlist_id":"1","name":"x"}`)))
 	rec = httptest.NewRecorder()
 	srv.handleLocalPlaylistImport(rec, req)
 	if rec.Code != http.StatusBadRequest {

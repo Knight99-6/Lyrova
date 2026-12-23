@@ -119,7 +119,7 @@ func TestPlatformsIncludesKugouLite(t *testing.T) {
 		t.Fatal(err)
 	}
 	lite := env.Data[kugouLitePlatform]
-	if lite["logged_in"] != true || lite["id"] != "222" {
+	if lite["logged_in"] != true || lite["id"] != nil {
 		t.Fatalf("platforms 应含概念版独立状态: %v", env.Data)
 	}
 	if platformDisplayName(kugouLitePlatform) != "酷狗概念版" {

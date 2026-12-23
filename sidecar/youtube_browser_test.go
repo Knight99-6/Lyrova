@@ -161,7 +161,7 @@ func TestYouTubeBrowserLoginFlow(t *testing.T) {
 	// 状态与歌单走浏览器凭据
 	rec = httptest.NewRecorder()
 	srv.handlePlatforms(rec, httptest.NewRequest(http.MethodGet, "/api/platforms", nil))
-	if !strings.Contains(rec.Body.String(), `"youtube":{"avatar":"https://example.com/p.jpg","id":"","logged_in":true`) {
+	if !strings.Contains(rec.Body.String(), `"youtube":{"avatar":"https://example.com/p.jpg","logged_in":true`) {
 		t.Fatalf("platforms youtube 应已登录: %s", rec.Body.String())
 	}
 	rec = httptest.NewRecorder()

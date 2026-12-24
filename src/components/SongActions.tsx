@@ -144,7 +144,17 @@ export function AddToPlaylistButton({ song }: { song: Song }) {
         <>
           <div className="pb-quality-overlay" onClick={(e) => { e.stopPropagation(); setOpen(false); }} />
           <div className="song-menu" onClick={(e) => e.stopPropagation()}>
-            <div className="song-menu-head">加入本地歌单</div>
+            <div className="song-menu-head">
+              <span className="song-menu-head-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="12" cy="12" r="8.6" />
+                  <path d="M4.6 7.7a8.6 8.6 0 0 1 3.8-3.5" stroke="#efa9ba" />
+                  <path d="M14.8 7.6a5.1 5.1 0 1 1-6.9 6.2" opacity=".55" />
+                  <circle cx="12" cy="12" r="1.9" />
+                </svg>
+              </span>
+              <span>加入本地歌单</span>
+            </div>
             {loading && <p className="hint small">加载中…</p>}
             {error && <p className="song-menu-error">{error}</p>}
             {msg && <p className="hint small">{msg}</p>}
@@ -152,8 +162,10 @@ export function AddToPlaylistButton({ song }: { song: Song }) {
               <p className="hint small">还没有本地歌单，下面新建一个。</p>
             )}
             {playlists.map((pl) => (
-              <button key={pl.id} disabled={busy} onClick={() => void addTo(pl)}>
-                {pl.name}{pl.track_count !== undefined ? `（${pl.track_count} 首）` : ''}
+              <button key={pl.id} className="song-menu-item" disabled={busy} onClick={() => void addTo(pl)}>
+                <span className="song-menu-item-name">{pl.name}</span>
+                {pl.track_count !== undefined && <span className="song-menu-item-count">{pl.track_count} 首</span>}
+                <span className="song-menu-item-add" aria-hidden="true">＋</span>
               </button>
             ))}
             <div className="song-menu-create">
@@ -163,8 +175,8 @@ export function AddToPlaylistButton({ song }: { song: Song }) {
                 onChange={(e) => setNewName(e.target.value)}
                 onKeyDown={(e) => { if (e.key === 'Enter') void createAndAdd(); }}
               />
-              <button className="btn sm" disabled={busy || !newName.trim()} onClick={() => void createAndAdd()}>
-                新建并加入
+              <button className="btn sm song-menu-create-btn" disabled={busy || !newName.trim()} onClick={() => void createAndAdd()}>
+                新建
               </button>
             </div>
           </div>

@@ -3,6 +3,7 @@ import FullscreenPlayer from './components/FullscreenPlayer';
 import LoginModal from './components/LoginModal';
 import DisclaimerGate from './components/DisclaimerGate';
 import Onboarding from './components/Onboarding';
+import { ConfirmHost } from './components/ConfirmDialog';
 import PlayerBar from './components/PlayerBar';
 import { ArtistView, CachedView, DailyView, FavoritesView, FmView, HistoryView, HomeView, ListView, LocalMusicView, LocalPlaylistsView, MyView, SearchView, SettingsView, SimilarView, TimelineView, WeeklyView, goSimilar } from './components/Views';
 import type { View } from './components/Views';
@@ -370,6 +371,7 @@ function Layout() {
         onSimilar={(song) => goSimilar(go, song)}
       />
       <FullscreenPlayer />
+      <ConfirmHost />
       <DisclaimerGate />
       <Onboarding
         onOpenLogin={() => setLoginOpen(true)}

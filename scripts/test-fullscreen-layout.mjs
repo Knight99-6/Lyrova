@@ -827,14 +827,22 @@ check(/\.fs-wordsea-wall \{[^}]*inset: 0 -12%; box-sizing: border-box; display: 
   '字墙13行整除屏高铺满上下贴齐最上最下行完整不裁');
 check(css.includes('.fs-wordsea-current .lyric-sub { font-size: calc(var(--fs-translation-size, 16px) * 1.125); }'),
   '字海译文字号未动（captain 纠正不是译文问题）');
-// 字海无阴影 + 亮主题工具按钮对比度（captain 2026-12-23 实报）：
-// 当前句紫色柔光 text-shadow 删净；全屏工具按钮浅字深衬底，
-// 不被樱粉浅色主题深粉字串进来。
+// 字海无阴影 + 工具按钮透明毛玻璃（captain 2026-12-23 实报）：
+// 当前句紫色柔光删净；按钮主题色淡染透光毛玻璃无黑框，
+// 浅字不被樱粉主题深粉字串进来。
 check(!/\.fs-wordsea[^{]*\{[^}]*text-shadow:\s*0/.test(css)
   && /\.fs-wordsea-current \.fs-smooth-top \{ text-shadow: none; \}/.test(css),
   '字海当前句无阴影柔光');
-check(/\.app\[data-theme\] \.fullscreen \.icon-btn \{[^}]*color: #f4f5fb; background: rgba\(12,14,24,\.42\)/.test(css),
-  '全屏工具按钮浅字深衬底亮主题可读');
+check(/\.app\[data-theme\] \.fullscreen \.icon-btn \{[^}]*color: #f4f5fb; background: transparent; border: none; box-shadow: none;[^}]*backdrop-filter: none/.test(css)
+  && /\.fs-spectrum-toggle \{[^}]*background: transparent; border: none/.test(css)
+  && /\.fs-chrome-restore \{[^}]*background: transparent; border: none/.test(css)
+  && !css.includes('rgba(12,14,24,.42)') && !css.includes('rgba(20,24,40,.72)'),
+  '全屏功能按钮全透明无底无边无毛玻璃');
+// 更多菜单项框底恢复（captain 2026-12-24 实报）：全透明
+// 只管全屏按钮，菜单格子留框底+激活渐变，同特异性写回。
+check(/\.app\[data-theme\] \.fullscreen \.fs-more-grid \.icon-btn \{[^}]*background: rgba\(255,255,255,\.06\); border: 1px solid rgba\(255,255,255,\.07\)/.test(css)
+  && /\.app\[data-theme\] \.fullscreen \.fs-more-grid \.icon-btn\.active \{[^}]*linear-gradient/.test(css),
+  '更多菜单项框底恢复不被全透明盖掉');
 // 字海长句分两行高亮同步（captain 实报）：旧整块横向
 // clip 让两行同一横向位置同时亮。折行改逐词独立填充：
 // 第一行（前 4 词）唱完时第二行（后 4 词）必须全未亮，

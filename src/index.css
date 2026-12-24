@@ -90,7 +90,7 @@ a { color: #8ab4ff; }
 /* 激活态不只靠颜色：底色块+下划点（captain 不要框），白色主题也分得清 */
 .icon-btn.active {
   color: var(--fs-accent, #ffd166); font-weight: 700;
-  background: color-mix(in srgb, var(--fs-accent, #ffd166) 24%, rgba(20,22,36,.55));
+  background: color-mix(in srgb, var(--fs-accent, #ffd166) 30%, rgba(255,255,255,.14));
 }
 .icon-btn.active::after {
   content: ''; position: absolute; left: 50%; bottom: 1px; transform: translateX(-50%);
@@ -322,11 +322,12 @@ a { color: #8ab4ff; }
 .fullscreen.chrome-hidden .fs-chrome { opacity: 0; pointer-events: none; }
 .fs-chrome-restore {
   position: absolute; right: 22px; bottom: 14px; z-index: 71;
-  background: rgba(20,24,40,.72); color: rgba(255,255,255,.85);
-  border: 1px solid rgba(255,255,255,.35); border-radius: 999px;
+  background: transparent; border: none; box-shadow: none;
+  -webkit-backdrop-filter: none; backdrop-filter: none;
+  color: rgba(255,255,255,.92);
   font-size: 12px; font-family: inherit; padding: 5px 12px; cursor: pointer;
 }
-.fs-chrome-restore:hover { color: #fff; border-color: var(--fs-accent, rgba(255,255,255,.6)); }
+.fs-chrome-restore:hover { color: var(--fs-accent, #fff); }
 .fullscreen {
   position: fixed; inset: 0; z-index: 50; color: #fff;
   display: flex; flex-direction: column; overflow: hidden;
@@ -394,7 +395,7 @@ a { color: #8ab4ff; }
   display: flex; align-items: center; justify-content: center;
   padding: 16px; overflow-y: auto;
 }
-.modal { background: #1c1f30; border: 1px solid #343852; border-radius: 14px; padding: 20px; width: 380px; max-width: 92vw; }
+.modal { background: #1c1f30; border: 1px solid #343852; border-radius: 14px; padding: 20px; width: 380px; max-width: 92vw; max-height: calc(100vh - 32px); overflow-y: auto; margin: auto; }
 .modal-head { display: flex; justify-content: space-between; align-items: center; }
 .modal-head h2 { margin: 0; font-size: 18px; }
 
@@ -843,36 +844,33 @@ a { color: #8ab4ff; }
 .fs-lyrics-minimal .lyric-line:hover { background: none; }
 .fs-spectrum-toggle {
   position: absolute; right: 22px; bottom: 14px; z-index: 70; pointer-events: auto;
-  background: rgba(20,24,40,.72); color: rgba(255,255,255,.72);
-  border: 1px solid rgba(255,255,255,.28); border-radius: 999px;
+  background: transparent; border: none; box-shadow: none;
+  -webkit-backdrop-filter: none; backdrop-filter: none;
+  color: rgba(255,255,255,.92);
   font-size: 12px; font-family: inherit; padding: 5px 12px; cursor: pointer;
 }
-.fs-spectrum-toggle:hover { color: #fff; border-color: var(--fs-accent, rgba(255,255,255,.55)); }
-.fs-spectrum-toggle.active {
-  color: var(--fs-accent, #4da3ff); border-color: var(--fs-accent, #4da3ff);
-  box-shadow: 0 0 12px color-mix(in srgb, var(--fs-accent, #4da3ff) 45%, transparent);
-}
+.fs-spectrum-toggle:hover { color: var(--fs-accent, #fff); }
+.fs-spectrum-toggle.active { color: var(--fs-accent, #4da3ff); font-weight: 700; }
 /* 全屏功能按键高亮跟版式主题色（--fs-accent） */
 .fullscreen .icon-btn { position: relative; }
-/* 工具按钮对比度（captain 2026-12-23 实报主题太亮字看不清）：
-   樱粉浅色主题的深粉按钮字会串进全屏深底，亮自定义背景上
-   浅字又没衬底。全屏工具按钮统一浅字+深色半透明毛玻璃衬底，
-   不跟主界面亮主题走；激活态仍跟版式主题色。 */
+/* 工具按钮全透明（captain 2026-12-23 定全透明看看）：
+   无底无边无毛玻璃，只留字/图标；hover/激活只变色，
+   激活另有下划点。代价：亮背景上浅字可读性不如有衬底。 */
 .app[data-theme] .fullscreen .icon-btn {
-  color: #f4f5fb; background: rgba(12,14,24,.42);
-  backdrop-filter: blur(8px); text-shadow: none;
+  color: #f4f5fb; background: transparent; border: none; box-shadow: none;
+  -webkit-backdrop-filter: none; backdrop-filter: none;
+  text-shadow: none;
 }
-.app[data-theme] .fullscreen .icon-btn:hover { color: #fff; background: rgba(12,14,24,.62); }
+.app[data-theme] .fullscreen .icon-btn:hover { color: var(--fs-accent, #fff); background: transparent; }
 .app[data-theme] .fullscreen .icon-btn.active {
-  color: var(--fs-accent, #ffd166);
-  background: color-mix(in srgb, var(--fs-accent, #ffd166) 24%, rgba(12,14,24,.62));
+  color: var(--fs-accent, #ffd166); background: transparent; border: none; box-shadow: none;
 }
 .app[data-theme] .fullscreen .fs-quality { color: #f4f5fb; opacity: .92; }
 .app[data-theme] .fullscreen .fs-bottombar { color: #f4f5fb; text-shadow: none; }
 /* 激活态不只靠颜色：底色块+下划点（captain 不要框），白色主题也分得清 */
 .icon-btn.active {
   color: var(--fs-accent, #ffd166); font-weight: 700;
-  background: color-mix(in srgb, var(--fs-accent, #ffd166) 24%, rgba(20,22,36,.55));
+  background: color-mix(in srgb, var(--fs-accent, #ffd166) 30%, rgba(255,255,255,.14));
 }
 .icon-btn.active::after {
   content: ''; position: absolute; left: 50%; bottom: 1px; transform: translateX(-50%);
@@ -880,7 +878,7 @@ a { color: #8ab4ff; }
   background: var(--fs-accent, #ffd166);
   box-shadow: 0 0 0 1px rgba(0,0,0,.45);
 }
-.fullscreen .icon-btn:hover { color: var(--fs-accent, #fff); background: rgba(255,255,255,.08); }
+.fullscreen .icon-btn:hover { color: var(--fs-accent, #fff); background: transparent; }
 .fullscreen .icon-btn:disabled { opacity: .45; cursor: default; }
 .fullscreen .fs-layout-menu button.active { color: var(--fs-accent, #8ab4ff); background: color-mix(in srgb, var(--fs-accent, #8ab4ff) 20%, rgba(20,22,36,.55)); box-shadow: inset 3px 0 0 var(--fs-accent, #8ab4ff); }
 .fullscreen .fs-progress input[type="range"] { accent-color: var(--fs-accent, #3b5bdb); }
@@ -1820,12 +1818,21 @@ a { color: #8ab4ff; }
   background: rgba(255,255,255,.07);
   -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
 }
+/* 输入框框框（captain 2026-12-24 定新建歌单没框框）：边框加深+深底，
+   自定义背景上也看得见框，聚焦主题色描边+光晕 */
 .search-box input {
-  border-radius: 999px; background: rgba(255,255,255,.06);
-  border: 1px solid rgba(255,255,255,.12); padding: 10px 18px;
+  border-radius: 999px; background: rgba(16,15,26,.55);
+  border: 1.5px solid color-mix(in srgb, var(--btn-bg, #6b7fc7) 45%, rgba(255,255,255,.35)); padding: 10px 18px;
   -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
 }
-.search-box input:focus { border-color: var(--btn-bg, #6b7fc7); outline: none; }
+.search-box input::placeholder { color: rgba(246,241,248,.55); }
+.search-box input:focus { border-color: var(--btn-bg, #6b7fc7); outline: none;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--btn-bg, #6b7fc7) 25%, transparent); }
+.app[data-theme="sakura-light"] .search-box input {
+  background: rgba(255,248,251,.85); color: #4a2b3a;
+  border-color: rgba(190,120,150,.55);
+}
+.app[data-theme="sakura-light"] .search-box input::placeholder { color: rgba(122,74,94,.55); }
 .setting-block {
   border-radius: 20px; border: 1px solid rgba(255,255,255,.1);
   background: radial-gradient(420px 200px at 100% 0%, color-mix(in srgb, var(--btn-bg, #6b7fc7) 16%, transparent), rgba(23,25,38,.66));
@@ -1892,9 +1899,9 @@ a { color: #8ab4ff; }
   color: var(--fs-accent, #8ab4ff); background: rgba(255,255,255,.05);
 }
 .fs-quality-row select, .fs-quality-top select {
-  border-radius: 999px; background: rgba(20,16,32,.62); color: #fff;
-  border: 1px solid rgba(255,255,255,.22); padding: 6px 12px;
-  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+  color: #fff; background: transparent; border: none; box-shadow: none;
+  -webkit-backdrop-filter: none; backdrop-filter: none;
+  padding: 6px 12px; cursor: pointer;
 }
 
 /* 全屏更多菜单：光晕毛玻璃 + 胶囊/圆角按钮 + 渐变选中 */
@@ -1919,6 +1926,18 @@ a { color: #8ab4ff; }
   box-shadow: 0 8px 22px color-mix(in srgb, var(--fs-accent, #e88bb0) 42%, transparent);
 }
 .fs-more-grid .icon-btn.active::after { display: none; }
+/* 更多菜单项框底恢复（captain 2026-12-24 实报）：全透明
+   只针对全屏顶/底栏功能按钮，菜单里的格子要留框底；
+   上面全透明规则特异性更高把这里盖掉了，故同级写回。 */
+.app[data-theme] .fullscreen .fs-more-grid .icon-btn {
+  background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.07);
+}
+.app[data-theme] .fullscreen .fs-more-grid .icon-btn:hover { background: rgba(255,255,255,.11); }
+.app[data-theme] .fullscreen .fs-more-grid .icon-btn.active {
+  color: #fff; font-weight: 600; border-color: transparent;
+  background: linear-gradient(135deg, var(--fs-accent, #e88bb0), color-mix(in srgb, var(--fs-accent, #e88bb0) 55%, #8b6fd8));
+  box-shadow: 0 8px 22px color-mix(in srgb, var(--fs-accent, #e88bb0) 42%, transparent);
+}
 
 /* 版式卡片 / 装饰 / 颜色 */
 .fs-layout-grid { gap: 10px; }
@@ -2260,6 +2279,40 @@ a { color: #8ab4ff; }
 .glass-alert-body { font-size: 13px; line-height: 1.65; opacity: .88; margin: 0 0 8px; }
 .glass-alert-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
 .shortcut-conflict-backdrop { z-index: 160; }
+/* 自定义确认弹窗（替代原生 confirm）：高于登录/全屏，
+   低于免责声明 300；卡面跟 glass-alert 毛玻璃，边框和
+   确定按钮走主题色变量，浅色主题在下方单独适配。 */
+.confirm-backdrop { z-index: 250; background: rgba(5,6,14,.55); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+.confirm-card { width: 400px; max-width: 92vw; border-color: color-mix(in srgb, var(--btn-bg, #6b7fc7) 45%, rgba(255,255,255,.16)); animation: confirm-pop .18s ease; }
+.confirm-message { margin: 0; font-size: 14px; white-space: pre-line; word-break: break-word; }
+.confirm-actions { justify-content: flex-end; margin-top: 16px; }
+/* 弹窗按钮给明确框底（captain 2026-12-24 定）：不再是淡淡
+   一团，取消/确定都是看得见边框的方圆角框，颜色随主题。 */
+.confirm-actions .btn {
+  min-width: 92px; padding: 9px 18px; border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--btn-bg, #6b7fc7) 55%, rgba(255,255,255,.35));
+  font-weight: 600;
+}
+.confirm-actions .btn.ghost {
+  background: color-mix(in srgb, var(--btn-ghost-bg, rgba(120,130,170,.16)) 70%, rgba(255,255,255,.10));
+  border-color: color-mix(in srgb, var(--btn-bg, #6b7fc7) 38%, rgba(255,255,255,.30));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.12), 0 4px 14px rgba(0,0,0,.18);
+}
+.confirm-actions .btn.ghost:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--btn-ghost-hover, rgba(120,130,170,.26)) 75%, rgba(255,255,255,.12));
+}
+.confirm-actions .btn.danger {
+  background: linear-gradient(135deg, #a83a3a, #7e2828);
+  border-color: rgba(255,150,150,.55); color: #fff;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.18), 0 6px 18px rgba(140,40,40,.38);
+}
+.confirm-actions .btn.danger:hover:not(:disabled) { background: linear-gradient(135deg, #b84444, #8a2f2f); }
+.confirm-actions .btn:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--btn-bg, #6b7fc7) 75%, #fff);
+  outline-offset: 2px;
+}
+@keyframes confirm-pop { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .confirm-card { animation: none; } }
 .shortcut-conflict-card { width: 440px; max-width: 92vw; }
 .cache-full-card { margin: 10px 0; }
 
@@ -2282,6 +2335,13 @@ a { color: #8ab4ff; }
 }
 
 /* 浅色主题下毛玻璃卡/容量条不糊 */
+.app[data-theme="sakura-light"] .confirm-backdrop { background: rgba(120,60,90,.28); }
+.app[data-theme="sakura-light"] .confirm-actions .btn.ghost {
+  background: rgba(255,255,255,.68); color: #4a2b3a;
+  border-color: rgba(190,120,150,.50);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.8), 0 4px 14px rgba(150,80,110,.16);
+}
+.app[data-theme="sakura-light"] .confirm-actions .btn.ghost:hover:not(:disabled) { background: rgba(255,255,255,.88); }
 .app[data-theme="sakura-light"] .glass-alert-card {
   background: rgba(255,255,255,.72); border-color: rgba(190,120,150,.35);
   box-shadow: 0 16px 40px rgba(150,80,110,.22); color: #4a2b3a;
@@ -2395,9 +2455,13 @@ a { color: #8ab4ff; }
    全屏版式交叉淡化 360ms，克制不闪；减少动画时全停。 */
 @keyframes page-transition-in {
   from { opacity: 0; transform: translateY(10px); }
-  to { opacity: 1; transform: translateY(0); }
+  to { opacity: 1; transform: none; }
 }
-.page-transition { animation: page-transition-in .26s ease both; }
+/* fill 只能 backwards 不能 both：both 会把末帧 transform 永久
+   留在页面包装层上，transform 祖先会成为 fixed 后代的定位
+   参照，新建歌单/快捷键冲突等页面内弹窗就不再按窗口居中，
+   跑偏右上还被主区域裁掉（captain 2026-12-24 截图实报）。 */
+.page-transition { animation: page-transition-in .26s ease backwards; }
 @keyframes fs-layout-enter-in {
   from { opacity: 0; }
   to { opacity: 1; }
@@ -2437,4 +2501,276 @@ html.fs-window-animating .fullscreen *::after {
 }
 @media (prefers-reduced-motion: reduce) {
   .page-transition, .fs-layout-enter, .fs-layout-leaving, .fullscreen.fs-window-fading { animation: none; }
+}
+
+/* 全应用弹窗精致化（captain 2026-12-24：确认弹窗不够精致，
+   问还有没有其他弹窗丑）：扫全应用后统一语言——深墨玻璃+
+   主题微光晕+细高光边+柔影+入场落定，与登录页 v3 同族。
+   覆盖：确认弹窗、免责声明/上手引导/歌词接龙/故事卡
+   （.modal 非登录）、快捷键冲突/缓存满（glass-alert）、
+   加入歌单菜单、全屏提示条、歌单工具面板。已精致的不动：
+   登录页 v3、更多菜单、下拉 dd、音质/版式菜单、播放列表、
+   错误横幅、续播横幅。颜色全走主题变量随主题变。毛玻璃（captain 2026-12-24 定不能太透、要看清字）：卡底约九成不透明+blur34，
+   只透一点背景光晕，字对比优先，斜向高光带提玻璃感。 */
+.modal-backdrop {
+  background: radial-gradient(120% 100% at 50% 38%, rgba(10,12,24,.42), rgba(5,6,14,.68));
+  -webkit-backdrop-filter: blur(7px) saturate(1.1);
+  backdrop-filter: blur(7px) saturate(1.1);
+  animation: backdrop-in .2s ease both;
+}
+@keyframes backdrop-in { from { opacity: 0; } }
+.disclaimer-backdrop { background: radial-gradient(120% 100% at 50% 38%, rgba(10,12,24,.62), rgba(5,6,14,.86)); }
+.modal:not(.login2) {
+  border-radius: 22px; padding: 24px 26px;
+  background:
+    radial-gradient(90% 70% at 88% -10%, color-mix(in srgb, var(--btn-bg,#7d8fd0) 17%, transparent), transparent 55%),
+    radial-gradient(70% 60% at -10% 110%, color-mix(in srgb, var(--btn-bg,#7d8fd0) 9%, transparent), transparent 55%),
+    linear-gradient(115deg, rgba(255,255,255,.10), rgba(255,255,255,.03) 42%, rgba(255,255,255,0) 65%),
+    color-mix(in srgb, var(--btn-bg,#7d8fd0) 7%, rgba(20,18,32,.90));
+  -webkit-backdrop-filter: blur(34px) saturate(1.25);
+  backdrop-filter: blur(34px) saturate(1.25);
+  border: 1px solid color-mix(in srgb, var(--btn-bg,#7d8fd0) 34%, rgba(255,255,255,.14));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.14), 0 30px 80px rgba(0,0,0,.55),
+    0 0 60px color-mix(in srgb, var(--btn-bg,#7d8fd0) 13%, transparent);
+  animation: confirm-pop .24s cubic-bezier(.22,1.15,.36,1) both;
+}
+.modal:not(.login2) .modal-head h2 { font-size: 19px; font-weight: 700; letter-spacing: .04em; }
+.disclaimer-body {
+  border-radius: 16px; padding: 16px 18px;
+  border: 1px solid rgba(255,255,255,.1);
+  background: linear-gradient(180deg, rgba(0,0,0,.3), rgba(0,0,0,.18));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.06), inset 0 12px 24px -18px rgba(0,0,0,.8);
+}
+.disclaimer-actions { padding-top: 16px; border-top: 1px solid rgba(255,255,255,.09); }
+.onboarding-body { color: color-mix(in srgb, currentColor 82%, transparent); }
+.onboarding-dots i { width: 7px; height: 7px; transition: all .25s ease; }
+.onboarding-dots i.active { width: 22px; border-radius: 999px; box-shadow: 0 0 12px color-mix(in srgb, var(--btn-bg,#6b7fc7) 65%, transparent); }
+.onboarding-foot { padding-top: 18px; border-top: 1px solid rgba(255,255,255,.09); }
+.batch4-input {
+  border-radius: 14px; padding: 12px 14px;
+  background: rgba(0,0,0,.28); border-color: rgba(255,255,255,.14);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.05);
+  transition: border-color .18s ease, box-shadow .18s ease;
+}
+.batch4-input:focus {
+  outline: none;
+  border-color: color-mix(in srgb, var(--btn-bg,#7d8fd0) 65%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--btn-bg,#7d8fd0) 22%, transparent);
+}
+.batch4-prompt { font-weight: 600; letter-spacing: .02em; }
+
+/* 确认弹窗 + glass-alert（快捷键冲突/缓存满）同族精修 */
+.glass-alert-card {
+  border-radius: 20px; padding: 20px 22px;
+  background:
+    radial-gradient(90% 80% at 88% -12%, color-mix(in srgb, var(--btn-bg,#7d8fd0) 18%, transparent), transparent 55%),
+    linear-gradient(115deg, rgba(255,255,255,.11), rgba(255,255,255,.03) 42%, rgba(255,255,255,0) 65%),
+    color-mix(in srgb, var(--btn-bg,#7d8fd0) 7%, rgba(18,17,28,.90));
+  -webkit-backdrop-filter: blur(34px) saturate(1.25);
+  backdrop-filter: blur(34px) saturate(1.25);
+  border: 1px solid color-mix(in srgb, var(--btn-bg,#7d8fd0) 36%, rgba(255,255,255,.14));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.15), 0 28px 70px rgba(0,0,0,.55),
+    0 0 52px color-mix(in srgb, var(--btn-bg,#7d8fd0) 14%, transparent);
+}
+.glass-alert-title { font-size: 16.5px; font-weight: 700; letter-spacing: .03em; margin-bottom: 5px; }
+.glass-alert-body { color: color-mix(in srgb, currentColor 80%, transparent); }
+.glass-alert-actions { gap: 10px; margin-top: 16px; }
+.glass-alert-actions .btn { border-radius: 11px; padding: 9px 18px; font-weight: 600; }
+.confirm-card { width: 420px; max-width: calc(100vw - 32px); max-height: calc(100vh - 32px); overflow-y: auto; margin: auto; padding: 22px 24px 20px; animation: confirm-pop .24s cubic-bezier(.22,1.15,.36,1) both; }
+.confirm-head { display: flex; gap: 15px; align-items: flex-start; }
+.confirm-icon {
+  flex: none; width: 44px; height: 44px; border-radius: 14px;
+  display: flex; align-items: center; justify-content: center;
+  color: color-mix(in srgb, var(--btn-bg,#7d8fd0) 72%, #fff);
+  background: linear-gradient(150deg,
+    color-mix(in srgb, var(--btn-bg,#7d8fd0) 30%, transparent),
+    color-mix(in srgb, var(--btn-bg,#7d8fd0) 12%, transparent));
+  border: 1px solid color-mix(in srgb, var(--btn-bg,#7d8fd0) 48%, rgba(255,255,255,.18));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.22),
+    0 8px 22px color-mix(in srgb, var(--btn-bg,#7d8fd0) 30%, transparent);
+}
+.confirm-icon svg { width: 24px; height: 24px; }
+.confirm-icon.danger {
+  color: #ffb3b3;
+  background: linear-gradient(150deg, rgba(224,82,82,.32), rgba(224,82,82,.12));
+  border-color: rgba(255,150,150,.5);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.22), 0 8px 22px rgba(200,60,60,.32);
+}
+.confirm-copy { min-width: 0; padding-top: 2px; }
+.confirm-title { margin-bottom: 4px; }
+.confirm-message { font-size: 13.5px; line-height: 1.7; }
+.confirm-actions {
+  margin-top: 20px; padding-top: 16px;
+  border-top: 1px solid rgba(255,255,255,.09);
+}
+.confirm-actions .btn { min-width: 96px; padding: 10px 20px; border-radius: 11px; letter-spacing: .04em; }
+.confirm-actions .btn.danger {
+  background: linear-gradient(150deg, #c04a4a, #8e2f2f);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.24), 0 10px 26px rgba(170,50,50,.42);
+}
+.confirm-actions .btn.danger:hover:not(:disabled) { background: linear-gradient(150deg, #cc5454, #993636); }
+.confirm-actions .btn:not(.ghost):not(.danger) {
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.22),
+    0 10px 26px color-mix(in srgb, var(--btn-bg,#6b7fc7) 40%, transparent);
+}
+
+/* 加入歌单菜单：平灰框换毛玻璃光晕（与下拉 dd 同族） */
+.song-menu {
+  min-width: 232px; padding: 7px; border-radius: 17px;
+  background:
+    radial-gradient(260px 150px at 100% 0%, color-mix(in srgb, var(--btn-bg,#7d8fd0) 24%, transparent), transparent 70%),
+    rgba(26,23,40,.90);
+  -webkit-backdrop-filter: blur(32px) saturate(1.25);
+  backdrop-filter: blur(32px) saturate(1.25);
+  border: 1px solid color-mix(in srgb, var(--btn-bg,#7d8fd0) 32%, rgba(255,255,255,.12));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.12), 0 24px 60px rgba(0,0,0,.55);
+  animation: dd-in .2s cubic-bezier(.2,.9,.25,1.1) both;
+}
+.song-menu-head { padding: 7px 11px 5px; font-size: 11px; letter-spacing: .14em; color: rgba(246,241,248,.48); }
+.song-menu > button { padding: 9px 11px; border-radius: 11px; transition: background .15s ease; }
+.song-menu > button:hover:not(:disabled) { background: rgba(255,255,255,.1); }
+.song-menu-create { border-top-color: rgba(255,255,255,.1); padding-top: 8px; }
+.song-menu-create input {
+  background: rgba(0,0,0,.45); border: 1.5px solid color-mix(in srgb, var(--btn-bg,#7d8fd0) 45%, rgba(255,255,255,.35));
+  border-radius: 10px; padding: 8px 10px;
+}
+.song-menu-create input:focus {
+  border-color: color-mix(in srgb, var(--btn-bg,#7d8fd0) 65%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--btn-bg,#7d8fd0) 22%, transparent);
+}
+
+/* 全屏提示条/歌单工具面板：补细高光与入场 */
+.fs-layout-notice {
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.16), 0 18px 50px rgba(0,0,0,.42);
+  animation: fs-notice-in .28s cubic-bezier(.22,1.1,.36,1) both;
+}
+@keyframes fs-notice-in {
+  from { opacity: 0; transform: translateX(-50%) translateY(-8px); }
+  to { opacity: 1; transform: translateX(-50%); }
+}
+.playlist-tools-panel {
+  border-radius: 16px; padding: 14px 16px;
+  background: linear-gradient(160deg, rgba(255,255,255,.055), rgba(255,255,255,.02));
+  border-color: color-mix(in srgb, var(--btn-bg,#7d8fd0) 24%, rgba(255,255,255,.1));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.08);
+}
+
+/* 浅色樱粉主题适配（不糊、不发灰） */
+.app[data-theme="sakura-light"] .modal:not(.login2),
+.app[data-theme="sakura-light"] .glass-alert-card {
+  color: #4a2b3a;
+  background:
+    radial-gradient(90% 70% at 88% -10%, rgba(242,169,196,.34), transparent 55%),
+    linear-gradient(115deg, rgba(255,255,255,.95), rgba(255,248,251,.90));
+  border-color: rgba(190,120,150,.38);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.9), 0 26px 64px rgba(150,80,110,.28);
+}
+.app[data-theme="sakura-light"] .disclaimer-body {
+  background: rgba(255,255,255,.62); border-color: rgba(190,120,150,.28);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.8);
+}
+.app[data-theme="sakura-light"] .confirm-actions,
+.app[data-theme="sakura-light"] .disclaimer-actions,
+.app[data-theme="sakura-light"] .onboarding-foot { border-top-color: rgba(190,120,150,.22); }
+.app[data-theme="sakura-light"] .song-menu {
+  background: radial-gradient(260px 150px at 100% 0%, rgba(242,169,196,.4), transparent 70%), rgba(255,248,251,.94);
+  border-color: rgba(190,120,150,.4); color: #4a2b3a;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.9), 0 24px 56px rgba(150,80,110,.3);
+}
+.app[data-theme="sakura-light"] .song-menu-head { color: rgba(122,74,94,.62); }
+.app[data-theme="sakura-light"] .song-menu > button { color: #4a2b3a; }
+.app[data-theme="sakura-light"] .song-menu > button:hover:not(:disabled) { background: rgba(242,169,196,.24); }
+.app[data-theme="sakura-light"] .song-menu-create input {
+  background: rgba(255,255,255,.8); border-color: rgba(190,120,150,.4); color: #4a2b3a;
+}
+@media (prefers-reduced-motion: reduce) {
+  .modal-backdrop, .modal:not(.login2), .song-menu, .fs-layout-notice { animation: none; }
+}
+
+/* 新建歌单弹窗（captain 2026-12-24 定要弹窗不是页面内输入框）：
+   与删除确认同族深墨玻璃、随主题、卡底九成不透明看清字 */
+.create-playlist-card { width: 420px; }
+.create-playlist-label {
+  display: block; margin: 18px 0 8px; font-size: 12px;
+  letter-spacing: .12em; color: color-mix(in srgb, currentColor 62%, transparent);
+}
+.create-playlist-input {
+  width: 100%; box-sizing: border-box; border-radius: 13px;
+  padding: 12px 15px; font-size: 15px; color: inherit;
+  background: rgba(0,0,0,.42);
+  border: 1.5px solid color-mix(in srgb, var(--btn-bg,#7d8fd0) 45%, rgba(255,255,255,.35));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.06);
+  transition: border-color .18s ease, box-shadow .18s ease;
+}
+.create-playlist-input::placeholder { color: color-mix(in srgb, currentColor 45%, transparent); }
+.create-playlist-input:focus {
+  outline: none; border-color: var(--btn-bg,#7d8fd0);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--btn-bg,#7d8fd0) 25%, transparent);
+}
+.create-playlist-error { margin: 10px 0 0; }
+.app[data-theme="sakura-light"] .create-playlist-input {
+  background: rgba(255,255,255,.82); color: #4a2b3a;
+  border-color: rgba(190,120,150,.5);
+}
+
+/* 加入本地歌单菜单精致化（captain 2026-12-24 截图嫌丑）：
+   行行有图标底、首数胶囊、悬停加号；新建按钮有框。随主题。 */
+.song-menu { min-width: 264px; padding: 8px; }
+.song-menu-head {
+  display: flex; align-items: center; gap: 8px;
+  padding: 6px 8px 9px; font-size: 12.5px; letter-spacing: .06em;
+  color: rgba(246,241,248,.78);
+}
+.song-menu-head-icon {
+  flex: none; width: 26px; height: 26px; border-radius: 9px;
+  display: flex; align-items: center; justify-content: center;
+  color: color-mix(in srgb, var(--btn-bg,#7d8fd0) 72%, #fff);
+  background: linear-gradient(150deg,
+    color-mix(in srgb, var(--btn-bg,#7d8fd0) 30%, transparent),
+    color-mix(in srgb, var(--btn-bg,#7d8fd0) 12%, transparent));
+  border: 1px solid color-mix(in srgb, var(--btn-bg,#7d8fd0) 38%, transparent);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.2);
+}
+.song-menu-head-icon svg { width: 15px; height: 15px; }
+.song-menu > button.song-menu-item {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  padding: 7px 9px; border-radius: 12px; font-size: 13.5px;
+  border: 1px solid transparent;
+  transition: background .15s ease, border-color .15s ease;
+}
+.song-menu > button.song-menu-item:hover:not(:disabled) {
+  background: linear-gradient(120deg,
+    color-mix(in srgb, var(--btn-bg,#7d8fd0) 20%, transparent),
+    rgba(255,255,255,.05));
+  border-color: color-mix(in srgb, var(--btn-bg,#7d8fd0) 30%, transparent);
+}
+.song-menu-item-name {
+  flex: 1; min-width: 0; text-align: left;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.song-menu-item-count {
+  flex: none; font-size: 11px; padding: 2px 8px; border-radius: 999px;
+  color: rgba(246,241,248,.62); background: rgba(255,255,255,.07);
+  border: 1px solid rgba(255,255,255,.08);
+}
+.song-menu-item-add {
+  flex: none; width: 18px; text-align: center; font-size: 14px;
+  color: color-mix(in srgb, var(--btn-bg,#7d8fd0) 72%, #fff);
+  opacity: 0; transition: opacity .15s ease;
+}
+.song-menu-item:hover:not(:disabled) .song-menu-item-add { opacity: 1; }
+.song-menu-create { gap: 8px; margin-top: 8px; padding: 10px 2px 2px; }
+.song-menu-create input { border-radius: 11px; padding: 8px 11px; font-size: 13px; }
+.song-menu-create-btn {
+  flex: none; border-radius: 11px; padding: 8px 16px; white-space: nowrap;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.22),
+    0 8px 20px color-mix(in srgb, var(--btn-bg,#7d8fd0) 38%, transparent);
+}
+.app[data-theme="sakura-light"] .song-menu-head { color: rgba(122,74,94,.85); }
+.app[data-theme="sakura-light"] .song-menu-item-count {
+  color: rgba(122,74,94,.75); background: rgba(242,169,196,.16); border-color: rgba(190,120,150,.24);
+}
+.app[data-theme="sakura-light"] .song-menu > button.song-menu-item:hover:not(:disabled) {
+  background: linear-gradient(120deg, rgba(242,169,196,.3), rgba(255,255,255,.4));
+  border-color: rgba(190,120,150,.35);
 }

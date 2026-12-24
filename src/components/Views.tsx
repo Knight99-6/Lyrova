@@ -7,6 +7,7 @@ import { usePlayer, usePlayerSettings } from '../lib/player';
 import { albumAudioId, formatBytes, formatDuration, songIdOf } from '../lib/types';
 import ShortcutSettings from './ShortcutSettings';
 import Dropdown from './Dropdown';
+import { askConfirm } from './ConfirmDialog';
 import { AddToPlaylistButton, DownloadButton, PlayNextButton } from './SongActions';
 import { EQ_FREQUENCIES, EQ_MAX_DB, EQ_MIN_DB, EQ_PRESETS, presetGains } from '../lib/equalizer';
 import { normalizeQuality, qualityLabel } from '../lib/quality';
@@ -2525,7 +2526,13 @@ function PlaylistTools({ songs, onRemoveSongs }: {
 
   const cleanSongs = async (targets: Song[], label: string) => {
     if (busy || targets.length === 0) return;
-    if (!window.confirm(`${label}共 ${targets.length} 首，确定从歌单移除？歌曲本身不受影响。`)) return;
+    const ok = await askConfirm({
+      title: '从歌单移除',
+      message: `${label}共 ${targets.length} 首，确定从歌单移除？歌曲本身不受影响。`,
+      confirmText: '移除',
+      danger: true,
+    });
+    if (!ok) return;
     setBusy(true);
     try {
       await onRemoveSongs(targets);
@@ -2679,6 +2686,7 @@ export function LocalPlaylistsView({ go }: { go: (v: View) => void }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [newName, setNewName] = useState('');
+  const [createOpen, setCreateOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [selected, setSelected] = useState<LocalPlaylist | null>(null);
   const [items, setItems] = useState<Song[]>([]);
@@ -2721,14 +2729,16 @@ export function LocalPlaylistsView({ go }: { go: (v: View) => void }) {
       .finally(() => setLoading(false));
   }, []);
 
-  const run = async (fn: () => Promise<void>, failMsg: string) => {
-    if (busy) return;
+  const run = async (fn: () => Promise<void>, failMsg: string): Promise<boolean> => {
+    if (busy) return false;
     setBusy(true);
     setError('');
     try {
       await fn();
+      return true;
     } catch (e) {
       setError(e instanceof Error ? e.message : failMsg);
+      return false;
     } finally {
       setBusy(false);
     }
@@ -2736,12 +2746,12 @@ export function LocalPlaylistsView({ go }: { go: (v: View) => void }) {
 
   const create = () => {
     const name = newName.trim();
-    if (!name) return;
+    if (!name || busy) return;
     void run(async () => {
       await api.createLocalPlaylist(name);
       setNewName('');
       await loadList();
-    }, '新建歌单失败');
+    }, '新建歌单失败').then((ok) => { if (ok) setCreateOpen(false); });
   };
 
   const rename = (pl: LocalPlaylist) => {
@@ -2755,8 +2765,14 @@ export function LocalPlaylistsView({ go }: { go: (v: View) => void }) {
     }, '改名失败');
   };
 
-  const removePlaylist = (pl: LocalPlaylist) => {
-    if (!window.confirm(`删除本地歌单「${pl.name}」？歌单里的歌本身不受影响。`)) return;
+  const removePlaylist = async (pl: LocalPlaylist) => {
+    const ok = await askConfirm({
+      title: '删除本地歌单',
+      message: `删除本地歌单「${pl.name}」？歌单里的歌本身不受影响。`,
+      confirmText: '删除',
+      danger: true,
+    });
+    if (!ok) return;
     void run(async () => {
       await api.deleteLocalPlaylist(pl.id);
       if (selected?.id === pl.id) { setSelected(null); setItems([]); }
@@ -2918,14 +2934,53 @@ export function LocalPlaylistsView({ go }: { go: (v: View) => void }) {
     <div className="view">
       <h1>本地歌单</h1>
       <p className="hint">只存在这台电脑，不同步到任何平台账号。点任意歌曲后面的「＋」就能加进来。</p>
-      <form
-        className="search-box"
-        onSubmit={(e) => { e.preventDefault(); create(); }}
-      >
-        <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="新歌单名…" />
-        <button className="btn" type="submit" disabled={busy || !newName.trim()}>新建歌单</button>
+      <div className="search-box">
+        <button className="btn" type="button" onClick={() => { setError(''); setCreateOpen(true); }}>新建歌单</button>
         <button className="btn ghost" type="button" onClick={openImport}>导入</button>
-      </form>
+      </div>
+      {createOpen && (
+        <div className="modal-backdrop confirm-backdrop" onClick={() => { if (!busy) setCreateOpen(false); }}>
+          <form
+            className="glass-alert-card confirm-card create-playlist-card"
+            role="dialog"
+            aria-modal="true"
+            aria-label="新建歌单"
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={(e) => { e.preventDefault(); create(); }}
+            onKeyDown={(e) => { if (e.key === 'Escape' && !busy) setCreateOpen(false); }}
+          >
+            <div className="confirm-head">
+              <span className="confirm-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="12" cy="12" r="8.6" />
+                  <path d="M4.6 7.7a8.6 8.6 0 0 1 3.8-3.5" stroke="#efa9ba" />
+                  <path d="M14.8 7.6a5.1 5.1 0 1 1-6.9 6.2" opacity=".55" />
+                  <circle cx="12" cy="12" r="1.9" />
+                </svg>
+              </span>
+              <div className="confirm-copy">
+                <div className="glass-alert-title confirm-title">新建歌单</div>
+                <p className="glass-alert-body confirm-message">只存在这台电脑，不同步到任何平台账号。</p>
+              </div>
+            </div>
+            <label className="create-playlist-label" htmlFor="create-playlist-name">歌单名</label>
+            <input
+              id="create-playlist-name"
+              className="create-playlist-input"
+              value={newName}
+              autoFocus
+              maxLength={60}
+              onChange={(e) => setNewName(e.target.value)}
+              placeholder="新歌单名…"
+            />
+            {error && <p className="error create-playlist-error">{error}</p>}
+            <div className="glass-alert-actions confirm-actions">
+              <button className="btn ghost" type="button" disabled={busy} onClick={() => setCreateOpen(false)}>取消</button>
+              <button className="btn" type="submit" disabled={busy || !newName.trim()}>{busy ? '创建中…' : '创建'}</button>
+            </div>
+          </form>
+        </div>
+      )}
       {importMsg && <p className="hint">{importMsg}</p>}
       {importOpen && (
         <div>
@@ -2961,7 +3016,7 @@ export function LocalPlaylistsView({ go }: { go: (v: View) => void }) {
       )}
       {error && <p className="error">{error}</p>}
       {loading && <p className="hint">加载中…</p>}
-      {!loading && playlists.length === 0 && !error && <p className="hint">还没有本地歌单。先在上面建一个，再点歌曲后面的「＋」加进来。</p>}
+      {!loading && playlists.length === 0 && !error && <p className="hint">还没有本地歌单。点「新建歌单」建一个，再点歌曲后面的「＋」加进来。</p>}
       {playlists.map((pl) => (
         <div key={pl.id} className="song-row" onClick={() => open(pl)}>
           <LocalPlaylistCover urls={covers[pl.id] ?? []} />

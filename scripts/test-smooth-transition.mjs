@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 let failures = 0;
 const check = (c, m) => { if (!c) { failures++; console.error('FAIL:', m); } };
 const css = readFileSync('src/index.css', 'utf8');
-check(css.includes('.page-transition { animation: page-transition-in .26s ease both; }'), '页面切换 260ms');
+check(css.includes('.page-transition { animation: page-transition-in .26s ease backwards; }'), '页面切换 260ms（backwards 不留 transform 偏弹窗）');
 check(css.includes('transform: translateY(10px)'), '页面淡入上移 10px');
 check(css.includes('.fs-layout-enter') && css.includes('animation: fs-layout-enter-in .36s ease both'), '版式新 body 360ms 淡入');
 check(css.includes('.fs-layout-leaving') && css.includes('animation: fs-layout-leaving-out .36s ease both'), '版式旧背景 360ms 淡出交叉淡化');

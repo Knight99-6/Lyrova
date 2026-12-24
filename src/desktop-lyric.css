@@ -939,3 +939,24 @@ body {
 /* 珍珠母角标贴当前字右上角（captain 2026-12-17 定：不要悬在字头顶上方）。 */
 .dl-material-badge-pearl { top: -0.18em; right: -0.4em; }
 .dl-material .dl-sub { color: var(--dl-highlight, #ffffff); }
+
+/* 桌面歌词样式菜单精致化（captain 2026-12-24 全应用弹窗扫查）：
+   平黑框换深墨玻璃+细高光边+柔影，选中项金字加淡金底；
+   透明窗内 backdrop 只糊窗内内容，底色保够深不透桌面字。 */
+.dl-style-menu {
+  padding: 7px; gap: 3px; border-radius: 15px;
+  background: linear-gradient(160deg, rgba(255,255,255,.1), rgba(255,255,255,.03) 48%), rgba(16,15,26,.86);
+  border: 1px solid rgba(255,255,255,.16);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.16), 0 18px 44px rgba(0,0,0,.5);
+  -webkit-backdrop-filter: blur(18px) saturate(1.2);
+  backdrop-filter: blur(18px) saturate(1.2);
+  animation: dl-menu-in .2s cubic-bezier(.22,1.1,.36,1) both;
+}
+@keyframes dl-menu-in { from { opacity: 0; } }
+.dl-style-menu button { padding: 6px 9px; border-radius: 9px; transition: background .15s ease, color .15s ease; }
+.dl-style-menu button.selected {
+  background: linear-gradient(135deg, rgba(255,209,102,.24), rgba(255,209,102,.1));
+  box-shadow: inset 0 0 0 1px rgba(255,209,102,.4);
+  font-weight: 700;
+}
+@media (prefers-reduced-motion: reduce) { .dl-style-menu { animation: none; } }

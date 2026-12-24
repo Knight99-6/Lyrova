@@ -1,15 +1,30 @@
+import { useId } from 'react';
+
 // 精致版播放/暂停按钮（captain 要求换样式）：圆形渐变+
 // 主题色光晕、SVG 图标居中、hover 放大、播放/暂停图标
 // 交叉淡入缩放平滑切换（captain 定放大缩小保留）。全屏与主播放条共用同一组件保持
 // 一致；全屏主题色经 --fs-accent 注入，播放条用默认蓝紫。
+// 随机播放图标（captain 嫌旧版丑重画）：双 S 曲线交织
+// 互换上下，交叉处下层留过桥间隙（mask 挖掉上层描边
+// 周围一圈），圆角箭头；线宽与循环图标统一 1.9。
 export function ShuffleIcon() {
+  const maskId = useId().replace(/:/g, '');
+  const upper = 'M3.2 6.2h2.6c3.4 0 5.2 1.6 6.9 4.3l1.6 2.5c1.5 2.3 3.2 3.8 5.7 3.8h.3';
+  const lower = 'M3.2 17.8h2.6c3.4 0 5.2-1.6 6.9-4.3l1.6-2.5c1.5-2.3 3.2-3.8 5.7-3.8h.3';
   return (
-    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M16 3h5v5" />
-      <path d="M4 20 21 3" />
-      <path d="M21 16v5h-5" />
-      <path d="m15 15 6 6" />
-      <path d="M4 4l5 5" />
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <defs>
+        <mask id={maskId} maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
+          <rect x="0" y="0" width="24" height="24" fill="#fff" />
+          <path d={upper} stroke="#000" strokeWidth="3.4" fill="none" strokeLinecap="round" />
+        </mask>
+      </defs>
+      <g mask={`url(#${maskId})`}>
+        <path d={lower} />
+        <path d="M17.9 4.8l2.4 2.4-2.4 2.4" />
+      </g>
+      <path d={upper} />
+      <path d="M17.9 14.4l2.4 2.4-2.4 2.4" />
     </svg>
   );
 }

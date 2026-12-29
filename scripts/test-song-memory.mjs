@@ -48,6 +48,7 @@ check(normalizeSongMemory(null).fsFontScale === 100, '旧记录无字号缩放�
 const bad = normalizeSongMemory({ layout: 'nope', decor: 'x', opacity: 999, volume: 5, quality: 'low', dlVariant: 'flow', color: 'red' });
 check(bad.layout === SONG_MEMORY_DEFAULT.layout, '非法版式回默认');
 check(normalizeSongMemory({ layout: 'starriver' }).layout === 'minimal', '歌曲记忆引用已删星河落字回退默认不白屏');
+check(normalizeSongMemory({ layout: 'tilt' }).layout === 'minimal', '歌曲记忆引用已删侧倾时光回退默认素心如简不白屏');
 check(normalizeSongMemory({ layout: 'deepspace' }).layout === 'deepspace', '歌曲记忆透视版式保留');
 check(SONG_MEMORY_DEFAULT.layout === 'minimal' && SONG_MEMORY_DEFAULT.decor.length === 0, '默认素心如简+素心装饰');
 const nd = withDefaultLayoutDecor(cfg);
@@ -93,7 +94,7 @@ check(JSON.stringify(normalizeSongMemory({ decor: ['firefly', 'snow'] }).decor) 
 check(normalizeSongMemory(null).quality === 'auto', '空记录回默认');
 
 const g = songMemoryFromSettings({
-  fullscreen_layout: 'petals', fullscreen_decor: 'snow', fullscreen_opacity: '0',
+  fullscreen_layout: 'scatter', fullscreen_decor: 'snow', fullscreen_opacity: '0',
   fullscreen_lyric_x: '20', fullscreen_lyric_y: '0',
   desktop_lyric_color: '#ffffff', desktop_lyric_highlight_color: '#4da3ff',
   desktop_lyric_color_custom: '1', desktop_lyric_highlight_custom: '0',
@@ -102,7 +103,7 @@ const g = songMemoryFromSettings({
   fullscreen_bg_type: 'image', fullscreen_bg_name: 'x.png',
   quality: 'lossless', desktop_lyric_style: 'neon', fullscreen_lyric_font_scale: '80',
 });
-check(g.layout === 'petals' && JSON.stringify(g.decor) === '["snow"]' && g.opacity === 0, '全局拼装版式/装饰旧单选迁移/透明');
+check(g.layout === 'scatter' && JSON.stringify(g.decor) === '["snow"]' && g.opacity === 0, '全局拼装版式/装饰旧单选迁移/透明');
 check(g.dlColorCustom === true && g.dlHighlightCustom === false, '全局自定义标记拼装');
 check(g.fsColor === '#69db7c' && g.fsLetterSpacing === -5 && g.dlLetterSpacing === 20, '全局两套分开拼装');
 check(g.fsBgEnabled && g.fsBgName === 'x.png', '全局背景选择拼装');

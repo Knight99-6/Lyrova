@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { CSSProperties } from 'react';
 import type { DesktopLyricUpdate } from '../lib/types';
 import { loadAndRegisterCustomFonts } from '../lib/customFonts';
+import { timedLyricUnits } from '../lib/lyrics';
 
 // 多屏歌词窗（第 2 批）：第二块屏全屏显示歌词。播放只在
 // 主窗口，这里复用桌面歌词的 desktop-lyric-update 推送通道
@@ -83,7 +84,8 @@ export default function MultiLyric() {
     ? update.tMs + Math.max(0, tick - receivedAt)
     : update?.tMs ?? 0;
   const line = update?.line ?? null;
-  const words = line?.words ?? [];
+  // 中文逐字、其他语言整词填充，不只亮一个字母。
+  const words = line ? timedLyricUnits(line.words, true) : [];
   const body = multi?.bodyColor ?? '#dbe7ff';
   const accent = multi?.duetColor ?? multi?.highlightColor ?? '#4da3ff';
   const nextColor = multi?.duetNextColor ?? body;

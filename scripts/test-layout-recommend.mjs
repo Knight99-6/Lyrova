@@ -60,7 +60,8 @@ check(fs.cycleFsLayout(ids[0], -1) === ids[ids.length - 1], 'Shift+L 反向轮�
 check(fs.cycleFsLayout('deleted-layout', 1) === ids[ids.indexOf(fs.FS_DEFAULT_LAYOUT) + 1], '已删版式先回默认再轮换');
 check(fs.normalizeFsLayout('deleted-layout') === fs.FS_DEFAULT_LAYOUT, '存到不存在版式回默认');
 check(fs.fsLayoutLabel('rainpoem') === '雨落成诗', '版式中文名');
-check(fs.fsLayoutLabel('nope') === '雾里看花', '非法版式名回首项名');
+check(fs.fsLayoutLabel('nope') === '素心如简', '非法版式名回默认素心如简');
+check(fs.fsLayoutLabel('ambience') === '素心如简' && fs.fsLayoutLabel('neonblinds') === '素心如简', '已删雾里/窗棂名回默认素心如简');
 
 // 应用内快捷键 L：裸键轮换、Shift 反向、修饰键/输入框放行
 const body = { tagName: 'BODY', isContentEditable: false };

@@ -425,6 +425,12 @@ func parseSearchSong(item map[string]any, isVip bool) (model.Song, bool) {
 	if artistID := mapString(item, "SingerID", "SingerId", "singerid", "author_id", "AuthorID"); artistID != "" && artistID != "0" {
 		extra["artist_id"] = artistID
 	}
+	// 原唱标识（captain 2026-12-28：搜索搜歌曲时标是原唱的）：
+	// 酷狗搜索返回 IsOriginal=1 表示原唱版，透传给前端标「原唱」；
+	// 翻唱/无此字段不标，不猜。
+	if mapInt(item, "IsOriginal", "is_original", "isoriginal") == 1 {
+		extra["is_original"] = "1"
+	}
 	return model.Song{
 		Source:   "kugou",
 		ID:       finalHash,

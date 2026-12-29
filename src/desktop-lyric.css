@@ -211,7 +211,9 @@ body {
 }
 
 .dl-toolbar button.active {
-  color: #ffd166;
+  /* 功能按钮去高亮（captain 2026-12-26）：中性白字加粗辨状态 */
+  color: #fff; font-weight: 700;
+  background: rgba(255,255,255,.16);
 }
 
 .dl-toolbar-sep {

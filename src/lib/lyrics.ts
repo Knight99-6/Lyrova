@@ -52,12 +52,16 @@ function toMs(m: string, s: string, frac: string): number {
 // 制作名单/版权行判定：行首是工种名+冒号（和声：/混音师：/
 // 制作统筹：/出品：…），或整行是版权声明。只认行首工种，
 // 歌词正文里出现「制作」等词不误伤；「词：/曲：」也算名单。
-const CREDIT_RE = /^(作词|作曲|编曲|作词作曲|词曲提供|词曲|词|曲|演唱|原唱|翻唱|歌手|专辑|和声|合声编写|合声|混音工程|混音师|混音|录音工程|录音助理|录音师|录音|母带工程师|母带|制作人|制作统筹|制作|出品人|出品|发行|监制|策划|统筹|吉他|贝斯|鼓手|鼓|键盘|弦乐|管乐|文案|设计|摄影|OP|SP)\s*[:：]/;
+const CREDIT_RE = /^(作词|作曲|编曲|作词作曲|词曲提供|词曲|词|曲|演唱|原唱|翻唱|歌手|专辑|和声|合声编写|合声|混音工程|混音师|混音|录音工程|录音助理|录音师|录音|母带工程师|母带|制作公司|制作团队|制作人|制作统筹|制作|出品公司|出品人|出品|发行公司|发行|监制|策划|统筹|推广|吉他|贝斯|鼓手|鼓|键盘|弦乐|管乐|文案|设计|摄影|OP|SP)\s*[:：]/;
 const COPYRIGHT_RE = /未经著作权人|不得以任何方式|版权所有|未经许可|翻唱|翻录等/;
+// 酷狗音乐人推广行（秋原依《错季》实证：『酷狗音乐人 •
+// 星曜计划』与第一句同起点混在歌词里），不是歌词。
+const PROMO_RE = /星曜计划|酷狗音乐人|全方位推广|musician@kugou/;
 export function isLyricCreditLine(text: string): boolean {
   const t = text.trim();
   if (!t) return false;
-  return CREDIT_RE.test(t) || (COPYRIGHT_RE.test(t) && /著作权|版权|许可|方式/.test(t));
+  return CREDIT_RE.test(t) || PROMO_RE.test(t)
+    || (COPYRIGHT_RE.test(t) && /著作权|版权|许可|方式/.test(t));
 }
 
 // 对唱标记残行：酷狗 KRC 常把「合：/男：/女：」做成独立
@@ -244,6 +248,13 @@ function mergeAttachedLines(lines: LyricLine[]): LyricLine[] {
     while (j < lines.length && lines[j].start === orig.start && extras.length < 2) {
       const kind = classifyAttached(orig, lines[j]);
       if (kind === null) break;
+      // 名单/推广行不吞同起点的正文（秋原依《错季》：推广行
+      // 与第一句同为 34.65 秒，普通 LRC 形态下第一句会被当
+      // 推广行的翻译合并、再随推广行一起过滤掉）。只吞同为
+      // 名单的行和逐词镜像的罗马音（名单自己的附属轨）；
+      // 正文留作独立行，后面名单过滤只删名单本身。
+      if (isLyricCreditLine(orig.text) && !isLyricCreditLine(lines[j].text)
+        && !(kind === 'roma' && lines[j].words.length > 1)) break;
       j++;
       if (kind === 'duplicate') continue;
       extras.push({ kind, line: lines[j - 1], index: j - 1 });

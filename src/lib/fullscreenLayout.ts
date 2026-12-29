@@ -2,61 +2,58 @@
 // + 172 字海漫游 / 181 浮生若梦）。
 // captain 2026-12-12 定诗意显示名，内部 id 保留兼容旧设置/歌曲记忆。
 // 纯逻辑：版式表、非法值回默认、整行已唱比例（平滑填充用）。
-import { timedLyricUnits } from './lyrics.js';
+import { lyricTextUnits, timedLyricUnits } from './lyrics.js';
 
 export type FsLayout =
-  | 'ambience' // 57 雾里看花
   | 'bigline' // 58 对影成双
-  | 'petals' // 59 落樱缤纷（樱花瓣粒子）
   | 'vinyl' // 60 岁月留声
   | 'vertical' // 61 竖琴诗行
   | 'karaoke' // 143 电影片尾（captain 改名，id 保留兼容旧设置）
   | 'minimal' // 63 素心如简
   | 'wordsea' // 172 字海漫游
   | 'bubble' // 181 浮生若梦·关键字
-  | 'tilt' // 262 侧倾时光（3D透视内嵌，captain 批准保留）
   | 'tiltmirror' // 268 镜面时光（262镜像，captain 批准）
-  | 'scatter' // 284 漫天星词（真随机位置+关键词放大，captain 批准）
+  | 'scatter' // 284 漫天星词（真随机位置+关键词放大，captain 批准；2026-12-27 定留下原版）
+  | 'sakurarain' // 樱雨漫天（花瓣聚成歌词/歌词散成花瓣，captain 2026-12-27 选名）
   | 'starletter' // 星轨折信（captain 2026-12-15 定型）
   | 'rainpoem' // 雨落成诗
   | 'fallflower' // 落花化蝶
   | 'deepspace' // 深空掠影（透视空间，captain 2026-12-15 定）
-  | 'starcluster' // 星团环绕
-  | 'twilightrise' // 暮光旋升
   | 'tidedust' // 潮汐星尘
-  | 'neonblinds' // 窗棂流光（610 定版，captain 2026-12-16 定留）
   | 'prism' // 七色归一（611 去碍眼定版）
-  | 'shadowduet'; // 影随声至（608 光晕定版）
-// 星河落字（2026-12-15）、光河逐字（2026-12-19）captain 定
-// 不要了，已删注册项：旧设置/歌曲记忆/预设存的 'starriver'/
-// 'lightriver' 经 normalizeFsLayout 回退默认素心如简，不白屏。
+  | 'shadowduet' // 影随声至（608 光晕定版）
+  | 'heartglow'; // 心弦微光（v10 原版移植，captain 2026-12-28 定名）
+// 星河落字（2026-12-15）、光河逐字（2026-12-19）、侧倾时光
+// （2026-12-26，留镜面时光）captain 定不要了，已删注册项：
+// 旧设置/歌曲记忆/预设/全局模式存的 'starriver'/'lightriver'/
+// 'tilt'/'starcluster'（2026-12-26 删星团环绕）/'petals'
+// （2026-12-27 captain 定删落樱缤纷，花瓣聚散独立成樱雨漫天）
+// /'twilightrise'（2026-12-27 captain 定删暮光旋升，背景留给泡泡新版式预览）
+// /'ambience'/'neonblinds'（2026-12-28 captain 定删雾里看花/窗棂流光）
+// 经 normalizeFsLayout 回退默认素心如简，不白屏。
 
 export const FS_LAYOUTS: { id: FsLayout; label: string }[] = [
-  { id: 'ambience', label: '雾里看花' },
   { id: 'bigline', label: '对影成双' },
-  { id: 'petals', label: '落樱缤纷' },
   { id: 'vinyl', label: '岁月留声' },
   { id: 'vertical', label: '竖琴诗行' },
   { id: 'karaoke', label: '电影片尾' },
   { id: 'minimal', label: '素心如简' },
   { id: 'wordsea', label: '字海漫游' },
   { id: 'bubble', label: '浮生若梦' },
-  { id: 'tilt', label: '侧倾时光' },
   { id: 'tiltmirror', label: '镜面时光' },
   { id: 'scatter', label: '漫天星词' },
+  { id: 'sakurarain', label: '樱雨漫天' },
   { id: 'starletter', label: '星轨折信' },
   { id: 'rainpoem', label: '雨落成诗' },
   { id: 'fallflower', label: '落花化蝶' },
   { id: 'deepspace', label: '深空掠影' },
-  { id: 'starcluster', label: '星团环绕' },
-  { id: 'twilightrise', label: '暮光旋升' },
   { id: 'tidedust', label: '潮汐星尘' },
-  { id: 'neonblinds', label: '窗棂流光' },
   { id: 'prism', label: '七色归一' },
   { id: 'shadowduet', label: '影随声至' },
+  { id: 'heartglow', label: '心弦微光' },
 ];
 
-// captain 2026-12-15 定：版式默认素心如简（原默认雾里看花）。
+// captain 2026-12-15 定：版式默认素心如简。
 export const FS_DEFAULT_LAYOUT: FsLayout = 'minimal';
 
 // 各全屏版式定版代表色（captain 2026-12-15 定）：版式
@@ -65,28 +62,24 @@ export const FS_DEFAULT_LAYOUT: FsLayout = 'minimal';
 // 点版式默认色块清标记即回定版。桌面歌词双色存储值不动。
 export interface FsColorPair { body: string; highlight: string }
 export const FS_LAYOUT_DEFAULT_COLORS: Record<FsLayout, FsColorPair> = {
-  ambience: { body: '#ffffff', highlight: '#dfe7ec' }, // 雾里朦胧深邃（665 captain 定换，渐变代表色）
   bigline: { body: '#ffffff', highlight: '#e8e4f5' }, // 对影珍珠白虹彩（648A captain 定，渐变中点代表色）
-  petals: { body: '#ffffff', highlight: '#ffc2d6' }, // 落樱柔樱白 B（captain 定，渐变中点代表色）
   vinyl: { body: '#ffffff', highlight: '#7cc3e8' }, // 岁月冰蓝（649D captain 定，渐变中点代表色，只改字体颜色）
   vertical: { body: '#ffffff', highlight: '#ffffff' }, // 竖琴白字（captain 拍板，圆点/角标同源）
   karaoke: { body: '#ffffff', highlight: '#f5b95f' }, // 卡拉OK电影金（143）
   minimal: { body: '#ffffff', highlight: '#eef1f6' }, // 素心白字光泽（650A captain 定，渐变代表色）
   wordsea: { body: '#ffffff', highlight: '#efe9ff' }, // 字海薰衣草白中间档柔光（639B captain 定，原金填太跳）
   bubble: { body: '#ffffff', highlight: '#fff0d6' }, // 浮生若梦聊天气泡群唱（568，白亮高亮 captain 定）
-  tilt: { body: '#ffffff', highlight: '#7cc4ff' }, // 侧倾时光白字冰蓝填（262）
   tiltmirror: { body: '#ffffff', highlight: '#7cc4ff' }, // 镜面时光同262定版（268）
-  scatter: { body: '#ffffff', highlight: '#7cc4ff' }, // 漫天星词白字冰蓝辉光填（284）
+  scatter: { body: '#ffffff', highlight: '#7cc4ff' }, // 漫天星词白字冰蓝辉光填（284 原版）
+  sakurarain: { body: '#ffffff', highlight: '#f2b8c6' }, // 樱雨漫天柔樱粉高亮（预览43 定）
   starletter: { body: '#ffffff', highlight: '#ffd98a' }, // 星轨折信月白字星金填
   rainpoem: { body: '#ffffff', highlight: '#8fd0ff' }, // 雨落成诗雨蓝
   fallflower: { body: '#ffffff', highlight: '#ff9ec4' }, // 落花化蝶樱粉
-  deepspace: { body: '#ffffff', highlight: '#8fb4ff' }, // 深空掠影深空蓝
-  starcluster: { body: '#ffffff', highlight: '#b39dff' }, // 星团环绕星云紫
-  twilightrise: { body: '#ffffff', highlight: '#ffb08a' }, // 暮光旋升暮光橙
+  deepspace: { body: '#ffffff', highlight: '#e8eef7' }, // 深空掠影银白渐变高亮（A去点）
   tidedust: { body: '#ffffff', highlight: '#7fd8c8' }, // 潮汐星尘潮汐青
-  neonblinds: { body: '#ffffff', highlight: '#fce0e8' }, // 窗棂流光雨后玻璃粉白（659+661A captain 定，渐变中点代表色）
   prism: { body: '#ffffff', highlight: '#7d83e8' }, // 七色归一光谱靛
   shadowduet: { body: '#ffffff', highlight: '#b39dff' }, // 影随声至影紫
+  heartglow: { body: '#ffffff', highlight: '#eb3a52' }, // 心弦微光绯红（v10 原版 235,58,82）
 };
 
 // 181 浮生若梦关键字：圈里放当前句最戳人的一个字（captain
@@ -97,6 +90,19 @@ export function fsKeywordChar(text: string): string {
   const chars = [...(text ?? '')].filter((c) => !/[\s\p{P}\p{S}]/u.test(c));
   if (chars.length === 0) return '♪';
   return FS_KEYWORD_PRIORITY.find((c) => chars.includes(c)) ?? chars[Math.floor(chars.length / 2)];
+}
+
+// 关键词突出单位（captain 2026-12-28 定）：中文突出一个
+// 情感字不变，其他语言突出整词/词组，不只放大一个字母。
+export function fsKeywordUnit(text: string): string {
+  const units = lyricTextUnits(text ?? '').filter((u) => u.trim() && !/^[\p{P}\p{S}]+$/u.test(u.trim()));
+  if (!units.length) return '♪';
+  const keyChar = FS_KEYWORD_PRIORITY.find((c) => units.includes(c));
+  if (keyChar) return keyChar;
+  // 无中文情感字时取最长词作关键词（整词突出）；全是
+  // 单字（中文无情感字）保持旧口径取中间字。
+  const longest = units.reduce((a, b) => ([...b].length > [...a].length ? b : a));
+  return [...longest].length > 1 ? longest : units[Math.floor(units.length / 2)];
 }
 
 // 568 浮生若梦聊天气泡群唱：左右随机（按句索引+开始
@@ -159,14 +165,6 @@ export function fsHighlightCustomEffective(
   if (!custom.highlight) return false;
   if (layout === 'vertical'
     && ['#4da3ff', '#00a8ff'].includes(stored.highlightColor.toLowerCase())) return false;
-  // 雾里 665 换版同理：旧氛围蓝 #2e7eff/全局默认蓝
-  // #4da3ff 自选标记不算真自选，回深邃定版，其他色照常。
-  if (layout === 'ambience'
-    && ['#2e7eff', '#4da3ff'].includes(stored.highlightColor.toLowerCase())) return false;
-  // 落樱柔樱白 B 换版同理：旧定版艳粉 #ff2e7e 自选标记
-  // 不算真自选，回柔樱白定版，其他自选色照常覆盖。
-  if (layout === 'petals'
-    && stored.highlightColor.toLowerCase() === '#ff2e7e') return false;
   return true;
 }
 
@@ -185,12 +183,6 @@ export function fsThemeAccent(
   if (layout === 'minimal') return '#4dabf7';
   // 岁月冰蓝只是字体颜色，主题色保留原唱片蓝，背景/黑胶不动。
   if (layout === 'vinyl') return '#2e7eff';
-  // 窗棂雨后玻璃粉白，主题色用渐变深端粉不连带变淡。
-  if (layout === 'neonblinds') return '#ecc0ce';
-  // 雾里朦胧深邃字色淡，主题色用深雾青不连带变淡。
-  if (layout === 'ambience') return '#8fb4c4';
-  // 落樱柔樱白字色淡，主题色用渐变深端樱粉不连带变淡。
-  if (layout === 'petals') return '#ff8fb5';
   return FS_LAYOUT_DEFAULT_COLORS[layout].highlight;
 }
 
@@ -220,7 +212,7 @@ export function cycleFsLayout(current: unknown, dir: 1 | -1): FsLayout {
 }
 
 export function fsLayoutLabel(id: unknown): string {
-  return FS_LAYOUTS.find((l) => l.id === id)?.label ?? FS_LAYOUTS[0].label;
+  return FS_LAYOUTS.find((l) => l.id === id)?.label ?? FS_LAYOUTS.find((l) => l.id === FS_DEFAULT_LAYOUT)!.label;
 }
 
 // 全屏律动条开关：默认开，只有明确存 '0'/false 才关
@@ -523,20 +515,15 @@ export function fsWrappedFillUnits(
   line: { start: number; end: number; words: { start: number; end: number; text: string }[] },
 ): { text: string; start: number; end: number; frac: number }[] {
   const words = line.words ?? [];
-  if (words.length > 1) {
-    return words.map((w) => ({ ...w, frac: fsCharFillFrac(tMs, w.start, w.end) }));
-  }
-  const text = words[0]?.text ?? '';
-  const chars = [...text];
-  if (chars.length === 0) return [];
-  const start = words[0]?.start ?? line.start;
-  const end = words[0]?.end > start ? words[0].end : line.end;
-  const span = Math.max(0, end - start);
-  return chars.map((c, i) => {
-    const s = start + (span * i) / chars.length;
-    const e = start + (span * (i + 1)) / chars.length;
-    return { text: c, start: s, end: e, frac: fsCharFillFrac(tMs, s, e) };
-  });
+  if (!words.length) return [];
+  // 中文逐字、其他语言整词填充（captain 2026-12-28 定不
+  // 只突出一个字母）：KRC 逐字母 word 先合并回整词，无逐
+  // 字时间戳整行也按词均分，不拆字母。
+  const units = timedLyricUnits(
+    words.length > 1 ? words : [{ start: words[0].start, end: words[0].end > words[0].start ? words[0].end : line.end, text: words[0].text }],
+    true,
+  );
+  return units.map((u) => ({ ...u, frac: fsCharFillFrac(tMs, u.start, u.end) }));
 }
 
 // 平滑填充覆盖层 clip+mask 羽化：x 横向左→右（横排五版式+
@@ -651,7 +638,7 @@ export function clampFsLyricOffset(
 }
 
 // 新版式（captain 2026-12-15 定型四版）纯逻辑：逐字拆分、
-// 最久字水印、文本种子随机、四版式坐标。坐标为舞台百分比，
+// 文本种子随机、四版式坐标。坐标为舞台百分比，
 // 同句形状固定（种子=歌词文本），字距保底推开不挨近。
 export interface FsCharCell { ch: string; start: number; end: number }
 export function fsCharCells(line: { start: number; end: number; text: string; words: { start: number; end: number; text: string }[] }): FsCharCell[] {
@@ -663,22 +650,6 @@ export function fsCharCells(line: { start: number; end: number; text: string; wo
       .map((u) => ({ ch: u.text, start: u.start, end: u.end }));
   }
   return cells;
-}
-
-// 巨字水印取字（captain 定）：每句唱得最久的字。
-export function fsLongestChar(line: { start: number; end: number; text: string; words: { start: number; end: number; text: string }[] }): string {
-  const cells = fsCharCells(line);
-  if (!cells.length) return '';
-  const best = cells.reduce((b, c) => (c.end - c.start > b.end - b.start ? c : b), cells[0]);
-  return [...best.ch][0] ?? ''; // 外文整词单位水印取首字母，保持巨字单字
-}
-
-// 水印浓度百分比：0 关，默认 18，钳 0–60。
-export const FS_WATERMARK_DEFAULT = 18;
-export function normalizeFsWatermark(v: unknown): number {
-  const n = typeof v === 'number' ? v : parseInt(String(v ?? ''), 10);
-  if (!Number.isFinite(n)) return FS_WATERMARK_DEFAULT;
-  return Math.min(60, Math.max(0, Math.round(n)));
 }
 
 // 装饰密度档位（captain 定）：疏/正常/密，粒子倍率。
@@ -710,13 +681,13 @@ export function fsSeededRandom(text: string): () => number {
 
 export interface FsCharPos { x: number; y: number; scale: number; rot: number }
 export const FS_NEW_LAYOUTS: FsLayout[] = ['starletter', 'rainpoem', 'fallflower'];
-// 透视空间四版（554–557 定型，无圈无光晕、唱到放大转正）：
+// 透视空间三版（554–557 定型，星团已删），无圈无光晕、唱到放大转正）：
 // 与新版式同走 FullscreenNewLayout 分发，绘制本体在
 // lib/perspective。
-export const FS_PERSPECTIVE_LAYOUTS: FsLayout[] = ['deepspace', 'starcluster', 'twilightrise', 'tidedust'];
-// 窗棂流光/七色归一/影随声至（610/611/608 定版）：与新版式
-// 同走 FullscreenNewLayout 分发。
-export const FS_TRIO_LAYOUTS: FsLayout[] = ['neonblinds', 'prism', 'shadowduet'];
+export const FS_PERSPECTIVE_LAYOUTS: FsLayout[] = ['deepspace', 'tidedust'];
+// 七色归一/影随声至（611/608 定版）/心弦微光（v10 原版）：与新版式
+// 同走 FullscreenNewLayout 分发（窗棂流光 2026-12-28 captain 定删）。
+export const FS_TRIO_LAYOUTS: FsLayout[] = ['prism', 'shadowduet', 'heartglow'];
 
 // 四版式逐字坐标：长句靠组件缩字号，坐标本身全屏铺开；
 // 一两字短句居中放大不硬套路径。

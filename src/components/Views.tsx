@@ -14,7 +14,7 @@ import { normalizeQuality, qualityLabel } from '../lib/quality';
 import { filterHistoryByQuery } from '../lib/historySearch';
 import { APP_THEMES } from '../lib/appTheme';
 import { TRANSLATION_FONT_MAX, TRANSLATION_FONT_MIN } from '../lib/lyrics';
-import { FS_FONT_SCALE_MAX, FS_FONT_SCALE_MIN } from '../lib/fullscreenLayout';
+import { FS_FONT_SCALE_MAX, FS_FONT_SCALE_MIN, FS_LAYOUTS } from '../lib/fullscreenLayout';
 import { LYRIC_ANIM_STYLES } from '../lib/lyricAnim';
 import type { LyricAnimStyle } from '../lib/lyricAnim';
 import { DL_COLOR_SWATCHES, DL_DEFAULT_STYLE, DL_FONTS, DL_PRESET_CARDS, DL_FONT_SIZE_MAX, DL_FONT_SIZE_MIN, DL_HIGHLIGHT_SWATCHES, DL_LETTER_SPACING_MAX, DL_LETTER_SPACING_MIN, DL_BADGES, DL_VARIANTS, DL_VARIANT_DEFAULT_COLORS, dlCustomColors, dlDisplayColors, dlFontFamily } from '../lib/desktopLyricStyle';
@@ -76,7 +76,7 @@ export function SongRow({ song, index, queue, onPlay, onArtist, onSimilar, onRem
         ? <span className={`song-vinyl${p.playing ? ' spinning' : ''}`} aria-hidden="true"><i>▶</i></span>
         : <span className="song-idx">{index !== undefined ? index + 1 : '♪'}</span>}
       <div className="song-main">
-        <span className="song-name">{song.name}{song.is_vip ? <i className="vip-tag">VIP</i> : null}</span>
+        <span className="song-name">{song.name}{song.extra?.is_original === '1' ? <i className="orig-tag" title="原唱">原唱</i> : null}{song.is_vip ? <i className="vip-tag">VIP</i> : null}</span>
         <span className="song-artist">
           {onArtist && song.artist ? (
             <button
@@ -1797,6 +1797,15 @@ export const SettingsView = memo(function SettingsView() {
         </div>
         <p className="hint">
           上传图片或视频作全屏歌词背景（上限 200MB，与主界面背景分开），开启后替代版式背景，装饰和歌词仍在上面{p.fullscreenBgName ? `，当前：${p.fullscreenBgName}` : ''}。
+        </p>
+        <div className="setting-row">
+          <label>封面背景（{FS_LAYOUTS.find((l) => l.id === p.fullscreenLayout)?.label ?? p.fullscreenLayout}）</label>
+          <button className="btn" onClick={() => p.setCoverBg(p.fullscreenLayout, !p.coverBgOn(p.fullscreenLayout))}>
+            {p.coverBgOn(p.fullscreenLayout) ? '已开启，点击关闭' : '已关闭，点击开启'}
+          </button>
+        </div>
+        <p className="hint">
+          每个版式各一份开关，这里切换的是当前版式（全屏「背景」菜单里也能切）。开启时用当前歌曲封面高清压暗作背景，关闭后用原版式背景。自定义背景开启时以自定义背景为准。
         </p>
       </section>
       <section className="setting-block">

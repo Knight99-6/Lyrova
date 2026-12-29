@@ -262,13 +262,8 @@ func (c *kugouClient) GetUserPlaylists(page, limit int) ([]model.Playlist, error
 	return c.fetchUserPlaylistsGateway(page, limit)
 }
 
-// GetLyrics 取歌词。music-lib 内部已处理 KRC 解码：
-// 先到 krcs.kugou.com 查候选，再下载 fmt=krc 的内容，
-// DecodeKRCBase64 解码后 ParseKRC 解析，最后转成带逐字时间戳的
-// verbatim LRC 文本返回；拿不到 KRC 时退 LRC。
-func (c *kugouClient) GetLyrics(s *model.Song) (string, error) {
-	return c.kg.GetLyrics(s)
-}
+// GetLyrics 取歌词在 kugou_lyric.go 自写：接口与库相同，
+// 转换绕开库的同起点行映射（《错季》第一句被它丢掉）。
 
 // md5Hex 与 music-lib 的 utils.MD5 相同：小写 hex。
 func md5Hex(s string) string {

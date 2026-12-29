@@ -21,14 +21,33 @@ import (
 	"github.com/guohuiyuan/music-lib/bilibili"
 	"github.com/guohuiyuan/music-lib/kuwo"
 	"github.com/guohuiyuan/music-lib/model"
-	"github.com/guohuiyuan/music-lib/netease"
-	"github.com/guohuiyuan/music-lib/qq"
 	"github.com/guohuiyuan/music-lib/soda"
 )
 
 // lyricOwnForTest / lyricSearchForTest 测试注入点，生产为 nil。
 var lyricOwnForTest func(platform string, song *model.Song) (string, error)
 var lyricSearchForTest func(platform, keyword string) ([]model.Song, error)
+
+// lyricCacheBroken 识别旧转换丢行留下的坏缓存：music-lib
+// ConvertVerbatimLRC 同起点行全映射成第一行，缓存文本里
+// 会出现连续两行连时间戳一模一样（秋原依《错季》推广行
+// 连出三行、第一句丢了）。歌词缓存永不过期，不识别重取，
+// 修好转换这首歌也永远显示旧坏歌词。正常歌词不会有连
+// 时间戳都相同的连续重复行，前端本来也丢重复行。
+func lyricCacheBroken(text string) bool {
+	prev := ""
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if line == prev && strings.HasPrefix(line, "[") {
+			return true
+		}
+		prev = line
+	}
+	return false
+}
 
 // lyricCacheKey 歌词缓存键按平台隔离：网易云/QQ/酷我 id 都是
 // 纯数字会撞键，酷狗保持裸 hash 兼容已有缓存。
@@ -55,9 +74,11 @@ func (s *server) ownPlatformLyric(song *model.Song) (string, error) {
 		cp.Source = "kugou"
 		return s.kg.GetLyrics(&cp)
 	case "netease":
-		return netease.New(s.platformCookie("netease")).GetLyrics(song)
+		// 自写取词转换，不走库 ConvertVerbatimLRC 同起点丢行
+		// （captain 定 QQ/网易云照酷狗做法，见 qq_netease_lyric.go）。
+		return neteaseGetLyrics(s.platformCookie("netease"), song)
 	case "qq":
-		return qq.New(s.platformCookie("qq")).GetLyrics(song)
+		return qqGetLyrics(s.platformCookie("qq"), song)
 	case "soda":
 		return soda.New(s.platformCookie("soda")).GetLyrics(song)
 	case "kuwo":

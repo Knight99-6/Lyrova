@@ -90,13 +90,13 @@ const fav = batch2.normalizeLayoutIdList('vinyl,deleted-layout,minimal,vinyl');
 check(JSON.stringify(fav) === '["vinyl","minimal"]', '收藏剔除已删版式并去重');
 check(JSON.stringify(batch2.toggleLayoutFavorite(fav, 'vinyl')) === '["minimal"]',
   '取消收藏');
-check(JSON.stringify(batch2.toggleLayoutFavorite(fav, 'petals'))
-  === '["vinyl","minimal","petals"]', '新增收藏');
+check(JSON.stringify(batch2.toggleLayoutFavorite(fav, 'scatter'))
+  === '["vinyl","minimal","scatter"]', '新增收藏');
 let recent = [];
-for (const id of ['vinyl', 'minimal', 'vinyl', 'petals', 'karaoke', 'bigline', 'vertical', 'ambience']) {
+for (const id of ['vinyl', 'minimal', 'vinyl', 'scatter', 'karaoke', 'bigline', 'vertical', 'wordsea']) {
   recent = batch2.touchLayoutRecent(recent, id);
 }
-check(recent.length === 6 && recent[0] === 'ambience' && !recent.includes('minimal'),
+check(recent.length === 6 && recent[0] === 'wordsea' && !recent.includes('minimal'),
   '最近使用排前去重封顶 6');
 const ordered = batch2.orderedFsLayouts(['minimal'], ['vinyl', 'minimal']);
 check(ordered[0].id === 'minimal' && ordered[1].id === 'vinyl'

@@ -16,7 +16,7 @@ execFileSync(process.execPath, ['node_modules/typescript/bin/tsc',
   '--ignoreConfig',
 ], { stdio: 'inherit' });
 
-const { FS_LAYOUTS, FS_DEFAULT_LAYOUT, FS_LAYOUT_DEFAULT_COLORS, fsDisplayColors, fsThemeAccent, fsHighlightCustomEffective, normalizeFsLayout, normalizeFsSpectrum, normalizeFsOpacity, normalizeFsFontScale, FS_FONT_SCALE_MIN, FS_FONT_SCALE_MAX, normalizeFsAutoHide, FS_DECORS, FS_DEFAULT_DECOR, normalizeFsDecor, normalizeFsDecors, serializeFsDecors, toggleFsDecor, normalizeFsLyricOffset, clampFsLyricOffset, FS_LYRIC_OFFSET_X_MAX, FS_LYRIC_OFFSET_Y_MAX, fsVerticalFontVh, fsVerticalFontPx, fsVerticalIsLatin, fsVerticalScrollLayout, fsLineSungFrac, fsLineSungWidthPx, fsFillClipPx, fsCharFillFrac, fsWrappedFillUnits, fsFillClip, fsKeywordChar, fsBubbleSide, fsBubbleTimeLabel, fsBubbleFit, fsStressedChar, fsScatterPos, fsCharCells, fsLongestChar, normalizeFsWatermark, normalizeFsDecorDensity, fsDecorDensityScale, fsNewLayoutPositions, fsNewLayoutFontPx, fsEstimateTextWidthEm, fsFitScale, fsSubFit, fsSubContainerStyle, FS_NEW_LAYOUTS, FS_PERSPECTIVE_LAYOUTS, FS_TRIO_LAYOUTS } =
+const { FS_LAYOUTS, FS_DEFAULT_LAYOUT, FS_LAYOUT_DEFAULT_COLORS, fsDisplayColors, fsThemeAccent, fsHighlightCustomEffective, normalizeFsLayout, normalizeFsSpectrum, normalizeFsOpacity, normalizeFsFontScale, FS_FONT_SCALE_MIN, FS_FONT_SCALE_MAX, normalizeFsAutoHide, FS_DECORS, FS_DEFAULT_DECOR, normalizeFsDecor, normalizeFsDecors, serializeFsDecors, toggleFsDecor, normalizeFsLyricOffset, clampFsLyricOffset, FS_LYRIC_OFFSET_X_MAX, FS_LYRIC_OFFSET_Y_MAX, fsVerticalFontVh, fsVerticalFontPx, fsVerticalIsLatin, fsVerticalScrollLayout, fsLineSungFrac, fsLineSungWidthPx, fsFillClipPx, fsCharFillFrac, fsWrappedFillUnits, fsFillClip, fsKeywordChar, fsKeywordUnit, fsBubbleSide, fsBubbleTimeLabel, fsBubbleFit, fsStressedChar, fsScatterPos, fsCharCells, normalizeFsDecorDensity, fsDecorDensityScale, fsNewLayoutPositions, fsNewLayoutFontPx, fsEstimateTextWidthEm, fsFitScale, fsSubFit, fsSubContainerStyle, FS_NEW_LAYOUTS, FS_PERSPECTIVE_LAYOUTS, FS_TRIO_LAYOUTS } =
   await import(pathToFileURL(path.join(os.tmpdir(), 'fullscreen-layout-out', 'fullscreenLayout.js')).href);
 
 let failures = 0;
@@ -24,43 +24,56 @@ function check(cond, msg) {
   if (!cond) { failures++; console.error('FAIL:', msg); }
 }
 
-check(FS_LAYOUTS.length === 22, '二十二版式（星河落字/光河逐字已删）');
+check(FS_LAYOUTS.length === 18, '十八版式（星河落字/光河逐字/侧倾时光/星团环绕/落樱缤纷/暮光旋升/雾里看花/窗棂流光已删，心弦微光 v10 原版移植）');
 check(FS_DEFAULT_LAYOUT === 'minimal', '默认素心如简');
-check(new Set(FS_LAYOUTS.map((l) => l.id)).size === 22, '版式 id 不重复');
+check(new Set(FS_LAYOUTS.map((l) => l.id)).size === 18, '版式 id 不重复');
 for (const l of FS_LAYOUTS) check(normalizeFsLayout(l.id) === l.id, `版式 ${l.id} 合法`);
 check(normalizeFsLayout('nope') === 'minimal', '非法回默认素心如简');
 check(normalizeFsLayout('starriver') === 'minimal', '已删星河落字存档回退默认不白屏');
 check(normalizeFsLayout('lightriver') === 'minimal', '已删光河逐字存档（设置/歌曲记忆/预设）回退默认素心如简不白屏');
 check(!FS_LAYOUTS.some((l) => l.id === 'lightriver'), '光河逐字已删注册/菜单');
-// 窗棂流光 659 雨后玻璃 / 七色归一 611 / 影随声至 608。
-for (const [id, label] of Object.entries({ neonblinds: '窗棂流光', prism: '七色归一', shadowduet: '影随声至' })) {
+check(normalizeFsLayout('tilt') === 'minimal', '已删侧倾时光存档（设置/歌曲记忆/预设/全局模式）回退默认素心如简不白屏');
+check(!FS_LAYOUTS.some((l) => l.id === 'tilt'), '侧倾时光已删注册/菜单（镜面时光保留）');
+check(normalizeFsLayout('ambience') === 'minimal', '已删雾里看花存档（设置/歌曲记忆/预设）回退默认素心如简不白屏');
+check(!FS_LAYOUTS.some((l) => l.id === 'ambience'), '雾里看花已删注册/菜单');
+check(normalizeFsLayout('neonblinds') === 'minimal', '已删窗棂流光存档（设置/歌曲记忆/预设）回退默认素心如简不白屏');
+check(!FS_LAYOUTS.some((l) => l.id === 'neonblinds'), '窗棂流光已删注册/菜单');
+// 七色归一 611 / 影随声至 608（窗棂流光 2026-12-28 captain 定删）。
+for (const [id, label] of Object.entries({ prism: '七色归一', shadowduet: '影随声至' })) {
   check(FS_LAYOUTS.find((l) => l.id === id)?.label === label, `版式 ${id} 名 ${label}`);
   check(FS_LAYOUT_DEFAULT_COLORS[id].body === '#ffffff', `版式 ${id} 默认正文白`);
 }
-check(JSON.stringify(FS_TRIO_LAYOUTS) === JSON.stringify(['neonblinds', 'prism', 'shadowduet']), '三版注册表');
+check(JSON.stringify(FS_TRIO_LAYOUTS) === JSON.stringify(['prism', 'shadowduet', 'heartglow']), '三版注册表（含心弦微光）');
+// 心弦微光（captain 2026-12-28 定名，v10 原版移植）：绯红定版色、
+// 分发/缩略图接线、画布原画要素与透明度/自定义背景口径。
+check(FS_LAYOUTS.find((l) => l.id === 'heartglow')?.label === '心弦微光', '版式 heartglow 名心弦微光');
+check(FS_LAYOUT_DEFAULT_COLORS.heartglow.highlight === '#eb3a52', '心弦微光绯红定版色（v10 235,58,82）');
+const heartTsx = readFileSync('src/components/newlayouts/HeartGlow.tsx', 'utf8');
+check(heartTsx.includes('ecgSample') && heartTsx.includes('Math.min(52, w * 0.045)') && heartTsx.includes('cx, 90') && heartTsx.includes('destination-in')
+  && heartTsx.includes('rgba(7, 7, 9') && heartTsx.includes('bgOpacity') && heartTsx.includes('customBg')
+  && heartTsx.includes('songTitle') && heartTsx.includes('songArtist'), '心弦微光原画要素：心电线/半截倒影/炭黑底/透明度/自定义背景/歌名歌手随歌变');
+check(heartTsx.includes('mixRgb(body, accent, tint)') && !heartTsx.includes('rgba(255, 248, 250'), '心弦微光当前字字面混入高亮色与定版色同源、不再写死暖白（captain 实报高亮对不上）');
+// captain 2026-12-28 截图《One Last Kiss》心弦歌词重叠：整行含汉字
+// 就按汉字等距排，英文词宽超间距叠字。须按单位实际量宽排，
+// 单宽字相邻间距 0.08em 保纯中文原中心距 1.08em。
+check(!heartTsx.includes('isCJK') && heartTsx.includes('widthsOf') && heartTsx.includes('gapOf') && heartTsx.includes('isWideChar') && heartTsx.includes('600 ${size}px'), '心弦微光混排按实际量宽排不重叠、纯中文间距不变（captain 截图 One Last Kiss 重叠）');
 const trioTsx = readFileSync('src/components/newlayouts/TrioLayouts.tsx', 'utf8');
-check(trioTsx.includes('export function NeonBlinds') && trioTsx.includes('export function Prism') && trioTsx.includes('export function ShadowDuet'), '三版组件齐');
-check(!trioTsx.includes("rgba(44,58,72,1)") && trioTsx.includes('(W * H) / 1400') && trioTsx.includes('(W * H) / 7200'), '659 雨后玻璃画布不铺不透明底（底渐变在背景层，装饰不被挡）+微雾水珠原画参数');
-check(trioTsx.includes('length: 12') && trioTsx.includes('5.5 + RAIN_HASH(i, 11.3) * 6.5') && trioTsx.includes("rgba(182,204,224,.14)"), '659 十二道雨痕缓滑+顶部柔光');
-check(!trioTsx.includes('NEON_BANDS') && !trioTsx.includes('neonShadow'), '659 旧粉青金光带叠影已删无拖影');
-check(trioTsx.includes('[255, 250, 252]') && trioTsx.includes('[252, 224, 232]') && trioTsx.includes('[236, 192, 206]') && trioTsx.includes("textShadow: 'none'"), '661A 粉白字渐变原画无阴影');
-check(trioTsx.includes('/DengXian/i.test(env.fontFamily)') && trioTsx.includes('fontWeight: 600'), '661A 楷体600默认等线时套自选字体不覆盖');
-check(trioTsx.includes('customBg') && trioTsx.includes('var(--fs-bg-opacity, 1)'), '659 自定义背景不铺底+透桌面跟背景滑杆');
+check(!trioTsx.includes('export function NeonBlinds') && trioTsx.includes('export function Prism') && trioTsx.includes('export function ShadowDuet'), '窗棂组件已删、两版组件齐');
 check(!trioTsx.includes('棱镜三角') && trioTsx.includes('settled * 0.16'), '棱镜无实体、唱过留 16% 色边（611）');
 check(trioTsx.includes('width: 76, height: 20') && trioTsx.includes("scaleY(-1)"), '对唱细长透镜光+影子镜像翻正（608）');
-// captain 2026-12-17 截图：窗棂流光下一句小字末字右半被裁。
-// 根因 SideLine maxWidth:96% 以收缩宽包裹为基准；四处小字
-// 包裹（窗棂/影随上下句）须整宽 flex 居中，96% 才按整宽算。
-check((trioTsx.match(/width: '100%', display: 'flex', justifyContent: 'center'/g) ?? []).length === 4, '三版上下小字包裹整宽居中，末字不被 96% 裁切');
+// captain 2026-12-17 截图：下一句小字末字右半被裁。
+// 根因 SideLine maxWidth:96% 以收缩宽包裹为基准；影随上下句
+// 包裹须整宽 flex 居中，96% 才按整宽算。
+check((trioTsx.match(/width: '100%', display: 'flex', justifyContent: 'center'/g) ?? []).length === 2, '影随上下小字包裹整宽居中，末字不被 96% 裁切');
 const newLayoutsTsx = readFileSync('src/components/FullscreenNewLayouts.tsx', 'utf8');
-check(newLayoutsTsx.includes("case 'neonblinds'") && newLayoutsTsx.includes("case 'prism'") && newLayoutsTsx.includes("case 'shadowduet'"), '三版分发接线');
+check(!newLayoutsTsx.includes("case 'neonblinds'") && newLayoutsTsx.includes("case 'prism'") && newLayoutsTsx.includes("case 'shadowduet'") && newLayoutsTsx.includes("case 'heartglow'"), '窗棂分发已删、三版分发接线（含心弦微光）');
 const trioPreviewTsx = readFileSync("src/components/LayoutPreview.tsx", "utf8");
-check(trioPreviewTsx.includes("case 'neonblinds'") && trioPreviewTsx.includes("case 'prism'") && trioPreviewTsx.includes("case 'shadowduet'"), '三版菜单缩略图');
+check(!trioPreviewTsx.includes("case 'neonblinds'") && !trioPreviewTsx.includes("case 'ambience'") && trioPreviewTsx.includes("case 'prism'") && trioPreviewTsx.includes("case 'shadowduet'") && trioPreviewTsx.includes("case 'heartglow'"), '雾里/窗棂缩略图已删、三版菜单缩略图（含心弦微光）');
 check(normalizeFsLayout(undefined) === 'minimal', '缺失回默认素心如简');
 check(normalizeFsLayout('') === 'minimal', '空串回默认素心如简');
 check(FS_LAYOUTS.find((l) => l.id === 'karaoke')?.label === '电影片尾', 'karaoke 版式改名电影片尾（id 不变兼容旧设置）');
 // captain 定诗意显示名：只改 label，id 不变兼容旧设置/歌曲记忆。
-for (const [id, label] of Object.entries({ ambience: '雾里看花', bigline: '对影成双', petals: '落樱缤纷', vinyl: '岁月留声', vertical: '竖琴诗行', minimal: '素心如简', bubble: '浮生若梦' })) {
+for (const [id, label] of Object.entries({ bigline: '对影成双', vinyl: '岁月留声', vertical: '竖琴诗行', minimal: '素心如简', bubble: '浮生若梦' })) {
   check(FS_LAYOUTS.find((l) => l.id === id)?.label === label, `版式 ${id} 诗意名 ${label}`);
 }
 
@@ -124,7 +137,7 @@ const topZ = zOf(/\.fullscreen \.fs-top[^{]*\{[^}]*z-index:\s*(\d+)/);
 const lyricsZ = zOf(/\.fullscreen \.fs-lyrics\s*\{[^}]*z-index:\s*(\d+)/);
 check(topZ > lyricsZ, `顶栏 z-index(${topZ}) 高于歌词层(${lyricsZ})，版式菜单不被歌词盖住`);
 
-// 全幅场景回归（captain 实报窗棂流光上下横条没铺满）：顶栏/底栏/
+// 全幅场景回归（captain 实报上下横条没铺满）：顶栏/底栏/
 // 律动必须悬浮覆盖不占布局高，版式场景 root 占满整窗，隐藏或
 // 显示控件都不露横条；内容安全边距防控件压字。
 check(/\.fs-top \{[^}]*position: absolute; top: 0; left: 0; right: 0;/.test(css), '顶栏悬浮覆盖不占高');
@@ -223,15 +236,15 @@ const noCustom = { body: false, highlight: false };
 // 版式默认（captain 2026-12-15 定）：正文白色、高亮各版式
 // 定版色；浮生若梦白亮高亮。
 const expectedDefaults = {
-  ambience: ['#ffffff', '#dfe7ec'], bigline: ['#ffffff', '#e8e4f5'],
-  petals: ['#ffffff', '#ffc2d6'], vinyl: ['#ffffff', '#7cc3e8'],
+bigline: ['#ffffff', '#e8e4f5'],
+vinyl: ['#ffffff', '#7cc3e8'],
   vertical: ['#ffffff', '#ffffff'], karaoke: ['#ffffff', '#f5b95f'],
   minimal: ['#ffffff', '#eef1f6'],
   wordsea: ['#ffffff', '#efe9ff'],
-  bubble: ['#ffffff', '#fff0d6'], tilt: ['#ffffff', '#7cc4ff'], tiltmirror: ['#ffffff', '#7cc4ff'], scatter: ['#ffffff', '#7cc4ff'],
+  bubble: ['#ffffff', '#fff0d6'], tilt: ['#ffffff', '#7cc4ff'], tiltmirror: ['#ffffff', '#7cc4ff'], scatter: ['#ffffff', '#7cc4ff'], sakurarain: ['#ffffff', '#f2b8c6'],
   starletter: ['#ffffff', '#ffd98a'], rainpoem: ['#ffffff', '#8fd0ff'], fallflower: ['#ffffff', '#ff9ec4'],
-  deepspace: ['#ffffff', '#8fb4ff'], starcluster: ['#ffffff', '#b39dff'], twilightrise: ['#ffffff', '#ffb08a'], tidedust: ['#ffffff', '#7fd8c8'],
-  neonblinds: ['#ffffff', '#fce0e8'], prism: ['#ffffff', '#7d83e8'], shadowduet: ['#ffffff', '#b39dff'],
+  deepspace: ['#ffffff', '#e8eef7'], tidedust: ['#ffffff', '#7fd8c8'],
+prism: ['#ffffff', '#7d83e8'], shadowduet: ['#ffffff', '#b39dff'], heartglow: ['#ffffff', '#eb3a52'],
 };
 for (const l of FS_LAYOUTS) {
   const d = fsDisplayColors(l.id, storedDef, noCustom);
@@ -239,16 +252,16 @@ for (const l of FS_LAYOUTS) {
   check(d.highlight === expectedDefaults[l.id][1], `${l.id} 未自定义已唱版式定版色`);
   // 竖琴字定版纯白，主题色保留冰蓝不连带变白；对影珍珠
   // 虹彩只改歌词，主题色保留原双行蓝不连带变淡。
-  check(fsThemeAccent(l.id, storedDef, noCustom) === (l.id === 'vertical' ? '#00a8ff' : l.id === 'bigline' ? '#2e7eff' : l.id === 'minimal' ? '#4dabf7' : l.id === 'vinyl' ? '#2e7eff' : l.id === 'neonblinds' ? '#ecc0ce' : l.id === 'ambience' ? '#8fb4c4' : l.id === 'petals' ? '#ff8fb5' : expectedDefaults[l.id][1]), `${l.id} 主题色默认跟版式`);
+  check(fsThemeAccent(l.id, storedDef, noCustom) === (l.id === 'vertical' ? '#00a8ff' : l.id === 'bigline' ? '#2e7eff' : l.id === 'minimal' ? '#4dabf7' : l.id === 'vinyl' ? '#2e7eff' : expectedDefaults[l.id][1]), `${l.id} 主题色默认跟版式`);
 }
 for (const l of FS_LAYOUTS) {
   const d = FS_LAYOUT_DEFAULT_COLORS[l.id];
   check(/^#[0-9a-f]{6}$/.test(d.body) && /^#[0-9a-f]{6}$/.test(d.highlight), `${l.id} 定版双色齐全`);
   check(fsDisplayColors(l.id, storedDef, noCustom).body === d.body, `${l.id} 正文显示定版色`);
 }
-const customHi = fsDisplayColors('petals', { color: '#ffffff', highlightColor: '#69db7c' }, { body: false, highlight: true });
+const customHi = fsDisplayColors('scatter', { color: '#ffffff', highlightColor: '#69db7c' }, { body: false, highlight: true });
 check(customHi.highlight === '#69db7c' && customHi.body === '#ffffff', '自定义高亮显示自定义、正文仍版式默认白色');
-const customWhiteBlue = fsDisplayColors('petals', storedDef, { body: true, highlight: true });
+const customWhiteBlue = fsDisplayColors('scatter', storedDef, { body: true, highlight: true });
 check(customWhiteBlue.body === '#ffffff' && customWhiteBlue.highlight === '#4da3ff',
   '全屏主动选白/蓝真生效不回定版');
 // 竖琴旧蓝迁移（captain 截图字仍蓝）：白字拍板前存的自选
@@ -263,30 +276,6 @@ for (const legacy of ['#4da3ff', '#00a8ff']) {
 }
 check(fsDisplayColors('vertical', { color: '#ffffff', highlightColor: '#69db7c' }, { body: false, highlight: true }).highlight === '#69db7c',
   '竖琴真自选色照常覆盖白字');
-// 665 雾里朦胧深邃：旧氛围蓝存档回深邃定版，真自选照常；
-// 雾花画布铺满、左封面收小、上下不裁、深邃渐变无阴影。
-for (const legacy of ['#2e7eff', '#4da3ff']) {
-  check(fsDisplayColors('ambience', { color: '#ffffff', highlightColor: legacy }, { body: false, highlight: true }).highlight === '#dfe7ec',
-    `雾里旧蓝${legacy}存档回深邃定版`);
-}
-check(fsDisplayColors('ambience', { color: '#ffffff', highlightColor: '#69db7c' }, { body: false, highlight: true }).highlight === '#69db7c',
-  '雾里真自选色照常覆盖');
-check(fsTsx.includes('MistFlowerCanvas') && fsTsx.includes('fs-body-mist') && fsTsx.includes('fs-cover-sm')
-  && fsTsx.includes('deepMist={layout'), '665 雾花画布+小封面列+深邃字接线');
-check(fsTsx.includes("'linear-gradient(180deg,#fcfaf8 0%,#e8ecf0 48%,#b0c0cc 100%)'"), '665 深邃渐变原画');
-check(css.includes('.fs-body-mist') && css.includes('padding: 84px 40px 96px') && css.includes('.fs-lyrics-mist { padding: 8vh 8px 34vh; }')
-  && css.includes('.fs-lyrics-mist .lyric-line { font-weight: 600; text-shadow: none;'), '665 上下安全边距不裁无阴影');
-// 落樱柔樱白 B（captain 定）：旧艳粉存档回柔樱白定版、
-// 真自选照常覆盖、渐变原画+未唱半透明樱白+无阴影接线。
-check(fsDisplayColors('petals', { color: '#ffffff', highlightColor: '#ff2e7e' }, { body: false, highlight: true }).highlight === '#ffc2d6',
-  '落樱旧艳粉存档回柔樱白定版');
-check(fsDisplayColors('petals', { color: '#ffffff', highlightColor: '#69db7c' }, { body: false, highlight: true }).highlight === '#69db7c',
-  '落樱真自选色照常覆盖');
-check(fsTsx.includes("'linear-gradient(180deg,#fff6fa 0%,#ffc2d6 55%,#ff8fb5 100%)'")
-  && fsTsx.includes("sakura={layout === 'petals' && isActive}")
-  && fsTsx.includes("'rgba(255,240,246,.45)'") && fsTsx.includes("'rgba(255,240,246,.55)'"),
-  '落樱柔樱白渐变原画+未唱半透明樱白接线');
-check(css.includes('.fs-layout-petals .lyric-line { text-shadow: none;'), '落樱无阴影');
 check(fsTsx.includes('colorCustom: false') && fsTsx.includes('highlightCustom: false'),
   '全屏版式默认清自定义标记回版式定版');
 check(fsTsx.includes('fsDisplayColors(layout'), '全屏圆点走版式定版色显示');
@@ -337,7 +326,7 @@ check(fsTsx.includes("const big648Font = p.fullscreenLyricStyle.font === 'dengxi
 check(fsTsx.includes("'linear-gradient(165deg,#ffffff,#e8e4f5 35%,#cfe4f2 65%,#f5e6ee)'")
   && fsTsx.includes("'linear-gradient(165deg,#ffffff,#f2ecff 35%,#d6ecff 65%,#ffeef6)'"),
   '648A 已唱当前珍珠渐变原画');
-check(fsTsx.includes('const unsungPct = plainWhite ? 30 : iceBlue ? 38 : deepMist ? 42 : sakura ? 45 : 36;')
+check(fsTsx.includes('const unsungPct = plainWhite ? 30 : iceBlue ? 38 : sakura ? 45 : 36;')
   && fsTsx.includes('gradientOf(palette.accent, tMs >= w.start && tMs < w.end)'),
   '648A 未唱三成六、当前词提亮渐变');
 check(fsTsx.includes('color-mix(in srgb, ${accent} 55%, #ffffff)')
@@ -413,6 +402,8 @@ check(fsTsx.includes('fsVerticalScrollLayout({') && fsTsx.includes('fsH - 84 - 1
   '竖琴整列扣顶栏底栏安全边距与偏移不裁上下端');
 check(fsTsx.includes('1.7 + spacingEm'), '竖琴下一句字槽按真实1.70+字距不少算');
 check(fsTsx.includes('vScroll.fontPx') && fsTsx.includes('fs-vscroll') && css.includes('.fs-vcol.lead.fs-vscroll') && css.includes('mask-image: linear-gradient(to bottom, transparent, #000 12%'), '竖琴滚动接线+上下渐隐');
+check(/\.fs-vcol\.lead\.fs-vscroll\s*\{[^}]*padding:\s*0 \.75em[^}]*margin:\s*0 -\.75em/.test(css),
+  '竖琴长句滚动列左右垫宽收月亮角标进裁剪框（角标在字盒右外.66em，旧列宽裁没）');
 check(fsTsx.includes('Math.min(p.fullscreenLyricTranslationFontSize, vScroll.fontPx') && fsTsx.includes('vScroll.fontPx, fsVerticalFontPx(nextCount'), '竖琴译文下一句列不大于主列');
 check(/\.fs-vertical\s*\{[^}]*max-height:\s*100%[^}]*box-sizing:\s*border-box/.test(css)
   && /\.fs-vcol\s*\{[^}]*max-height:\s*100%/.test(css), '竖琴列高封顶容器');
@@ -476,6 +467,17 @@ check(normalizeFsOpacity(-5) === 0, '透明度钳下限 0');
 check(normalizeFsOpacity(150) === 100, '透明度钳上限 100');
 check(normalizeFsOpacity('abc') === 100, '透明度非法回默认');
 check(fsTsx.includes('fs-bg-layer') && fsTsx.includes('p.fullscreenOpacity / 100'), '背景拆独立层按透明度透');
+// captain 2026-12-28 实报新版式透明度不管用：樱雨漫天/深空掠影
+// 底是画布自铺不透明层、盖住背景层，须把滑杆值传进画布自乘；
+// 樱雨背景层改透明防双层叠色。潮汐/电影片尾等主底在背景层本就生效。
+const scatterPetalsTsx = readFileSync('src/components/newlayouts/ScatterPetals.tsx', 'utf8');
+check(scatterPetalsTsx.includes('bgOpacity: number') && scatterPetalsTsx.includes('drawPetalsBg(cover, bgAlpha)')
+  && scatterPetalsTsx.includes('ctx.globalAlpha = 0.5 * alpha'), '樱雨漫天画布底乘背景透明度（模糊层也乘）');
+check(fsTsx.includes("layout === 'sakurarain' ? 'transparent'"), '樱雨漫天背景层透明不双层叠色');
+const perspLibTs = readFileSync('src/lib/perspective.ts', 'utf8');
+check(perspLibTs.includes('bgOpacity?: number') && perspLibTs.includes('ctx.globalAlpha = 0.22 * bgAlpha')
+  && perspLibTs.includes('ctx.globalAlpha = 0.55 * bgAlpha') && perspLibTs.includes('rgba(2,4,10,${(0.38 * bgAlpha).toFixed(3)})'), '深空掠影星空图压暗五成半且乘背景透明度（自定义先压深色罩再滤色融合）');
+check((fsTsx.match(/bgOpacity=\{p\.fullscreenOpacity \/ 100\}/g) ?? []).length === 2, '透明度滑杆值传樱雨+新版式两处');
 check(fsTsx.includes('setFullscreenOpacity') && fsTsx.includes('背景透明度'), '顶栏透明度滑杆入口');
 check(fsTsx.includes('min={0} max={100}'), '透明度滑杆 0–100');
 // 透桌面：主窗透明 + body 透明 + .app 不透明 + 全屏根层透明藏主界面
@@ -502,7 +504,7 @@ check(playerTsx.includes('toggleWindowFullscreen') && !playerTsx.includes('win.s
 check(fsTsx.includes('toggleWindowFullscreen') && fsTsx.includes('窗口'), '顶栏窗口调节按钮');
 // 歌词居中屏幕：三列等宽侧栏+占位列，封面不挤偏
 check(css.includes('grid-template-columns: minmax(220px, 340px) minmax(0, 1fr) minmax(220px, 340px)'), '歌词列三列居中布局');
-check((fsTsx.match(/fs-body-spacer/g) || []).length >= 3, '氛围/唱片/竖排占位列居中');
+check((fsTsx.match(/fs-body-spacer/g) || []).length >= 2, '唱片/竖排占位列居中（雾里看花已删）');
 // 可读性：未唱行提亮加粗、当前行更亮，不用阴影
 check(css.includes('color: var(--fs-body, #4da3ff); font-weight: 600'), '未唱行定版色加粗');
 check(css.includes('.lyric-line.active { color: var(--fs-body, #4da3ff); font-weight: 700; }'), '当前行定版色更粗');
@@ -578,16 +580,18 @@ check(decorTsx.includes('createLinearGradient(0, h * 0.85, 0, h)')
 
 // 主题色跟随改色（captain 实报一直粉）：默认樱粉、只改正文
 // 跟正文、改高亮跟高亮、恢复默认回樱粉；律动不写死粉。
-check(fsThemeAccent('petals', storedDef, noCustom) === '#ff8fb5', '落樱主题色用渐变深端樱粉不连带变淡');
+check(fsThemeAccent('scatter', storedDef, noCustom) === '#7cc4ff', '漫天星词主题色原版冰蓝');
+check(fsThemeAccent('sakurarain', storedDef, noCustom) === '#f2b8c6', '樱雨漫天主题色柔樱粉');
+check(normalizeFsLayout('petals') === 'minimal', '删落樱缤纷旧引用回退素心如简');
 check(fsThemeAccent('karaoke', storedDef, noCustom) === '#f5b95f', '卡拉OK主题色默认电影金');
 check(fsThemeAccent('vertical', storedDef, noCustom) === '#00a8ff', '竖排主题色默认冰蓝');
-check(fsThemeAccent('petals', storedDef, { body: true, highlight: false }) === '#ffffff', '只改正文白色主题跟白色不粉');
-check(fsThemeAccent('petals', { color: '#ffffff', highlightColor: '#69db7c' }, { body: true, highlight: true }) === '#69db7c', '改高亮主题跟高亮');
+check(fsThemeAccent('scatter', storedDef, { body: true, highlight: false }) === '#ffffff', '只改正文白色主题跟白色不粉');
+check(fsThemeAccent('scatter', { color: '#ffffff', highlightColor: '#69db7c' }, { body: true, highlight: true }) === '#69db7c', '改高亮主题跟高亮');
 check(fsTsx.includes("'--fs-accent': palette.theme"), '全屏主题变量走 fsThemeAccent');
 check(!fsTsx.includes('hsl(${330'), '律动条不写死粉色相');
 check(fsTsx.includes('palette.theme'), '律动条跟主题色');
 check(pbTsx.includes("'--fs-accent': 'var(--app-accent") && !pbTsx.includes('fsThemeAccent'), '播放栏跟主界面主题不跟全屏高亮色（captain实报换主题还是粉）');
-check(css.includes('.icon-btn.active {') && css.includes('color: var(--fs-accent'), '播放栏激活色跟主题变量');
+check(css.includes('功能按钮去高亮') && css.includes('.pb-controls .icon-btn.active, .pb-right .icon-btn.active {\n  color: #fff;'), '播放栏功能按钮去彩色高亮中性白字');
 // 主窗恒无框自绘顶栏融入主题（captain 定）：开关桌面歌词后
 // 与焦点回来都无条件重申无框，退出歌词页不恢复边框。
 check((playerTsx.match(/void applyDecorations\(false\)/g) || []).length >= 2
@@ -596,7 +600,7 @@ check((playerTsx.match(/void applyDecorations\(false\)/g) || []).length >= 2
 check(playerTsx.includes("window.addEventListener('focus', onFocus)"), '焦点事件重申无框');
 
 
-check(css.includes('.icon-btn.active::after') && !css.includes('inset 0 0 0 1.5px'), '激活态底色块+下划点无框白色主题可辨');
+check(css.includes('.icon-btn.active::after { display: none; }'), '激活态无下划点无彩色高亮靠加粗中性底辨认');
 // 全屏歌词字号缩放：默认 100 定版、钳 60–160、非法回默认；
 // 七版式歌词字号乘 --fs-font-scale，译文独立不跟；顶栏
 // A−/A+ 与设置页滑杆同步；窄窗顶栏按钮分档缩小不溢出。
@@ -607,7 +611,9 @@ check(fsTsx.includes("'--fs-font-scale': String(p.fullscreenLyricFontScale / 100
 check((css.match(/var\(--fs-font-scale, 1\)/g) || []).length >= 9, '七版式歌词字号都乘缩放系数');
 check(css.includes('calc(24px * var(--fs-font-scale, 1))'), '氛围/粒子/唱片行字号缩放');
 check(css.includes('calc(clamp(38px, 6vw, 68px) * var(--fs-font-scale, 1))'), '双行大字缩放');
-check(css.includes('calc(clamp(42px, 6.4vw, 78px) * var(--fs-font-scale, 1))'), '卡拉OK电影版缩放');
+check(css.includes('calc(clamp(20px, 2.3vw, 29px) * var(--fs-font-scale, 1))'), '电影片尾谢幕小字缩放');
+check(fsTsx.includes('fs-film-track') && fsTsx.includes('creditPos') && css.includes('.fs-film-track'), '电影片尾整表连续上滚不突然消失出现');
+check(!fsTsx.includes('fs-film-credit right') && !css.includes('.fs-film-credit.right'), '电影片尾右上角专辑小字幕已去掉');
 check(css.includes('calc(32px * var(--fs-font-scale, 1))'), '极简当前行缩放');
 check(fsTsx.includes('50 * p.fullscreenLyricFontScale / 100'), '竖排主列字号缩放');
 check(css.includes('.lyric-sub { font-size: var(--fs-translation-size, 16px);'), '译文字号独立不跟缩放');
@@ -633,26 +639,30 @@ check(fsKeywordChar('我们在歌声里相遇') === '遇', '关键字遇');
 check(fsKeywordChar('把这一刻轻轻收藏') === '藏', '关键字藏');
 check(fsKeywordChar('') === '♪' && fsKeywordChar('，。') === '♪', '关键字空句回音符');
 check(fsKeywordChar('abcdef') === 'd', '关键字无情感字取中间');
+// 其他语言关键词突出整词不只一个字母（captain 2026-12-28）。
+check(fsKeywordUnit('you know I love you') === 'know', '英文关键词突出整词');
+check(fsKeywordUnit('风把故事吹向远方') === '风' && fsKeywordUnit('') === '♪', '中文关键词仍一字空句音符');
+check(fsTsx.includes('fsKeywordUnit(line.text)') && fsTsx.includes('lyricTextUnits(line.text)'), '漫天星词整词放大接线');
+check(fsTsx.includes('badge: state ===') && fsTsx.includes('{c.badge &&'), '竖琴整词一起亮角标只挂首字');
 check(fsBubbleSide(3, 72000) === fsBubbleSide(3, 72000), '气泡左右随机同句稳定不跳');
 check(new Set(Array.from({length:20},(_,i)=>fsBubbleSide(i,i*5000))).size===2, '气泡左右都有');
 check(fsBubbleTimeLabel(72000)==='01:12' && fsBubbleTimeLabel(0)==='00:00', '气泡旁标mm:ss');
 check(fsStressedChar({text:'浮生若梦',start:0,end:2000,words:[{start:0,end:300,text:'浮'},{start:300,end:600,text:'生'},{start:600,end:900,text:'若'},{start:900,end:2000,text:'梦'}]})==='梦', '头像重音字唱得最久');
-check(css.includes('.fs-tilt-reflection') && fsTsx.includes('pos === tiltLines.length - 1') && fsTsx.includes('pos === mirrorLines.length - 1'), '镜面侧倾最下行倒影');
+check(css.includes('.fs-tilt-reflection') && fsTsx.includes('pos === mirrorLines.length - 1'), '镜面最下行倒影（共用倒影CSS保留）');
 check(normalizeFsLayout('wordsea') === 'wordsea'
-  && normalizeFsLayout('bubble') === 'bubble' && normalizeFsLayout('tilt') === 'tilt'
+  && normalizeFsLayout('bubble') === 'bubble'
   && normalizeFsLayout('tiltmirror') === 'tiltmirror' && normalizeFsLayout('scatter') === 'scatter', '新版式存设置/歌曲记忆合法');
-check(FS_LAYOUTS.find((l) => l.id === 'tilt')?.label === '侧倾时光', '262版式诗意名侧倾时光');
-check(fsTsx.includes("layout === 'tilt'") && css.includes('.fs-tilt-plane') && css.includes('perspective(1500px) rotateY(-32deg) scale(.6667)'), '262侧倾时光3D透视实现');
-check(!/\.fs-tilt-plane \{[^}]*rotate\(-3deg\)/.test(css) && css.includes('.fs-tilt .fs-tilt-text') && /white-space: normal; overflow-wrap: anywhere/.test(css), '侧倾时光歌词水平拉直无整块倾斜+长句换行不溢出');
+check(!fsTsx.includes("layout === 'tilt'") && !css.includes('.fs-tilt-plane') && !css.includes('rotateY(-32deg)'), '侧倾时光渲染分支与专用CSS已删');
 check(FS_LAYOUTS.find((l) => l.id === 'tiltmirror')?.label === '镜面时光', '268版式诗意名镜面时光');
 check(FS_LAYOUTS.find((l) => l.id === 'scatter')?.label === '漫天星词', '284版式诗意名漫天星词');
-check(fsTsx.includes("layout === 'scatter'") && css.includes('.fs-scatter-line') && css.includes('fs-scatter-in') && css.includes('.fs-scatter-key'), '284漫天星词随机位置+淡入上浮+关键词放大实现');
+check(fsTsx.includes('ScatterPetals') && fsTsx.includes("layout === 'sakurarain'") && fsTsx.includes("coverBg={p.coverBgOn('sakurarain')}") && fsTsx.includes('function ScatterLine') && fsTsx.includes("layout === 'scatter'"), '原漫天星词留下+樱雨漫天花瓣聚散独立版式');
+check(FS_LAYOUTS.find((l) => l.id === 'sakurarain')?.label === '樱雨漫天' && normalizeFsLayout('sakurarain') === 'sakurarain', '樱雨漫天注册合法');
 check(JSON.stringify(fsScatterPos(3)) === JSON.stringify(fsScatterPos(3)), '284随机位置同句种子稳定不跳');
 check([0,1,2,3,4,5].every((i) => { const q = fsScatterPos(i); return q.x >= 4 && q.x <= 56 && q.y >= 14 && q.y <= 68; }), '284随机位置在中间区域范围且避开悬浮顶栏');
 check(new Set([0,1,2,3,4,5,6,7].map((i) => fsScatterPos(i).x.toFixed(2))).size > 6, '284不同句位置真随机分散');
 check(fsTsx.includes("layout === 'tiltmirror'") && css.includes('.fs-tiltmirror-plane') && css.includes('perspective(1500px) rotateY(32deg) scale(.6667)') && css.includes('.fs-square-cover'), '268镜面时光镜像透视+方形封面实现');
 check(!/\.fs-tiltmirror-plane \{[^}]*rotate\(3deg\)/.test(css) && css.includes('.fs-tiltmirror .fs-tilt-text'), '镜面时光歌词水平拉直无整块倾斜+长句换行不溢出');
-check(css.includes('clamp(28.5px, 3.75vw, 46.5px)') && css.includes('width: min(1020px, 126%)') && css.includes('-webkit-font-smoothing: antialiased'), '575侧倾/镜面内嵌32°+1.5倍超采样质感（视觉字号平面限宽不变）');
+check(css.includes('clamp(28.5px, 3.75vw, 46.5px)') && css.includes('width: min(1020px, 126%)') && css.includes('-webkit-font-smoothing: antialiased'), '575镜面内嵌32°+1.5倍超采样质感（视觉字号平面限宽不变）');
 
 // 透视四版安全边距（captain 2026-12-15 实测字上下被挤出画面）：
 // 纵向跨度压缩+投影软限位扣字半宽+字号封顶，深空横向飞出不拦。
@@ -661,19 +671,14 @@ const perspComp = readFileSync('src/components/newlayouts/PerspectiveLayout.tsx'
 check(perspTsx.includes('export function softLimit') && perspTsx.includes('Math.tanh(over)'), '透视软限位保序不堆边');
 check(perspTsx.includes('softLimit(it.y, H / 2, H / 2 - halfH - it.edgeMargin)'), '透视纵向扣字半高+留边限位不出上下边');
 check(perspTsx.includes('MODE === 0 ? it.x') && perspTsx.includes('softLimit(it.x, W / 2, W / 2 - halfW - it.edgeMargin)'), '透视横向限位且深空飞出不拦');
-check(perspTsx.includes('(0.5 - u) * H * 0.80') && !perspTsx.includes('H * 1.05'), '暮光旋升纵向跨度1.05→0.80');
 check(perspTsx.includes('Math.min(H * 0.20,'), '透视字号封顶不撑爆画面');
 // 暮光旋升当前句没唱完字淡出（captain 2026-12-15 实测，
 // 长句末字最明显）：淡出锚末字结束、暮光透明度与压扁抬下限。
 check(perspTsx.includes('Math.max(endMs, lastCellEndMs)')
   && perspTsx.includes('perspectiveLineFade(pl.startMs, pl.endMs, pl.lastCellEndMs, p.tMs)'),
   '透视句淡出不早于末字结束');
-check(perspTsx.includes('Math.max(0.5, depthA) * (base + (1 - base) * clamp(emph))')
-  && perspTsx.includes('const base = 0.62 + (0.82 - 0.62) * sungK'),
-  '暮光字透明度抬下限句内不淡没');
-check(perspTsx.includes("mode === 2 ? 0.55 : 0.18")
-  && perspTsx.includes('perspectiveSquishX(MODE, rotY)'),
-  '暮光横向压扁保底0.55不压成细线');
+check(!perspTsx.includes('MODE === 2') && !perspTsx.includes('mode === 2'),
+  '暮光旋升 mode 2 已删透视只剩深空/潮汐');
 check(perspComp.includes('drawPerspectiveScene') && perspTsx.includes('export function drawPerspectiveScene'), '透视绘制抽共用lib全屏使用');
 // 透视极端长句（captain 定修法）：36em 内原平方根缓缩+6px
 // 留边一字不动，超过线性狠缩+留边涨到基准边 4.5%。
@@ -683,7 +688,7 @@ execFileSync(process.execPath, ['node_modules/typescript/bin/tsc',
   '--module', 'esnext', '--target', 'es2020',
   '--moduleResolution', 'bundler', '--skipLibCheck', '--ignoreConfig',
 ], { stdio: 'inherit' });
-const { perspectiveFitScale, perspectiveEdgeMarginPx, perspectiveOrbitZ, perspectiveOrbitPoint, perspectiveOrbitU, perspectiveStarClusterLayout, resolvePerspectiveOverlaps, perspectiveEmphasis, perspectiveEmphasisMotion, perspectiveSlotBlend, perspectiveInterpolatedTimeMs, perspectiveCharAlpha, perspectiveSquishX, perspectiveSmoothDisp, perspectiveSungBlend, perspectiveSeparationWeight, perspectiveSlotFade } =
+const { perspectiveFitScale, perspectiveEdgeMarginPx, resolvePerspectiveOverlaps, perspectiveEmphasis, perspectiveEmphasisMotion, perspectiveSlotBlend, perspectiveInterpolatedTimeMs, perspectiveCharAlpha, perspectiveSquishX, perspectiveSmoothDisp, perspectiveSungBlend, perspectiveSeparationWeight, perspectiveSlotFade, tideFitScale, tideShatterPhase, tideParticleCount, tideParticleParams, deepPowderPhase, deepParticleCount, deepParticleParams, softLimit } =
   await import(pathToFileURL(path.join(os.tmpdir(), 'perspective-out', 'perspective.js')).href);
 check(perspectiveFitScale(10) === 1 && perspectiveFitScale(22) === 1, '透视正常句不缩');
 check(Math.abs(perspectiveFitScale(30) - Math.sqrt(22 / 30)) < 1e-9
@@ -701,17 +706,8 @@ check(perspectiveEdgeMarginPx(20, 1080) === 6 && perspectiveEdgeMarginPx(36, 108
 check(perspectiveEdgeMarginPx(68, 1080) > 20 && Math.abs(perspectiveEdgeMarginPx(100, 1080) - 1080 * 0.045) < 1e-9
   && perspectiveEdgeMarginPx(300, 1080) === perspectiveEdgeMarginPx(100, 1080), '透视极长句留边涨到4.5%封顶');
 check(perspTsx.includes('perspectiveEdgeMarginPx(effectiveEm, ref)') && perspTsx.includes('extraMargin'), '透视留边接线含保留区额外边');
-// 2026-12-16 captain 报星团吞字/深空卡/末字跳出三修：
-check(perspectiveOrbitZ(-1, 653) === 40 && perspectiveOrbitZ(1, 653) > 700
-  && perspectiveOrbitZ(0, 653) > 300, '星团轨道整圈相机前近侧z=40不吞字');
-// captain 实报末字压首字下方：整圈等距 gi/N，末首间隔=一个字距不重合。
-check(perspectiveOrbitU(0, 12) === 0 && Math.abs(perspectiveOrbitU(11, 12) - 11 / 12) < 1e-9
-  && Math.abs((1 - perspectiveOrbitU(11, 12)) - perspectiveOrbitU(1, 12)) < 1e-9
-  && perspectiveOrbitU(0, 1) === 0.5, '星团末字不绕圈压首字整圈等距留一字间隔');
-check(perspTsx.includes('perspectiveOrbitPoint(perspectiveOrbitU(gi, N), t, W, H, 0, starLayout?.radScale ?? 1,')
-  && !perspTsx.includes('Math.sin(ang) * rad * 0.95 + 120'), '星团旧轨道z公式已删');
-check(Math.abs(perspectiveCharAlpha(1, false, false, 0.71, 1) - 0.71 * 0.55 * 0.55) < 1e-9
-  && perspectiveSquishX(1, Math.PI / 2) === 0.18, '星团透明度/压扁还原原版防吞字只靠轨道z');
+check(Math.abs(perspectiveCharAlpha(0, false, false, 0.71, 1) - 0.71 * 0.55 * 0.55) < 1e-9
+  && perspectiveSquishX(0, Math.PI / 2) === 0.18, '深空透明度/压扁原版');
 check(perspectiveEmphasis(1000, 1000, 1600) === 0
   && perspectiveEmphasis(1300, 1000, 1600) === 1
   && perspectiveEmphasis(1600, 1000, 1600) === 0
@@ -747,10 +743,138 @@ check(perspectiveSlotFade(0, 1, 10300, 10000, 9000) === 0
   && perspectiveSlotFade(1, 1, 11200, 11000) === 1
   && perspectiveSlotFade(0, 1, 10000, 10000, 9900) < 1,
   '上一句300ms退净下一句提前150ms才露头三句不同屏');
+// 潮汐 v5（captain 2026-12-26 批准）：逐字唱完即碎、
+// 长句间距保底，只 mode 3。
+check(tideShatterPhase(1000, 1000, 1600).state === 'glyph'
+  && tideShatterPhase(1509, 1000, 1600).state === 'glyph'
+  && tideShatterPhase(1510, 1000, 1600).state === 'core'
+  && Math.abs(tideShatterPhase(1555, 1000, 1600).k - 0.5) < 1e-9
+  && tideShatterPhase(1600, 1000, 1600).state === 'burst'
+  && tideShatterPhase(1600, 1000, 1600).ageSec === 0
+  && tideShatterPhase(3049, 1000, 1600).state === 'burst'
+  && tideShatterPhase(3050, 1000, 1600).state === 'gone',
+  '潮汐逐字碎时机：唱完前90ms星核、唱完即碎、1.45s后消失');
+check(tideShatterPhase(1000, 1000, 1080).state === 'glyph'
+  && tideShatterPhase(1040, 1000, 1080).state === 'core',
+  '潮汐短字星核窗口封顶半个字时长不整字发亮');
+check(tideParticleCount(1) === 115 && tideParticleCount(20) === 115
+  && tideParticleCount(40) === 65 && tideParticleCount(1000) === 24
+  && tideParticleCount(40) * 40 <= 2600,
+  '潮汐粒子每字115颗快速连唱总量封顶2600保底24');
+{
+  let bright = 0; let ok = true; let deterministic = true;
+  for (let k = 0; k < 1150; k++) {
+    const p = tideParticleParams(3, 5, k);
+    const q = tideParticleParams(3, 5, k);
+    if (JSON.stringify(p) !== JSON.stringify(q)) deterministic = false;
+    if (!(p.speed >= 60 && p.speed <= 600 && p.life >= 0.85 && p.life <= 1.45
+      && p.sz >= 0.7 && p.sz <= 1.35 && p.pick >= 0 && p.pick < 1)) ok = false;
+    if (p.bright) bright++;
+  }
+  check(ok && deterministic && bright / 1150 > 0.05 && bright / 1150 < 0.14,
+    '潮汐粒子参数确定性+初速60-600+寿命0.85-1.45+亮星点约9%');
+}
+check(tideFitScale(8) === 1 && tideFitScale(12) === 1
+  && Math.abs(tideFitScale(19) - Math.sqrt(12 / 19)) < 1e-9
+  && Math.abs(tideFitScale(24) - Math.sqrt(12 / 24)) < 1e-9
+  && tideFitScale(100) === 0.62,
+  '潮汐长句缓缩12字内原样19/24字按预览量级封底0.62');
+// 无逐字时间戳回退：整行一词按字均分逐字碎，英文按词碎。
+{
+  const cells = fsCharCells({ start: 0, end: 4000, text: '整行没有逐字时间', words: [{ start: 0, end: 4000, text: '整行没有逐字时间' }] });
+  check(cells.length === 8 && cells[0].end === 500 && cells[7].end === 4000
+    && tideShatterPhase(500, cells[0].start, cells[0].end).state === 'burst'
+    && tideShatterPhase(500, cells[1].start, cells[1].end).state === 'glyph',
+    '潮汐无逐字时间戳按字均分逐字碎机制一致');
+  const en = fsCharCells({ start: 0, end: 3000, text: 'love you so', words: [{ start: 0, end: 3000, text: 'love you so' }] });
+  check(en.map((c) => c.ch).join('|') === 'love|you|so'
+    && tideShatterPhase(en[0].end, en[0].start, en[0].end).state === 'burst',
+    '潮汐英文按词碎不拆字母');
+}
+// 间距保底模拟：复刻 mode3 散布+投影+softLimit先行+
+// 分离（pad 0.072ref/maxDisp 0.36ref/60迭代），19/24
+// 字多句种子下任意两字中心距不挨（>1.2倍字号）。
+{
+  const hashT = (i) => { const s = Math.sin(i * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+  let worst = 99;
+  for (const N of [19, 24]) {
+    for (let si = 0; si < 30; si++) {
+      const W = 1280; const H = 720; const ref = 720; const t = 3.7;
+      const fit = tideFitScale(N);
+      const items = [];
+      for (let gi = 0; gi < N; gi++) {
+        let x = (hashT(gi * 11 + si * 70) - 0.5) * W * 1.30 + Math.sin(t * 0.35 + gi * 0.8) * W * 0.025;
+        const y = (hashT(gi * 13 + si * 20) - 0.5) * H * 0.86 + Math.cos(t * 0.28 + gi) * H * 0.02;
+        const z = hashT(gi * 17 + si * 41) * 620 - 40 + Math.sin(t * 0.22 + gi * 1.3) * 35;
+        const ry = Math.sin(t * 0.4 + gi * 0.9) * 0.85;
+        const rx = Math.cos(t * 0.33 + gi) * 0.35;
+        x += Math.sin(t * 0.18) * W * 0.05;
+        const f = H * 1.15; const sc = f / Math.max(60, f + z);
+        const size = Math.min(H * 0.20, ref * 0.085 * sc * fit);
+        const sx = Math.max(0.18, Math.abs(Math.cos(ry)));
+        const sy = Math.max(0.35, Math.abs(Math.cos(rx)));
+        const halfW = size * sx * 0.54; const halfH = size * sy * 0.58;
+        items.push({
+          x: softLimit(W / 2 + x * sc, W / 2, W / 2 - halfW - 6),
+          y: softLimit(H / 2 + y * sc, H / 2, H / 2 - halfH - 6),
+          z, size, halfW, halfH, weight: 1,
+        });
+      }
+      resolvePerspectiveOverlaps(items, {
+        pad: Math.max(4, ref * 0.072), maxDisp: ref * 0.36,
+        iterations: 60, zThreshold: Number.POSITIVE_INFINITY,
+      });
+      for (const it of items) {
+        it.x = Math.max(it.halfW + 6, Math.min(W - it.halfW - 6, it.x));
+        it.y = Math.max(it.halfH + 6, Math.min(H - it.halfH - 6, it.y));
+      }
+      for (let i = 0; i < N; i++) for (let j = i + 1; j < N; j++) {
+        const d = Math.hypot(items[i].x - items[j].x, items[i].y - items[j].y);
+        worst = Math.min(worst, d / ((items[i].size + items[j].size) / 2));
+      }
+    }
+  }
+  check(worst > 1.2, `潮汐长句间距保底任意两字不挨 worst=${worst.toFixed(2)}倍字号`);
+}
+check(perspTsx.includes("MODE === 3 && slot !== 2")
+  && perspTsx.includes("MODE === 3 && it.phase.state === 'burst'")
+  && perspTsx.includes("MODE === 3 && it.phase.state === 'core'")
+  && perspTsx.includes('const tideFit = MODE === 3 ?')
+  && perspTsx.includes('pad: Math.max(4, ref * 0.072)'),
+  '潮汐粉碎/缓缩/间距全mode3守卫其他三版不沾');
+check(perspTsx.includes('onlyY: MODE === 0')
+  && perspTsx.includes('zThreshold: MODE === 0 ? 240 : Number.POSITIVE_INFINITY')
+  && perspTsx.includes('z = rel * 150 + 40'),
+  '深空分离与几何参数原样未动（暮光已删）');
+// 深空细粉（space5+高亮A去点，星团已删）：飞入凝字/出屏碎粉。
+check(deepPowderPhase(4099, 5000, 6000).state === 'waiting'
+  && deepPowderPhase(4100, 5000, 6000).state === 'gather'
+  && deepPowderPhase(5000, 5000, 6000).state === 'glyph'
+  && deepPowderPhase(6000, 5000, 6000).state === 'burst'
+  && deepPowderPhase(6900, 5000, 6000).state === 'gone',
+  '深空细粉开唱前900ms飞入凝字唱完900ms碎粉飘出');
+check(deepParticleCount(1) === 140 && deepParticleCount(40) === 65
+  && deepParticleCount(1000) === 24 && deepParticleCount(40) * 40 <= 2600,
+  '深空细粉每字140颗总量封顶2600保底24');
+{
+  let ok = true; let deterministic = true;
+  for (let k = 0; k < 900; k++) {
+    const p = deepParticleParams(4, 6, k);
+    if (JSON.stringify(p) !== JSON.stringify(deepParticleParams(4, 6, k))) deterministic = false;
+    if (!(p.sz >= 0.35 && p.sz <= 0.9 && p.pick >= 0 && p.pick < 1)) ok = false;
+  }
+  check(ok && deterministic, '深空细粉参数确定性细粒暂停冻结seek对齐');
+}
+check(perspTsx.includes('deepPowderPhase(p.tMs, cell.start, cell.end)')
+  && perspTsx.includes("MODE === 0 && (it.phase.state === 'burst' || it.phase.state === 'gather')")
+  && perspTsx.includes("ctx.globalCompositeOperation = 'screen'")
+  && perspTsx.includes("grad.addColorStop(1, '#9fb2cc')")
+  && !perspTsx.includes('starcluster'),
+  '深空细粉/星空融合/银白渐变高亮全mode0守卫暮光潮汐不沾星团已删');
 check(perspectiveSungBlend(1000, 1000) === 0 && perspectiveSungBlend(1150, 1000) === 1
   && perspectiveSungBlend(1075, 1000) === 0.5
-  && Math.abs(perspectiveCharAlpha(2, false, true, 1, 1, 0, 0) - 0.62) < 1e-9
-  && Math.abs(perspectiveCharAlpha(2, false, true, 1, 1, 0, 1) - 0.82) < 1e-9,
+  && Math.abs(perspectiveCharAlpha(3, false, true, 1, 1, 0, 0) - 0.3025) < 1e-9
+  && Math.abs(perspectiveCharAlpha(3, false, true, 1, 1, 0, 1) - 0.506) < 1e-9,
   '唱完透明度基数150ms渐变不瞬跳');
 check(perspectiveSeparationWeight(1, 0, 0) === 1
   && Math.abs(perspectiveSeparationWeight(1, 1, 0) - 0.1) < 1e-9
@@ -761,7 +885,7 @@ check(perspTsx.includes('const blend = perspectiveSlotBlend(slot, p.tMs, anchor)
   && !perspTsx.includes('星团分层原版瞬切')
   && perspTsx.includes('clamp(it.blendY)')
   && perspTsx.includes('dispKey: `${MODE}:${si}:${gi}`'),
-  '星团分层平滑压暗渐入分离位移四版平滑接线');
+  '分层平滑压暗渐入分离位移平滑接线');
 check(perspectiveSlotBlend(0, 9700, 10000).zPush === 0
   && perspectiveSlotBlend(0, 10520, 10000).zPush === 280
   && perspectiveSlotBlend(2, 9520, 10000).zPush === 380
@@ -788,7 +912,7 @@ check(fsTsx.includes('fs-title-chip') && fsTsx.includes("layout === 'wordsea'") 
 check(/\.fs-title-chip \{[^}]*top: 62px; left: 28px;[^}]*pointer-events: none/.test(css) && !/\.fs-title-chip \{[^}]*(background|border|backdrop-filter|border-radius)/.test(css), '歌名歌手小字左上顶栏下无框不挡歌词（captain定别乱加框）');
 check(fsTsx.includes('<span>歌名</span><strong>{song.name}</strong><span>演唱</span>'), '电影片尾补歌名');
 const previewTsx = readFileSync('src/components/LayoutPreview.tsx', 'utf8');
-check(previewTsx.includes('01:12') && previewTsx.includes('32° 内嵌'), '版式缩略图更新气泡时间标+侧倾镜面内嵌倒影');
+check(previewTsx.includes('01:12') && previewTsx.includes('32° 内嵌'), '版式缩略图更新气泡时间标+镜面内嵌倒影');
 
 // 长句 fit（captain 实报影随声至英文长句贴边顶出）：按真实
 // 宽度+字距+单元 padding 缩字号，左右各留约 4%，短句不变。
@@ -864,6 +988,15 @@ const lrcTwoRow = fsWrappedFillUnits(2000, { start: 0, end: 4000, words: [{ star
 check(lrcTwoRow.length === 8 && lrcTwoRow.slice(0, 4).every((u) => u.frac === 1)
   && lrcTwoRow.slice(4).every((u) => u.frac === 0),
   '两行高亮：无逐字时间戳按字均分拆单元同步');
+const enWrapped = fsWrappedFillUnits(150, { start: 0, end: 900, words: [
+  { start: 0, end: 100, text: 'l' }, { start: 100, end: 200, text: 'o' },
+  { start: 200, end: 300, text: 'v' }, { start: 300, end: 400, text: 'e' },
+  { start: 400, end: 500, text: ' ' }, { start: 500, end: 900, text: 'you' },
+] });
+check(enWrapped.map((u) => u.text).join('|') === 'love| |you' && enWrapped[0].frac > 0 && enWrapped[0].frac < 1,
+  '折行填充英文逐字母合并整词');
+const enLrcWrapped = fsWrappedFillUnits(2000, { start: 0, end: 4000, words: [{ start: 0, end: 4000, text: 'love you always' }] });
+check(enLrcWrapped.map((u) => u.text).join('|') === 'love| |you| |always', '折行填充无逐字时间戳英文按词不拆字母');
 check(fsTsx.includes('fsWrappedFillUnits(tMs') && fsTsx.includes('setWrapped'),
   '折行顶层逐词独立填充接线（不用整块 clip）');
 check(fsEstimateTextWidthEm('爱') === 1 && fsEstimateTextWidthEm('W') > fsEstimateTextWidthEm('i')
@@ -898,7 +1031,7 @@ check(trioTsx.includes('fittedFont') && trioTsx.includes('fsFitScale')
   && trioTsx.includes('--fs-letter-spacing'), '三版长句 fit 接线读字距变量');
 check(fsTsx.includes('fsFitStyle') && fsTsx.includes('fsCanvasTextMeasurer'), '大字单行版式长句 fit 接线');
 check(css.includes('overflow-wrap: anywhere') && css.includes('white-space: normal; overflow-wrap: anywhere; max-width: 100%'),
-  '超长词断行兜底+侧倾倒影换行不横溢');
+  '超长词断行兜底+镜面倒影换行不横溢');
 // 海报封面：走 fetch 取图，不用 crossOrigin 直载命中
 // 非 CORS 缓存被拦只剩占位图。
 check(fsTsx.includes('loadPosterCover(coverUrl)'),
@@ -912,19 +1045,16 @@ check(!fsTsx.includes("dlVerticalCharColor('moon'"), '竖排走冰蓝定版 pale
 check(css.includes('color: var(--fs-body, #4da3ff)'), '非当前行/次列/侧行走定版正文色');
 
 // 新版式三版+透视四版（captain 2026-12-15 定型，星河落字已删）
-for (const [id, label] of Object.entries({ starletter: '星轨折信', rainpoem: '雨落成诗', fallflower: '落花化蝶', deepspace: '深空掠影', starcluster: '星团环绕', twilightrise: '暮光旋升', tidedust: '潮汐星尘' })) {
+for (const [id, label] of Object.entries({ starletter: '星轨折信', rainpoem: '雨落成诗', fallflower: '落花化蝶', deepspace: '深空掠影', tidedust: '潮汐星尘' })) {
   check(FS_LAYOUTS.find((l) => l.id === id)?.label === label, `新版式 ${id} 名 ${label}`);
   check(FS_LAYOUT_DEFAULT_COLORS[id]?.body && FS_LAYOUT_DEFAULT_COLORS[id]?.highlight, `新版式 ${id} 有定版双色`);
 }
 check(FS_NEW_LAYOUTS.length === 3, '新版式集合三版（星河落字已删）');
-check(FS_PERSPECTIVE_LAYOUTS.join(',') === 'deepspace,starcluster,twilightrise,tidedust', '透视四版集合');
+check(FS_PERSPECTIVE_LAYOUTS.join(',') === 'deepspace,tidedust', '透视两版集合星团/暮光已删');
+check(normalizeFsLayout('twilightrise') === 'minimal', '旧暮光旋升引用回退素心如简');
+check(normalizeFsLayout('starcluster') === 'minimal', '旧星团引用回退素心如简');
 const cells = fsCharCells(line);
 check(cells.length === 7 && cells[0].ch === '看' && cells[6].end === 4000, '逐字拆分按词内均分时间');
-check(fsLongestChar({ start: 0, end: 4000, text: '把夜晚折成一封信', words: [
-  { start: 0, end: 500, text: '把' }, { start: 500, end: 1500, text: '夜' },
-  { start: 1500, end: 2000, text: '晚' }, { start: 2000, end: 4000, text: '折成一封信' },
-] }) === '夜', '巨字水印取唱得最久的字');
-check(normalizeFsWatermark(undefined) === 18 && normalizeFsWatermark(999) === 60 && normalizeFsWatermark(-5) === 0, '水印浓度默认18钳0-60');
 check(normalizeFsDecorDensity('sparse') === 'sparse' && normalizeFsDecorDensity('nope') === 'normal', '装饰密度归一化');
 check(fsDecorDensityScale('sparse') === 0.6 && fsDecorDensityScale('dense') === 1.5, '装饰密度倍率');
 const longLine = { start: 0, end: 8000, text: '这是一句很长很长的歌词用来测试长句排布不会溢出', words: [{ start: 0, end: 8000, text: '这是一句很长很长的歌词用来测试长句排布不会溢出' }] };
@@ -957,76 +1087,11 @@ check(fallSrc.includes("'#ff9ec4'") && fallSrc.includes('customAccent'), '落花
 check(trioSrc.includes("'#7d83e8'") && trioSrc.includes('spectrum'), '七色自选高亮跟随');
 check(trioSrc.includes("'#b39dff'") && trioSrc.includes('mixA'), '影随自选高亮跟随');
 
-// 2026-12-16 captain 视频报星团字重叠乱互相压。
-// 模拟口径与实际绘制对齐（旧模拟已过时：没算长句
-// fitScale/radScale、当前字还按 1.35 放大、字盒没算
-// 朝向压扁、pad/maxDisp/迭代还是旧值）：1920×1080
-// 每句 15 字，字号吃 fitScale、轨道吃 radScale、
-// 抖动按句种子、上下句纵向错开、当前字形变恒 0
-// 只高亮。分层淡化保证三句从不同时全亮（上一句
-// 切换后 300ms 退净、下一句开唱前 150ms 才露头），
-// 真实同屏最多两句，故分上+当前、当前+下两组验。
 {
-  const W = 1920; const H = 1080; const f = H * 1.15; const ref = H;
-  const hash = (i) => { const s = Math.sin(i * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
-  const sl = perspectiveStarClusterLayout(15);
-  let worstAll = 0;
-  for (const slots of [[0, 1], [1, 2]]) {
-    for (let ti = 0; ti < 60; ti++) {
-      const t = ti * 0.37;
-      const boxes = [];
-      for (const slot of slots) {
-        const zPush = [280, 0, 380][slot];
-        const si = slot + 10;
-        const yShift = slot === 0 ? -ref * 0.05 : slot === 2 ? ref * 0.05 : 0;
-        for (let gi = 0; gi < 15; gi++) {
-          const pt = perspectiveOrbitPoint(perspectiveOrbitU(gi, 15), t, W, H, 0, sl.radScale,
-            (hash(gi * 5 + si * 37) - 0.5) * H * 0.02);
-          const z = pt.z + zPush;
-          const sc = f / Math.max(60, f + z);
-          const size = ref * 0.085 * sc * perspectiveFitScale(15) * sl.fitScale;
-          const ry = -pt.ang + Math.PI / 2;
-          const rx = 0.28 * Math.sin(pt.ang);
-          boxes.push({
-            x: W / 2 + pt.x * sc, y: H / 2 + (pt.y + yShift) * sc, z,
-            halfW: size * perspectiveSquishX(1, ry) * 0.54,
-            halfH: size * Math.max(0.35, Math.abs(Math.cos(rx))) * 0.58,
-            weight: slot === 1 ? 0.1 : 2.2,
-          });
-        }
-      }
-      const worst = resolvePerspectiveOverlaps(boxes, {
-        pad: Math.max(4, ref * 0.012, ref * 0.085 * sl.fitScale * sl.padFactor),
-        maxDisp: ref * sl.maxDispFactor,
-        iterations: 60, zThreshold: Number.POSITIVE_INFINITY,
-      });
-      worstAll = Math.max(worstAll, worst);
-    }
-  }
-  check(worstAll < 0.02, `星团两句15字整圈分离后无重叠 worst=${worstAll.toFixed(4)}`);
-  check(perspTsx.includes('Math.sin(ang) * H * 0.10')
-    && !perspTsx.includes('H * 0.27')
-    && perspTsx.includes('hash(gi * 5 + si * 37)')
-    && perspTsx.includes('(hash(gi * 5 + si * 37) - 0.5) * H * 0.02')
-    && !perspTsx.includes('(hash(gi * 5 + si * 37) - 0.5) * H * 0.08')
-    && !perspTsx.includes('(hash(gi * 5 + si * 37) - 0.5) * H * 0.22')
-    && perspTsx.includes('zThreshold: Number.POSITIVE_INFINITY'),
-    '星团还原原扁轨道+抖动按句种子再收小0.02H字贴轨道+分离不看深度差');
-  check(perspTsx.includes('const blend = perspectiveSlotBlend(slot, p.tMs, anchor);')
-    && perspTsx.includes('starMax?.padFactor')
-    && perspTsx.includes('maxDisp: ref * (starMax?.maxDispFactor ?? 0.22)'),
-    '星团分层平滑过渡+长句字距保底分离');
-  const sl12 = perspectiveStarClusterLayout(12);
-  const sl24 = perspectiveStarClusterLayout(24);
-  const sl40 = perspectiveStarClusterLayout(40);
-  check(sl12.radScale === 1 && sl12.fitScale === 1 && sl12.padFactor === 0
-    && sl24.radScale > 1.1 && sl24.fitScale < 0.75 && sl24.padFactor === 0.30
-    && sl40.radScale === 1.18 && sl40.fitScale === 0.55,
-    '星团长句缩字放大轨道字距保底12字内原版');
   // 2026-12-16 captain 批修暮光三句叠/潮汐飘散原样式不变
   check(perspTsx.includes('zThreshold: MODE === 0 ? 240 : Number.POSITIVE_INFINITY')
-    && perspTsx.includes('(MODE === 2 || MODE === 3 || Math.abs(c.z - it.z) <= 240)'),
-    '暮光潮汐分离压暗不看深度差三句不叠');
+    && perspTsx.includes('(MODE === 3 || Math.abs(c.z - it.z) <= 240)'),
+    '潮汐分离压暗不看深度差三句不叠（暮光已删）');
   check(perspTsx.includes('hash(gi * 17 + si * 41)')
     && perspTsx.includes('Math.sin(t * 0.35 + gi * 0.8) * W * 0.025')
     && perspTsx.includes('Math.cos(t * 0.28 + gi) * H * 0.02')
@@ -1034,9 +1099,6 @@ check(trioSrc.includes("'#b39dff'") && trioSrc.includes('mixA'), '影随自选�
     && perspTsx.includes('(hash(gi * 11 + si * 70) - 0.5) * W * 1.30')
     && perspTsx.includes('(hash(gi * 13 + si * 20) - 0.5) * H * 0.86'),
     '潮汐z按句种子漂移减半散布原样不飘散');
-  check(perspTsx.includes('const ang = u * Math.PI * 3.2 + t * 0.35')
-    && perspTsx.includes('const rad = W * (0.16 + u * 0.20)'),
-    '暮光螺旋原样式不变');
   // 2026-12-16 captain 报暮光字上升卡卡不协调：分离
   // 位移时域平滑+速度封顶、强调平滑、字号不取整。
   const snap = perspectiveSmoothDisp(null, { dx: 90, dy: 0 }, 1 / 60);
@@ -1058,10 +1120,10 @@ check(trioSrc.includes("'#b39dff'") && trioSrc.includes('mixA'), '影随自选�
     check(maxVelJump <= 1400 / 60 + 1e-6 && Math.abs(st.dx + 80) < 2,
       '分离弹簧加速度封顶目标翻转不窜且收敛');
   }
-  check(perspectiveCharAlpha(2, true, false, 1, 1, 0) < perspectiveCharAlpha(2, true, false, 1, 1, 0.5)
-    && perspectiveCharAlpha(2, true, false, 1, 1, 1) === 1
-    && Math.abs(perspectiveCharAlpha(2, false, true, 1, 1, 0) - 0.82) < 1e-9,
-    '暮光当前字透明度随强调平滑不瞬跳');
+  check(perspectiveCharAlpha(3, true, false, 1, 1, 0) < perspectiveCharAlpha(3, true, false, 1, 1, 0.5)
+    && perspectiveCharAlpha(3, true, false, 1, 1, 1) === 1
+    && Math.abs(perspectiveCharAlpha(3, false, true, 1, 1, 0) - 0.506) < 1e-9,
+    '透视当前字透明度随强调平滑不瞬跳（暮光已删）');
   check(perspTsx.includes('const emph = slot === 1')
     && perspTsx.includes('perspectiveSmoothDisp(')
     && perspTsx.includes('size.toFixed(1)'),
@@ -1085,14 +1147,72 @@ check(trioSrc.includes("'#b39dff'") && trioSrc.includes('mixA'), '影随自选�
 
 {
   // 附属行移动按钮（captain 2026-12-23）：顶栏「移动译文」
-  // 点开拖动模式，拖附属行、双击复位、再点退出，按版式存偏移。
+  // 点开拖动模式，拖附属行、顶栏按钮复位（2026-12-28 定
+  // 不要双击）、完成退出，按版式存偏移。
   check(fsTsx.includes("id: 'subMove'") && fsTsx.includes('onClick={toggleSubMoveMode}')
     && fsTsx.includes('const [subMoveMode, setSubMoveMode] = useState(false);')
     && fsTsx.includes("const movable = draggable && subMoveMode;")
     && fsTsx.includes('onPointerDown={movable ? startSubDrag : undefined}')
-    && fsTsx.includes('fullscreen_sub_offset_') && fsTsx.includes('saveSubOffset(layout, { x: 0, y: 0 })'),
-    '移动译文在工具栏开拖动模式双击复位按版式记忆');
+    && fsTsx.includes('fullscreen_sub_offset_') && fsTsx.includes('resetSubOffset(layout)'),
+    '移动译文在工具栏开拖动模式按版式记忆');
   check(fsTsx.includes('sub={subFor(line, isActive)}'), '滚动列只当前行可拖附属行');
+  // captain 2026-12-28 实报有些版式移动译文不起作用：
+  // 竖琴译文独立列没接拖动、樱雨译文被底栏盖、行式版式
+  // 后行盖译文框，三处都修。
+  const css = readFileSync('src/index.css', 'utf8');
+  check(fsTsx.includes('fs-vcol-sub-move')
+    && fsTsx.includes('subOffsets.vertical'), '竖琴译文列接移动拖动');
+  check(fsTsx.includes('fs-sub-above-chrome') && css.includes('.fs-scatter-sub.fs-sub-above-chrome { z-index: 80; }'),
+    '樱雨译文拖动模式提到控件层之上');
+  check(css.includes('.fs-film-row:has(.fs-sub-move)') && css.includes('.fs-tilt-line:has(.fs-sub-move)')
+    && css.includes('.fs-line-wrap:has(.fs-sub-move)'), '行式版式含译文框的行提层不被后行盖');
+  // captain 2026-12-28 定歌词到处飘的版式译文固定，后同日
+  // 收窄：只漫天星词随机位置译文固定底部 fs-scatter-sub
+  // （樱雨原已固定），共 2 处。浮生若梦、电影片尾同日定
+  // 不要改：译文恢复附在气泡/当前行原样。
+  check((fsTsx.match(/className=\{`fs-scatter-sub/g) || []).length === 2
+    && !fsTsx.includes('sub={subFor(cur)}')
+    && fsTsx.includes('{isCurrent && subFor(line)}')
+    && fsTsx.includes('sub={isActive ? subFor(line) : undefined}'),
+    '只漫天译文固定底部、浮生电影译文附行原样');
+  // captain 2026-12-28 实报译文在播放栏位置拖不动、复位
+  // 有问题：底栏 z70 同层叠上下文盖歌词层，拖动模式整层
+  // 提 z71 只放行译文框、底栏降层。复位改顶栏按钮（同日
+  // 批准预览）：拖动模式顶栏只留复位译文+完成、其他按钮
+  // 隐藏免挤，双击/手动认轻点全删。
+  check(fsTsx.includes("subMoveMode ? ' fs-sub-moving' : ''")
+    && css.includes('.fullscreen.fs-sub-moving .fs-layout-enter { z-index: 71; pointer-events: none; }')
+    && css.includes('.fullscreen.fs-sub-moving .fs-bottombar,'),
+    '拖动模式歌词层提控件之上译文在播放栏位置可拖');
+  check(fsTsx.includes('className="fs-sub-reset-btn"') && fsTsx.includes('复位译文')
+    && fsTsx.includes('onClick={() => resetSubOffset(layout)}')
+    && fsTsx.includes('className="fs-sub-done-btn"')
+    && css.includes('.fs-sub-reset-btn') && css.includes('.fs-sub-done-btn'),
+    '顶栏复位译文加完成按钮随主题色');
+  check(!fsTsx.includes('subTapRef') && !fsTsx.includes('双击复位）')
+    && fsTsx.includes("{subMoveMode ? (<>") && fsTsx.includes('顶栏按钮复位'),
+    '双击复位已删拖动模式顶栏只留复位完成');
+}
+
+{
+  // 封面背景开关所有版式（captain 2026-12-27）：每版式一份、
+  // 所有版式默认关（含樱雨漫天），自定义优先，封面高清压暗。
+  const playerTsx = readFileSync('src/lib/player.tsx', 'utf8');
+  const viewsTsx = readFileSync('src/components/Views.tsx', 'utf8');
+  const css = readFileSync('src/index.css', 'utf8');
+  check(playerTsx.includes('fullscreen_cover_bg_layouts') && playerTsx.includes('coverBgLayouts[layout] ?? false')
+    && playerTsx.includes("if (st.scatter_cover_bg === '1') map.sakurarain = true;")
+    && !playerTsx.includes("sakurarain: true });") && !playerTsx.includes("scatter_cover_bg !== '0'"),
+    '封面开关每版式存所有版式默认关旧开关明确开启才迁移');
+  check(fsTsx.includes('const coverBgActive = !(p.fullscreenBgEnabled && !!fsBgUrl) && p.coverBgOn(layout) && !!coverSrc;')
+    && fsTsx.includes('fs-bg-cover-clear') && fsTsx.includes('p.setCoverBg(layout, !p.coverBgOn(layout))'),
+    '封面背景自定义优先全屏菜单可切当前版式');
+  check(css.includes('.fs-bg-cover-clear') && css.includes('object-fit: contain') && css.includes('brightness(.62) saturate(.95)')
+    && css.includes('.fs-bg-cover-fill'), '封面完整不裁切模糊填充压暗保字清');
+  const coverHdTs = readFileSync('src/lib/coverHd.ts', 'utf8');
+  check(coverHdTs.includes("'$11000$2'") && coverHdTs.includes('R800x800') && fsTsx.includes("hdCoverUrl(p.current?.cover ?? '')"),
+    '封面背景取高清源酷狗1000QQ800');
+  check(viewsTsx.includes('p.setCoverBg(p.fullscreenLayout'), '设置页封面开关切当前版式');
 }
 
 if (failures) { console.error(`${failures} 项失败`); process.exit(1); }

@@ -42,7 +42,7 @@ assert.ok(fsx.includes('fullscreen_sub_move_pinned_v1'), '老用户顶栏一次�
 assert.ok(server.includes('"fullscreen_sub_move_pinned_v1"'), '补顶栏标记后端白名单');
 assert.ok(server.includes('strings.HasPrefix(k, "fullscreen_sub_offset_")'), '附属行偏移按版式键后端放行');
 // 移动译文框按文字宽收缩、手柄在框内（captain 实报框满屏宽手柄贴边被裁）
-assert.ok(css.includes('.fs-sub-wrap.fs-sub-move { display: inline-block; max-width: calc(100vw - 48px); padding: 2px 34px 2px 12px;'), '移动框收缩贴字');
+assert.ok(css.includes('.fs-sub-wrap.fs-sub-move { display: inline-block; position: relative; z-index: 6; max-width: calc(100vw - 48px); padding: 2px 34px 2px 12px;'), '移动框收缩贴字');
 assert.ok(css.includes('.fs-sub-drag { position: absolute; right: 6px;'), '手柄在框内右侧');
 assert.ok(!css.includes('right: -30px'), '手柄不再挂框外');
 assert.ok(css.includes('pointer-events: auto; }'), '新版式附属行容器里也能拖');

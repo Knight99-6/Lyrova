@@ -1,14 +1,14 @@
 // 落花化蝶：百分百复刻预览原画 layout-380（Gemini 原画适配版）。
 // 花瓣聚拢凝字 -> 唱完散成小蝶飞离 / 落水起涟漪；字位置大小
-// 随机一大一小、字间距保底推开不挨近、无阴影；巨字水印取唱得
-// 最久的字 screen 混合。全部参数/缓动/颜色/字号/位置按原画
+// 随机一大一小、字间距保底推开不挨近、无阴影（巨字水印
+// 2026-12-27 captain 定删）。全部参数/缓动/颜色/字号/位置按原画
 // JS/CSS 原样移植（hex 已去掉误加的类名前缀），只把原画写死的
 // 四句 4 秒轮换换成真实逐字时间：上句散蝶、本句聚字唱字、
 // 下句花瓣预聚，三句交叠方式与原画一致。背景透明。
 import { useEffect, useMemo, useRef } from 'react';
 import type { ReactNode } from 'react';
 import type { LyricLine } from '../../lib/lyrics';
-import { fsCharCells, fsEstimateTextWidthEm, fsLongestChar, fsSeededRandom, fsSubContainerStyle } from '../../lib/fullscreenLayout';
+import { fsCharCells, fsEstimateTextWidthEm, fsSeededRandom, fsSubContainerStyle } from '../../lib/fullscreenLayout';
 import type { FsSubFit } from '../../lib/fullscreenLayout';
 
 // ---- 原画 Ease 原样 ----
@@ -40,7 +40,6 @@ interface Verse {
   startMs: number;
   period: number; // 原画每句 4.0s 的对应量：句长秒
   scatterBase: number; // 原画 scatterStart 基数 3.75 = 周期 - 0.25
-  longest: string;
   chars: CharLayout[];
 }
 
@@ -122,7 +121,6 @@ function buildVerse(line: LyricLine, idx: number): Verse {
     startMs: line.start,
     period,
     scatterBase,
-    longest: fsLongestChar(line),
     chars,
   };
 }
@@ -246,7 +244,6 @@ export default function FallFlower(props: {
   lineIndex: number;
   tMs: number;
   palette: { accent: string; body: string; theme: string };
-  watermarkOpacity: number;
   sub?: ReactNode;
   subFit?: FsSubFit;
   onSeek?: () => void;
@@ -263,11 +260,10 @@ export default function FallFlower(props: {
 
   const rootRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const wmRefs = useRef(new Map<string, HTMLDivElement>());
   const charRefs = useRef(new Map<string, HTMLDivElement>());
   const sizeRef = useRef({ W: 0, H: 0 });
-  const stateRef = useRef({ verses, tMs: props.tMs, watermarkOpacity: props.watermarkOpacity, accent: props.palette.accent });
-  stateRef.current = { verses, tMs: props.tMs, watermarkOpacity: props.watermarkOpacity, accent: props.palette.accent };
+  const stateRef = useRef({ verses, tMs: props.tMs, accent: props.palette.accent });
+  stateRef.current = { verses, tMs: props.tMs, accent: props.palette.accent };
 
   useEffect(() => {
     const root = rootRef.current;
@@ -293,9 +289,9 @@ export default function FallFlower(props: {
       const { W, H } = sizeRef.current;
       if (!W || !H) return;
       const minDim = Math.min(W, H);
-      const { verses: vs, tMs, watermarkOpacity, accent } = stateRef.current;
+      const { verses: vs, tMs, accent } = stateRef.current;
       // 自选高亮跟随（captain 2026-12-16 修）：非定版樱粉
-      // #ff9ec4 时唱到字/未唱字/水印跟自选色，默认原样。
+      // #ff9ec4 时唱到字/未唱字跟自选色，默认原样。
       const customAccent = accent.toLowerCase() === '#ff9ec4' ? null : accent;
       const elapsed = tMs / 1000; // 歌词进度只跟 tMs（原画 elapsed）
       ctx.clearRect(0, 0, W, H);
@@ -314,25 +310,7 @@ export default function FallFlower(props: {
 
       for (const verse of vs) {
         const rel = (tMs - verse.startMs) / 1000;
-        // 1. 巨字水印（随花冠呼吸温柔开合，screen 混合模式）。
-        // 原画 fade: smoothstep(-0.6,0.9,rel)*(1-smoothstep(3.5,5.1,rel))，
-        // 3.5/5.1 即周期 4.0 的 -0.5/+1.1；breathe 分母 4.2 即周期+0.2。
-        const wmEl = wmRefs.current.get(verse.key);
-        if (wmEl) {
-          const fade = Ease.smoothstep(-0.6, 0.9, rel)
-            * (1 - Ease.smoothstep(verse.period - 0.5, verse.period + 1.1, rel));
-          if (fade <= 0.005 || !verse.longest) {
-            wmEl.style.display = 'none';
-          } else {
-            wmEl.style.display = 'block';
-            wmEl.style.fontSize = `${(minDim * 0.64).toFixed(0)}px`;
-            wmEl.style.opacity = (fade * (watermarkOpacity / 100)).toFixed(3);
-            const breathe = 0.92 + Math.sin(Ease.clamp(rel / (verse.period + 0.2)) * Math.PI) * 0.12;
-            wmEl.style.transform = `translate3d(-50%, -50%, 0) scale(${breathe.toFixed(3)})`;
-          }
-        }
-
-        // 2. 花瓣聚成字 -> 唱完散成 3D 蝶影 / 落水起涟漪（原画原样）。
+        // 1. 花瓣聚成字 -> 唱完散成 3D 蝶影 / 落水起涟漪（原画原样）。
         verse.chars.forEach((c, cIdx) => {
           const el = charRefs.current.get(`${verse.key}:${cIdx}`);
           const gatherProg = Ease.outCubic(Ease.smoothstep(c.tOn - 0.75, c.tOn + 0.05, rel));
@@ -434,24 +412,6 @@ export default function FallFlower(props: {
         style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', zIndex: 1, pointerEvents: 'none' }}
       />
       <div style={{ position: 'absolute', inset: 0, zIndex: 2, pointerEvents: 'none', overflow: 'hidden' }}>
-        {verses.map((verse) => (
-          <div
-            key={`wm-${verse.key}`}
-            ref={(el) => {
-              if (el) wmRefs.current.set(verse.key, el);
-              else wmRefs.current.delete(verse.key);
-            }}
-            aria-hidden="true"
-            style={{
-              position: 'absolute', top: '44%', left: '50%',
-              fontWeight: 700, lineHeight: 1, color: palette.accent.toLowerCase() === '#ff9ec4' ? '#f2ccd7' : palette.accent,
-              mixBlendMode: 'screen', textShadow: 'none',
-              willChange: 'transform, opacity', pointerEvents: 'none', display: 'none',
-            }}
-          >
-            {verse.longest}
-          </div>
-        ))}
         {verses.map((verse) => verse.chars.map((c, cIdx) => (
           <div
             key={`${verse.key}:${cIdx}`}

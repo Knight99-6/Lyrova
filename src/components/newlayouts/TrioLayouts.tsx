@@ -4,10 +4,9 @@ import type { LyricLine } from '../../lib/lyrics';
 import { fsCanvasTextMeasurer, fsCharCells, fsFitScale, fsSubContainerStyle } from '../../lib/fullscreenLayout';
 import type { FsCharCell, FsSubFit } from '../../lib/fullscreenLayout';
 
-// 窗棂流光 610 / 七色归一 611 / 影随声至 608
-// （captain 2026-12-16 定留，预览原画移植）：
-// - 窗棂流光：659 雨后玻璃（冷灰蓝、水珠雨痕、顶部柔光）
-//   + 661A 粉白楷体字，无阴影无拖影（610 光带版已弃）。
+// 七色归一 611 / 影随声至 608
+// （captain 2026-12-16 定留，预览原画移植；窗棂流光
+// 2026-12-28 captain 定删）：
 // - 七色归一：无实体棱镜（611 去碍眼），未唱七色光谱影
 //   散开慢呼吸，唱到合拢成白字浮起，唱过留 16% 色边，
 //   底部一条细光谱线压淡。
@@ -25,7 +24,6 @@ interface TrioProps {
   lineIndex: number;
   tMs: number;
   palette: { accent: string; body: string; theme: string };
-  watermarkOpacity: number;
   sub?: ReactNode;
   subFit?: FsSubFit;
   onSeek?: () => void;
@@ -34,7 +32,6 @@ interface TrioProps {
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 const smooth = (t: number) => { const x = clamp01(t); return x * x * (3 - 2 * x); };
-const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 
 // 字宽单位：CJK 全宽 1，拉丁按字符数折算，长句缩字不溢出。
 function cellUnits(cells: FsCharCell[]): number[] {
@@ -169,194 +166,6 @@ function SideLine({ line, color, env }: { line?: LyricLine; color: string; env: 
       color, opacity: 0.46, fontWeight: 600, lineHeight: 1.4,
       maxWidth: '96%', overflow: 'hidden',
     }}>{line.text}</div>
-  );
-}
-
-/* ---------------- 窗棂流光 659+661A 雨后玻璃 ---------------- */
-
-// captain 2026-12-16 定：610 粉青金光带背景丑，换 659 雨后
-// 玻璃（冷灰蓝、水珠雨痕、顶部柔光、铺满无黑边），字色
-// 661A 粉白（楷体 600、无阴影无拖影）。移植预览参数：
-// 底渐变 rgba(64,80,96)→(44,58,72) 28%→(29,40,52) 68%→
-// (20,29,39)；微雾颗粒 W*H/1400、静置水珠 W*H/7200（幂律
-// 大小、顶部高光）；12 道雨痕 5.5–12px/s 缓滑留迹 90 点；
-// 顶部柔光 rgba(182,204,224,.14) 罩上 36%。字渐变未唱
-// rgba(202,196,206,.55)→(174,165,181,.5)，唱到
-// rgba(255,250,252,1)→(252,224,232,.97)→(236,192,206,.92)，
-// 按逐字进度平滑过渡。自选高亮走同构白→该色→深渐变，
-// 自选正文色未唱/上下句跟随；自定义背景时不铺底渐变，
-// 只留水珠雨痕叠在自定义背景上；画布透明度跟背景滑杆
-// （--fs-bg-opacity），透桌面不被玻璃挡住。
-const RAIN_HASH = (x: number, y: number) => {
-  const h = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
-  return h - Math.floor(h);
-};
-
-function RainGlassCanvas({ customBg }: { customBg?: boolean }) {
-  const ref = useRef<HTMLCanvasElement | null>(null);
-  useEffect(() => {
-    const cv = ref.current;
-    if (!cv) return;
-    const ctx = cv.getContext('2d');
-    if (!ctx) return;
-    const base = document.createElement('canvas');
-    const bg = base.getContext('2d');
-    if (!bg) return;
-    let W = 0; let H = 0; let raf = 0; let last = performance.now();
-    const runners = Array.from({ length: 12 }, (_, i) => ({
-      x: 0, y: RAIN_HASH(i, 7.7), sp: 5.5 + RAIN_HASH(i, 11.3) * 6.5,
-      r: 2.2 + RAIN_HASH(i, 17.9) * 1.8, seed: RAIN_HASH(i, 23.5) * 100,
-      trail: [] as { x: number; y: number }[],
-    }));
-    const build = () => {
-      const rect = cv.getBoundingClientRect();
-      W = Math.max(1, Math.round(rect.width));
-      H = Math.max(1, Math.round(rect.height));
-      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-      cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      base.width = W; base.height = H;
-      bg.clearRect(0, 0, W, H);
-      // 不铺不透明底渐变（captain 2026-12-23 实报装饰被挡）：
-      // 同款冷灰蓝渐变已在 FullscreenPlayer 背景层（装饰层
-      // 之下），画布在歌词层 z2 再铺一遍不透明底会整面盖住
-      // z1 装饰。画布只留微雾/水珠/雨痕透明叠加，装饰透出；
-      // 自定义背景同理只叠玻璃质感。
-      for (let i = 0; i < (W * H) / 1400; i++) {
-        bg.fillStyle = `rgba(196,214,230,${(0.04 + RAIN_HASH(i, 13.7) * 0.07).toFixed(3)})`;
-        bg.beginPath();
-        bg.arc(RAIN_HASH(i, 1.3) * W, RAIN_HASH(i, 4.7) * H, 0.6 + RAIN_HASH(i, 9.1) * 1.1, 0, 7);
-        bg.fill();
-      }
-      for (let i = 0; i < (W * H) / 7200; i++) {
-        const x = RAIN_HASH(i, 21.5) * W; const y = RAIN_HASH(i, 37.9) * H;
-        const sp = Math.pow(RAIN_HASH(i, 53.1), 2.4);
-        const rx = 1.4 + sp * 4.2; const ry = rx * (1.02 + sp * 0.28);
-        bg.save(); bg.translate(x, y);
-        const gr = bg.createRadialGradient(0, -ry * 0.2, rx * 0.1, 0, 0, ry * 1.1);
-        gr.addColorStop(0, 'rgba(36,49,62,.24)');
-        gr.addColorStop(0.72, 'rgba(24,34,45,.34)');
-        gr.addColorStop(1, 'rgba(18,26,36,0)');
-        bg.fillStyle = gr;
-        bg.beginPath(); bg.ellipse(0, 0, rx, ry, 0, 0, 7); bg.fill();
-        bg.fillStyle = `rgba(218,234,248,${(0.22 + sp * 0.18).toFixed(3)})`;
-        bg.beginPath(); bg.ellipse(0, -ry * 0.44, rx * 0.48, ry * 0.24, 0, 0, 7); bg.fill();
-        bg.restore();
-      }
-      runners.forEach((r, i) => { if (!r.x) { r.x = ((i + 0.5) / 12) * W; r.y *= H; } });
-    };
-    const draw = (dt: number) => {
-      ctx.clearRect(0, 0, W, H);
-      ctx.drawImage(base, 0, 0, W, H);
-      runners.forEach((r) => {
-        r.y += r.sp * dt;
-        r.x += Math.sin(r.y * 0.014 + r.seed) * 3 * dt;
-        if (r.y > H + 20) { r.y = -10; r.trail = []; }
-        r.trail.push({ x: r.x, y: r.y });
-        if (r.trail.length > 90) r.trail.shift();
-        ctx.strokeStyle = 'rgba(18,27,37,.14)';
-        ctx.lineWidth = r.r; ctx.lineCap = 'round';
-        ctx.beginPath();
-        r.trail.forEach((pt, i) => (i ? ctx.lineTo(pt.x, pt.y) : ctx.moveTo(pt.x, pt.y)));
-        ctx.stroke();
-        ctx.fillStyle = 'rgba(224,238,250,.36)';
-        ctx.beginPath(); ctx.ellipse(r.x, r.y - r.r * 0.6, r.r * 0.46, r.r * 0.3, 0, 0, 7); ctx.fill();
-      });
-      const tl = ctx.createLinearGradient(0, 0, 0, H * 0.36);
-      tl.addColorStop(0, 'rgba(182,204,224,.14)');
-      tl.addColorStop(1, 'rgba(182,204,224,0)');
-      ctx.fillStyle = tl; ctx.fillRect(0, 0, W, H * 0.36);
-    };
-    build();
-    const ro = new ResizeObserver(() => { build(); draw(0); });
-    ro.observe(cv);
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      draw(0);
-    } else {
-      const frame = (now: number) => {
-        const dt = Math.min((now - last) / 1000, 0.05);
-        last = now;
-        draw(dt);
-        raf = requestAnimationFrame(frame);
-      };
-      raf = requestAnimationFrame(frame);
-    }
-    return () => { ro.disconnect(); cancelAnimationFrame(raf); };
-  }, [customBg]);
-  return (
-    <canvas
-      ref={ref} aria-hidden="true"
-      style={{
-        // 铺满整窗（captain 截图上下横条）：顶栏/底栏在 flex
-        // 流内占高，Shell 只剩中间段，画布 absolute inset:0
-        // 只铺 Shell，渐变在顶底栏交界处断层成横条。改 fixed
-        // 铺满整窗，歌词仍在 Shell 安全区、控件 z70 悬浮其上。
-        position: 'fixed', inset: 0, width: '100%', height: '100%',
-        pointerEvents: 'none', opacity: 'var(--fs-bg-opacity, 1)',
-      }}
-    />
-  );
-}
-
-// 661A 粉白字渐变（captain 改定，不用 661C 冰蓝白）：
-// 默认原画三停；自选高亮同构跟着变。
-function rainGlassGradient(accent: string, body: string, p: number): string {
-  const t = smooth(p);
-  if (accent.toLowerCase() === '#fce0e8') {
-    const mix = (a: number[], b: number[]) => a.map((v, i) => Math.round(lerp(v, b[i], t)));
-    const top = mix([202, 196, 206], [255, 250, 252]);
-    const mid = mix([188, 182, 194], [252, 224, 232]);
-    const bot = mix([174, 165, 181], [236, 192, 206]);
-    const aTop = lerp(0.55, 1, t).toFixed(3);
-    const aMid = lerp(0.525, 0.97, t).toFixed(3);
-    const aBot = lerp(0.5, 0.92, t).toFixed(3);
-    return `linear-gradient(180deg, rgba(${top.join(',')},${aTop}) 0%, rgba(${mid.join(',')},${aMid}) 55%, rgba(${bot.join(',')},${aBot}) 100%)`;
-  }
-  const off = body.toLowerCase() === '#ffffff' ? 'rgba(202,196,206,.55)' : body;
-  const pct = Math.round(t * 100);
-  const stop = (on: string) => `color-mix(in srgb, ${on} ${pct}%, ${off})`;
-  return `linear-gradient(180deg, ${stop(`color-mix(in srgb, ${accent} 18%, #ffffff)`)} 0%, ${stop(accent)} 55%, ${stop(`color-mix(in srgb, ${accent} 72%, #000000)`)} 100%)`;
-}
-
-export function NeonBlinds(props: TrioProps & { customBg?: boolean }) {
-  const { ref: shellRef, env } = useFsEnv();
-  const cells = useMemo(() => (props.line ? fsCharCells(props.line) : []), [props.line]);
-  const fitted = fittedFont(cells, 62, 0.24, env);
-  // 楷体 600（默认等线时套，自选字体不覆盖）。
-  const kaiti = /DengXian/i.test(env.fontFamily);
-  const fontFamily = kaiti ? '"KaiTi","STKaiti","Kaiti SC","Songti SC",serif' : undefined;
-  const sideColor = props.palette.body.toLowerCase() === '#ffffff'
-    ? 'rgba(202,196,206,1)' : props.palette.body;
-  return (
-    <Shell {...props} shellRef={shellRef}>
-      <RainGlassCanvas customBg={props.customBg} />
-      <div style={{ position: 'relative', zIndex: 4, fontFamily, width: '100%', display: 'flex', justifyContent: 'center' }}>
-        <SideLine line={props.prevLine} color={sideColor} env={env} />
-      </div>
-      <div key={props.lineIndex} className="fs-trio-line-in" style={{
-        position: 'relative', zIndex: 4, display: 'flex', whiteSpace: 'nowrap',
-        margin: 'clamp(24px,5.2vh,46px) 0', maxWidth: '98%', fontFamily,
-      }}>
-        {cells.map((cell, i) => {
-          const p = cellProgress(cell, props.tMs);
-          const singing = p > 0 && p < 1 ? Math.sin(smooth(p) * Math.PI) : 0;
-          return (
-            <span key={i} style={{
-              display: 'inline-block', fontWeight: 600, lineHeight: 1.25,
-              fontSize: fitted.css, padding: '0 .12em',
-              letterSpacing: 'var(--fs-letter-spacing, 0em)',
-              backgroundImage: rainGlassGradient(props.palette.accent, props.palette.body, p),
-              WebkitBackgroundClip: 'text', backgroundClip: 'text',
-              color: 'transparent', textShadow: 'none',
-              transform: `scale(${(1 + singing * 0.04).toFixed(3)})`,
-            }}>{cell.ch}</span>
-          );
-        })}
-      </div>
-      <div style={{ position: 'relative', zIndex: 4, fontFamily, width: '100%', display: 'flex', justifyContent: 'center' }}>
-        <SideLine line={props.nextLine} color={props.nextColor ?? sideColor} env={env} />
-      </div>
-    </Shell>
   );
 }
 

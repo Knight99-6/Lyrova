@@ -119,6 +119,30 @@ check(isLyricCreditLine('作词：某人') && isLyricCreditLine('未经著作权
   && !isLyricCreditLine('看过怎样的风景') && !isLyricCreditLine('制作梦想的旅途'),
   '名单判定只认行首工种/版权声明，不误伤歌词');
 
+// 秋原依《错季》第一句不见了（captain 实报）：推广行、推广
+// 名单与第一句同为 34.65 秒。名单行不许把同起点正文当
+// 翻译吞掉，制作公司/推广/星曜计划行本身也要过滤。
+const cuojiPlain = parseLyric([
+  '[00:21.25]制作公司：Hikoon Music',
+  '[00:34.65]『酷狗音乐人 • 星曜计划』',
+  '[00:34.65]推广：璀璨星河',
+  '[00:34.65]话题结束在最炎热的天气',
+  '[00:42.22]分手两个字就像一句咒语',
+].join('\n'));
+check(cuojiPlain.lines.length === 2 && cuojiPlain.lines[0].text === '话题结束在最炎热的天气',
+  `同起点推广行不吞第一句（普通LRC）: ${JSON.stringify(cuojiPlain.lines.map((l) => l.text))}`);
+const cuojiVerbatim = parseLyric([
+  '[00:34.65]『[00:34.65]酷[00:34.65]狗[00:34.65]音[00:34.65]乐[00:34.65]人 [00:34.65]• [00:34.65]星[00:34.65]曜[00:34.65]计[00:34.65]划』[00:34.65]',
+  '[00:34.65]推[00:34.65]广[00:34.65]：[00:34.65]璀[00:34.65]璨[00:34.65]星[00:34.65]河[00:34.65]',
+  '[00:34.65]话[00:35.00]题[00:35.50]结[00:36.00]束[00:42.22]',
+  '[00:42.22]分[00:43.00]手[00:47.66]',
+].join('\n'));
+check(cuojiVerbatim.lines.length === 2 && cuojiVerbatim.lines[0].text === '话题结束',
+  `同起点推广行不吞第一句（逐字）: ${JSON.stringify(cuojiVerbatim.lines.map((l) => l.text))}`);
+check(isLyricCreditLine('制作公司：Hikoon Music') && isLyricCreditLine('推广：璀璨星河')
+  && isLyricCreditLine('『酷狗音乐人 • 星曜计划』') && !isLyricCreditLine('话题结束在最炎热的天气'),
+  '制作公司/推广/星曜计划算名单，第一句不误伤');
+
 // 对唱标记残行（captain 截图竖排次行只剩「合：」）：
 // 独立残行过滤，行首标记剥掉保留正文。
 const duet = parseLyric([

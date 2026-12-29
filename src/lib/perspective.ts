@@ -83,16 +83,29 @@
 // 4. 字号基准改 refDim=min(W,H)：旧 H*0.085 在竖屏
 //    720×1280 竖屏里字号是横屏的 1.78 倍，词宽占屏
 //    过大。横屏/常规全屏 refDim=H，观感不变。
+// 13. 2026-12-26 captain 批准潮汐 v5 预览：逐字唱完
+//    即碎成星尘（最后 90ms 亮成星核、字形采样约 115
+//    颗径向爆开、潮汐带走 0.85–1.45s 消散），没唱到
+//    的字留原地；字密改散布间距保底（softLimit 先行
+//    再分离，免边缘字被软限位压堆）+ 长句缓缩提前到
+//    12 字。只动 mode 3，漂移/横摇/配色/背景星尘与
+//    其他三版零改动。粉碎年龄按歌词时间 tMs 算：暂停
+//    冻结、拖进度/切歌自动对齐，无粒子状态残留。
+// 14. 2026-12-26 captain 定删星团环绕，这套搬深空
+//    掠影（space5+高亮A去点批准）：黑太空星空照片
+//    缓慢漂移+星闪、细粉边从远处飞来边组成字、出屏
+//    碎成细粉飘出、粉字交叉淡化过渡协调、银白渐变
+//    高亮无星芒点、自定义背景星空滤色融合交相辉映、
+//    降密字不抖。只动 mode 0，暮光/潮汐零改动。阶段
+//    按歌词时间算：暂停冻结、seek 对齐无残留。
 import type { LyricLine } from './lyrics.js';
 import { fsCharCells } from './fullscreenLayout.js';
 import type { FsLayout } from './fullscreenLayout.js';
 
-export type PerspectiveMode = 0 | 1 | 2 | 3;
+export type PerspectiveMode = 0 | 3; // 暮光旋升 mode 2 已删（captain 2026-12-27 定）
 
 export function perspectiveMode(layout: FsLayout): PerspectiveMode {
   switch (layout) {
-    case 'starcluster': return 1;
-    case 'twilightrise': return 2;
     case 'tidedust': return 3;
     default: return 0; // deepspace
   }
@@ -230,56 +243,164 @@ export function perspectiveSlotBlend(
   };
 }
 
-// 星团环绕轨道 z：整圈在相机前。旧公式 sin(ang)*rad
-// *0.95+120，sin 负半圈 z 低到约 -500（相机后），
-// 掠过淡出把字透明度归零——轨道转到近侧的字被吞掉
-// 不显示（captain 2026-12-16 实报）。现近侧 z=40、
-// 远侧 z=40+rad*1.1，远小近大保留、字全程可见。
-export function perspectiveOrbitZ(sinAng: number, rad: number): number {
-  return 40 + (clamp(sinAng, -1, 1) * 0.5 + 0.5) * rad * 1.1;
+// 潮汐长句缓缩（v5 预览定版）：12 字内原样，超过按
+// sqrt(12/N) 缓缩封底 0.62（19 字 0.79、24 字 0.71，
+// 与预览 40/46、36/46 同量级）。只 mode 3 用，其他
+// 三版字号口径不变。n 取字数与有效宽度较大者，英文
+// 长词句同样收。
+export function tideFitScale(n: number): number {
+  if (!(n > 12)) return 1;
+  return Math.max(0.62, Math.sqrt(12 / n));
 }
 
-// 星团字序位置：整圈等距 gi/N，末字与首字之间留一个
-// 字距间隔。旧版共用 u=gi/(N-1)，首字 u=0、末字 u=1
-// 落在同一轨道点，只靠抖动错开成末字压在首字下方
-// （captain 2026-12-16 实报不能这样）。轨道形状/转速/
-// 颜色/字形全原样，只改字在环上的等距分布。
-export function perspectiveOrbitU(gi: number, n: number): number {
-  return n <= 1 ? 0.5 : gi / n;
+// 潮汐逐字粉碎阶段（v5）：唱完前最后 90ms 亮成星核
+// （短字封顶半个字时长，免整字都在亮），唱完那刻整
+// 字碎开，星尘最长活 1.45s 后 gone 不再画。年龄按
+// 歌词时间算，暂停冻结、seek 自动对齐。
+export type TideShatterPhase =
+  | { state: 'glyph' }
+  | { state: 'core'; k: number }
+  | { state: 'burst'; ageSec: number }
+  | { state: 'gone' };
+export const TIDE_CORE_MS = 90;
+export const TIDE_PARTICLE_MAX_LIFE_SEC = 1.45;
+export function tideShatterPhase(tMs: number, startMs: number, endMs: number): TideShatterPhase {
+  if (tMs >= endMs) {
+    const ageSec = (tMs - endMs) / 1000;
+    return ageSec < TIDE_PARTICLE_MAX_LIFE_SEC ? { state: 'burst', ageSec } : { state: 'gone' };
+  }
+  const coreMs = Math.min(TIDE_CORE_MS, Math.max(0, (endMs - startMs) / 2));
+  if (coreMs > 0 && tMs >= endMs - coreMs) {
+    return { state: 'core', k: clamp((tMs - (endMs - coreMs)) / coreMs) };
+  }
+  return { state: 'glyph' };
 }
 
-// 星团轨道点：原样式扁椭圆（captain 否拉高版，
-// 2026-12-16 还原）y 振幅 0.10H、倾斜 0.05H 不变；
-// 防重叠靠抖动按句种子+重叠分离，不改轨道形状。
-export function perspectiveOrbitPoint(
-  u: number, t: number, W: number, H: number,
-  phase = 0, radScale = 1, jitterY = 0,
-): { x: number; y: number; z: number; ang: number } {
-  const ang = u * Math.PI * 2 + t * 0.22 + phase;
-  const rad = W * 0.34 * radScale;
-  return {
-    ang,
-    x: Math.cos(ang) * rad,
-    y: Math.sin(ang) * H * 0.10 - Math.cos(ang) * H * 0.05 + jitterY,
-    z: perspectiveOrbitZ(Math.sin(ang), rad),
-  };
+// 每字粒子数：定版约 115 颗；快速连唱多字同时碎时
+// 按活跃字数摊薄，总量封顶约 2600 颗不卡，单字保底
+// 24 颗不碎成稀点。
+export const TIDE_PARTICLES_PER_CELL = 115;
+export const TIDE_PARTICLE_BUDGET = 2600;
+export function tideParticleCount(activeCells: number): number {
+  if (!(activeCells > 1)) return TIDE_PARTICLES_PER_CELL;
+  return Math.max(24, Math.min(TIDE_PARTICLES_PER_CELL,
+    Math.floor(TIDE_PARTICLE_BUDGET / activeCells)));
 }
 
-// 星团长句（captain 批方案）：12 字内原版一字不动；
-// 超过后字号按 sqrt(12/N) 缩（封底 0.55）、轨道半径
-// 随句长放大到 1.18 倍、分离字距保底随字号走，
-// 三件一起保证长句字不重叠。轨道形状/转速/颜色不变。
-export function perspectiveStarClusterLayout(n: number): {
-  radScale: number; fitScale: number; padFactor: number; maxDispFactor: number;
+// 粒子确定性参数（同句同字同颗每帧一致，不闪不跳）：
+// 初速 60–600px/s 量级多数慢少数快（r^2.2 拉开速度
+// 差，不像烟花圆环）、9% 亮星点、寿命 0.85–1.45s。
+export function tideParticleParams(si: number, gi: number, k: number): {
+  angle: number; speed: number; life: number; bright: boolean; sz: number; pick: number;
 } {
-  if (!(n > 12)) return { radScale: 1, fitScale: 1, padFactor: 0, maxDispFactor: 0.22 };
-  const k = Math.min(1, (n - 12) / 18);
+  const seed = si * 131 + gi * 17 + k * 7;
+  const r1 = hash(seed + 1); const r2 = hash(seed + 2); const r3 = hash(seed + 3);
+  const r4 = hash(seed + 4); const r5 = hash(seed + 5); const r6 = hash(seed + 6);
   return {
-    radScale: 1 + 0.18 * k,
-    fitScale: Math.max(0.55, Math.sqrt(12 / n)),
-    padFactor: 0.30,
-    maxDispFactor: 0.30,
+    angle: r1 * Math.PI * 2,
+    speed: 60 + 540 * Math.pow(r2, 2.2),
+    life: 0.85 + 0.6 * r3,
+    bright: r4 < 0.09,
+    sz: 0.7 + 0.65 * r5,
+    pick: r6,
   };
+}
+
+// 深空细粉阶段（space5 定版）：字开唱前 900ms 细粉
+// 从远处飞来途中逐步凝字，开唱实体；唱完出屏 900ms
+// 碎成细粉飘出。粉字交叉淡化（见绘制）过渡协调无突变。
+export type DeepPowderPhase =
+  | { state: 'glyph' }
+  | { state: 'waiting' }
+  | { state: 'burst'; ageSec: number; k: number }
+  | { state: 'gather'; k: number }
+  | { state: 'gone' };
+export const DEEP_BURST_MS = 900;
+export const DEEP_GATHER_MS = 900;
+export function deepPowderPhase(tMs: number, cellStartMs: number, cellEndMs: number): DeepPowderPhase {
+  if (tMs >= cellEndMs) {
+    const age = tMs - cellEndMs;
+    return age < DEEP_BURST_MS
+      ? { state: 'burst', ageSec: age / 1000, k: age / DEEP_BURST_MS }
+      : { state: 'gone' };
+  }
+  const k = (tMs - (cellStartMs - DEEP_GATHER_MS)) / DEEP_GATHER_MS;
+  if (k < 0) return { state: 'waiting' };
+  return k < 1 ? { state: 'gather', k } : { state: 'glyph' };
+}
+// 每字细粉数：细粒降密约 140 颗，总量封顶 2600 保底 24。
+export const DEEP_PARTICLES_PER_CELL = 140;
+export function deepParticleCount(activeCells: number): number {
+  if (!(activeCells > 1)) return DEEP_PARTICLES_PER_CELL;
+  return Math.max(24, Math.min(DEEP_PARTICLES_PER_CELL,
+    Math.floor(TIDE_PARTICLE_BUDGET / activeCells)));
+}
+export function deepParticleParams(si: number, gi: number, k: number): {
+  angle: number; speed: number; dist: number; spin: number;
+  sz: number; bright: number; pick: number;
+} {
+  const seed = si * 149 + gi * 19 + k * 11;
+  return {
+    angle: hash(seed + 1) * Math.PI * 2,
+    speed: 30 + 200 * Math.pow(hash(seed + 2), 2),
+    dist: 1.2 + 2.2 * hash(seed + 3),
+    spin: (hash(seed + 4) < 0.5 ? -1 : 1) * (1.2 + 1.6 * hash(seed + 5)),
+    sz: 0.35 + 0.55 * hash(seed + 6),
+    bright: 0.35 + 0.65 * hash(seed + 7),
+    pick: hash(seed + 8),
+  };
+}
+
+// 字形采样点缓存：100px 基准字号离屏画字、取墨迹点
+// 转 em 偏移（相对字中心），绘制时按实际字号缩放，
+// 字号/深度变不重采样。画布按词宽+四周 0.35em 留边，
+// 笔画不触边被裁（v4 预览裁字教训）。无 document
+// （测试环境）退回确定性圆环点，不崩。
+const glyphSampleCache = new Map<string, { x: number; y: number }[]>();
+function tideGlyphSamples(
+  ch: string, widthEm: number, fontFamily: string,
+): { x: number; y: number }[] {
+  const key = `${fontFamily}|${ch}`;
+  const hit = glyphSampleCache.get(key);
+  if (hit) return hit;
+  let pts: { x: number; y: number }[] = [];
+  if (typeof document !== 'undefined') {
+    try {
+      const base = 100; const pad = 35;
+      const w = Math.ceil((Math.max(0.4, widthEm) + 0.7) * base);
+      const h = base + pad * 2;
+      const cv = document.createElement('canvas');
+      cv.width = w; cv.height = h;
+      const g = cv.getContext('2d');
+      if (g) {
+        g.font = `600 ${base}px ${fontFamily}`;
+        g.textAlign = 'center';
+        g.textBaseline = 'middle';
+        g.fillStyle = '#fff';
+        g.fillText(ch, w / 2, h / 2);
+        const data = g.getImageData(0, 0, w, h).data;
+        for (let y = 0; y < h; y += 2) {
+          for (let x = 0; x < w; x += 2) {
+            if (data[(y * w + x) * 4 + 3] > 110) {
+              pts.push({ x: (x - w / 2) / base, y: (y - h / 2) / base });
+            }
+          }
+        }
+      }
+    } catch {
+      pts = [];
+    }
+  }
+  if (!pts.length) {
+    pts = Array.from({ length: 64 }, (_, i) => {
+      const a = hash(i * 3 + ch.length) * Math.PI * 2;
+      const r = 0.12 + hash(i * 5 + 1) * 0.3;
+      return { x: Math.cos(a) * r * Math.max(0.4, widthEm), y: Math.sin(a) * r };
+    });
+  }
+  if (glyphSampleCache.size > 600) glyphSampleCache.clear();
+  glyphSampleCache.set(key, pts);
+  return pts;
 }
 
 // 当前字强调量 0–1：字首/字尾 120ms 平滑进出。旧版
@@ -333,12 +454,10 @@ export function perspectiveInterpolatedTimeMs(
   return anchorTMs + clamp(nowMs - anchorAtMs, 0, 50);
 }
 
-// 暮光旋升（mode 2）字透明度：螺旋旋转会把未唱/已唱字
-// 转到背面远处，旧口径未唱最低约 0.22、再叠横向压扁到
-// 18% 宽，字等于淡没了，长句末字等得最久最明显。暮光
-// 深度与三态都抬下限，句内字全程看得见；其他三版不变。
+// 字透明度（暮光旋升 mode 2 已删，captain 2026-12-27 定；
+// 深空/潮汐口径不变）。
 export function perspectiveCharAlpha(
-  mode: PerspectiveMode,
+  _mode: PerspectiveMode,
   cur: boolean,
   on: boolean,
   depthA: number,
@@ -351,22 +470,14 @@ export function perspectiveCharAlpha(
   const sungK = sungBlend === undefined ? (on ? 1 : 0) : clamp(sungBlend);
   // 星团透明度原版口径（captain 要原来的）；防吞字靠
   // 轨道 z 整圈相机前，不抬透明度下限改观感。
-  if (mode === 2) {
-    // 当前字透明度随强调平滑升到 1、唱完落回已唱
-    // 0.82，不瞬跳（上升卡顿修复，见文件头 8）。
-    const base = 0.62 + (0.82 - 0.62) * sungK;
-    const emph = emphasis ?? (cur ? 1 : 0);
-    return fade * Math.max(0.5, depthA) * (base + (1 - base) * clamp(emph));
-  }
   const base = 0.55 * 0.55 + (0.92 * 0.55 - 0.55 * 0.55) * sungK;
   const emph = emphasis ?? (cur ? 1 : 0);
   return fade * depthA * (base + (1 - base) * clamp(emph));
 }
 
-// 朝向横向压扁下限：暮光保底 0.55；星团原版 0.18
-// （captain 要原来的字形），防吞字靠轨道 z 不靠压扁。
-export function perspectiveSquishX(mode: PerspectiveMode, rotY: number): number {
-  return Math.max(mode === 2 ? 0.55 : 0.18, Math.abs(Math.cos(rotY)));
+// 朝向横向压扁下限 0.18（原版字形），防吞字靠轨道 z。
+export function perspectiveSquishX(_mode: PerspectiveMode, rotY: number): number {
+  return Math.max(0.18, Math.abs(Math.cos(rotY)));
 }
 
 // 安全边距软限位（captain 2026-12-15 实测：字上下空间不够
@@ -652,7 +763,10 @@ export interface PerspectiveDrawOptions {
   safeBottomPx?: number; // 底部保留区（译文/落款区，字不进）
   safeLeftPx?: number;
   safeRightPx?: number;
-  reduceMotion?: boolean; // 环境漂移/轨道旋转冻结
+  reduceMotion?: boolean; // 环境漂移冻结
+  customBg?: boolean; // 深空：星空与自定义背景滤色融合
+  bgOpacity?: number; // 背景透明度 0–1：深空星空图跟滑杆透，歌词/星尘不透
+  starryImage?: CanvasImageSource & { width: number; height: number }; // 深空星空照片（Pexels 可商用）
 }
 
 interface DrawItem extends PerspectiveBox {
@@ -660,6 +774,10 @@ interface DrawItem extends PerspectiveBox {
   dispKey: string; originX: number; originY: number;
   size: number; alpha: number; ry: number; rx: number; blendY: number;
   accent: string; widthEm: number; edgeMargin: number; emph: number;
+  // 潮汐粉碎（仅 mode 3 非下一句）：阶段、句号/字序
+  // （粒子种子）、不含句淡化的透明度（星尘不被上一句
+  // 300ms 退净带走，活满自己的 0.85–1.45s）。
+  si: number; gi: number; phase: TideShatterPhase | DeepPowderPhase; alphaRaw: number;
 }
 
 export function drawPerspectiveScene(ctx: CanvasRenderingContext2D, W: number, H: number, o: PerspectiveDrawOptions) {
@@ -676,16 +794,56 @@ export function drawPerspectiveScene(ctx: CanvasRenderingContext2D, W: number, H
     const f = H2 * 1.15; const sc = f / Math.max(60, f + z);
     return { x: W2 / 2 + x * sc, y: H2 / 2 + y * sc, s: sc };
   };
+      if (MODE === 0) {
+        // 深空黑太空星空（space5）：照片缓慢漂移；自定义
+        // 背景时滤色融合（暗部透星、亮部留图）交相辉映，
+        // 不盖图。照片未加载完退纯黑不闪白。
+        const img = o.starryImage;
+        const bgAlpha = Number.isFinite(o.bgOpacity)
+          ? Math.max(0, Math.min(1, o.bgOpacity as number)) : 1;
+        if (o.customBg) {
+          // 叠自定义/封面背景太亮（captain 2026-12-28 截图）：
+          // 先压一层深色罩把底图压暗融合，星空再滤色叠，
+          // 歌词/星尘在后面画不受罩影响、保持清。罩乘滑杆，
+          // 透桌面时不留黑罩。
+          ctx.save();
+          ctx.fillStyle = `rgba(2,4,10,${(0.38 * bgAlpha).toFixed(3)})`;
+          ctx.fillRect(0, 0, W, H);
+          ctx.restore();
+        }
+        if (img && img.width > 0) {
+          const scale = Math.max(W / img.width, H / img.height) * 1.06;
+          const dw = img.width * scale; const dh = img.height * scale;
+          const dx = (W - dw) / 2 + Math.sin(t * 0.016) * W * 0.012;
+          const dy = (H - dh) / 2 + Math.cos(t * 0.013) * H * 0.010;
+          ctx.save();
+          // 背景透明度（captain 2026-12-28 实报新版式滑杆不管用）：
+          // 星空图是画布自铺的不透明底、盖住背景层黑底，须自乘
+          // 滑杆值；歌词/星尘在后面画，不跟着透。
+          // 背景压暗（captain 2026-12-28 实报太亮）：星空图
+          // 只出五成半亮度、底下黑底透出压暗，自定义融合
+          // 同步收一档；歌词/星尘不跟着暗，滑杆照常乘。
+          if (o.customBg) {
+            ctx.globalCompositeOperation = 'screen';
+            ctx.globalAlpha = 0.22 * bgAlpha;
+          } else {
+            ctx.globalAlpha = 0.55 * bgAlpha;
+          }
+          ctx.drawImage(img, dx, dy, dw, dh);
+          ctx.restore();
+        }
+      }
       // 三维星尘粒子（原画：透视投影，远小近大）。
       // 种子预计算：旧版每帧 390 次 hash(sin) 白算。
-      for (let i = 0; i < 130; i++) {
+      for (let i = 0; i < (MODE === 0 ? 42 : 130); i++) {
         const seed = STAR_SEEDS[i];
         const px = seed.x * W * 2.2;
         const py = seed.y * H * 2.0;
         const pz = (((seed.z * 900 - t * (MODE === 0 ? 260 : 40)) % 900) + 900) % 900 - 120;
         const pp = proj(px, py, pz, W, H);
         if (pp.x < -20 || pp.x > W + 20 || pp.y < -20 || pp.y > H + 20) continue;
-        ctx.fillStyle = `rgba(220,228,255,${(0.10 + pp.s * 0.30).toFixed(3)})`;
+        const tw = MODE === 0 ? 0.55 + 0.45 * Math.sin(t * (0.8 + seed.z * 1.6) + i * 2.3) : 1;
+        ctx.fillStyle = `rgba(230,238,255,${((0.10 + pp.s * 0.30) * tw).toFixed(3)})`;
         ctx.beginPath();
         ctx.arc(pp.x, pp.y, Math.max(0.6, 2.2 * pp.s), 0, 7);
         ctx.fill();
@@ -701,7 +859,11 @@ export function drawPerspectiveScene(ctx: CanvasRenderingContext2D, W: number, H
         // 淡出不早于末字结束，当前句没唱完不淡。
         const rawFade = perspectiveLineFade(pl.startMs, pl.endMs, pl.lastCellEndMs, p.tMs);
         const anchor = slot === 0 ? lines[1]?.startMs : pl.startMs;
-        const fade = perspectiveSlotFade(slot, rawFade, p.tMs, anchor, pl.startMs);
+        // 深空细粉不吃三句淡化：爆散/聚集阶段自带
+        // 透明度曲线，上一句退净 300ms 会把粉尘提前带走。
+        // 深空细粉不吃三句淡化：飞入/飘出自带透明度曲线。
+        const fade = MODE === 0 ? 1
+          : perspectiveSlotFade(slot, rawFade, p.tMs, anchor, pl.startMs);
         if (fade <= 0.01) return;
         const si = pl.absIndex;
         const N = pl.cells.length;
@@ -709,8 +871,9 @@ export function drawPerspectiveScene(ctx: CanvasRenderingContext2D, W: number, H
         // 按真实 em 宽计，英文长句不再挤成一团。
         const widthEms = pl.cells.map((c) => perspectiveCellWidthEm(ctx, c.ch, fontFamily, spacingEm));
         const effectiveEm = widthEms.reduce((s, v) => s + v, 0);
-        const starLayout = MODE === 1 ? perspectiveStarClusterLayout(N) : null;
-        const fit = perspectiveFitScale(effectiveEm) * (starLayout?.fitScale ?? 1);
+        // 潮汐长句缓缩提前到 12 字（v5 字密），只 mode 3。
+        const tideFit = MODE === 3 ? tideFitScale(Math.max(N, Math.round(effectiveEm))) : 1;
+        const fit = perspectiveFitScale(effectiveEm) * tideFit;
         const edgeMargin = perspectiveEdgeMarginPx(effectiveEm, ref);
         const accent = slotIdx === 2 && p.nextColor ? p.nextColor : p.palette.accent;
         // 分层量四版全平滑过渡：星团旧瞬切在句切换帧
@@ -721,33 +884,15 @@ export function drawPerspectiveScene(ctx: CanvasRenderingContext2D, W: number, H
         const yShift = (slot === 0 ? -ref * 0.05 : slot === 2 ? ref * 0.05 : 0) * blend.yFactor;
 
         pl.cells.forEach((cell, gi) => {
-          const u = N === 1 ? 0.5 : gi / (N - 1);
           const rel = gi - idx;
           let x = 0; let y = 0; let z = 0; let ry = 0; let rx = 0;
           if (MODE === 0) { // 深空掠影：字从深处迎面飞来，掠过镜头两侧
             z = rel * 150 + 40;
             const side = gi % 2 ? 1 : -1;
             x = side * (W * 0.10 + hash(gi * 3 + si * 50) * W * 0.30) * (1 + Math.max(0, -rel) * 0.55);
-            y = (hash(gi * 7 + si * 30) - 0.5) * H * 0.78 + Math.sin(t * 0.7 + gi) * H * 0.02;
+            y = (hash(gi * 7 + si * 30) - 0.5) * H * 0.78; // 字不抖：无环境漂移
             ry = side * Math.min(1.15, Math.abs(rel) * 0.16 + 0.25);
             rx = (hash(gi) - 0.5) * 0.5;
-          } else if (MODE === 1) { // 星团环绕：字在倾斜轨道环上绕中心转
-            // 原样式不改轨道；抖动种子带句号防三句同点
-            // 叠字，幅度 captain 定再收小 0.08H→0.02H，
-            // 字贴轨道不再被抖到上方。
-            const pt = perspectiveOrbitPoint(perspectiveOrbitU(gi, N), t, W, H, 0, starLayout?.radScale ?? 1,
-              (hash(gi * 5 + si * 37) - 0.5) * H * 0.02);
-            x = pt.x; y = pt.y; z = pt.z;
-            ry = -pt.ang + Math.PI / 2;
-            rx = 0.28 * Math.sin(pt.ang);
-          } else if (MODE === 2) { // 暮光旋升：字沿螺旋柱上升旋转
-            const ang = u * Math.PI * 3.2 + t * 0.35;
-            const rad = W * (0.16 + u * 0.20);
-            x = Math.cos(ang) * rad;
-            z = Math.sin(ang) * rad * 0.9 + 140;
-            y = (0.5 - u) * H * 0.80 + Math.sin(t * 0.6 + gi * 0.5) * H * 0.015;
-            ry = -ang + Math.PI / 2;
-            rx = -0.22;
           } else { // 潮汐星尘：字散布三维空间随潮汐漂移，镜头横摇视差
             x = (hash(gi * 11 + si * 70) - 0.5) * W * 1.30 + Math.sin(t * 0.35 + gi * 0.8) * W * 0.025;
             y = (hash(gi * 13 + si * 20) - 0.5) * H * 0.86 + Math.cos(t * 0.28 + gi) * H * 0.02;
@@ -772,9 +917,17 @@ export function drawPerspectiveScene(ctx: CanvasRenderingContext2D, W: number, H
           const motionEmph = perspectiveEmphasisMotion(MODE, emph);
           const depthA = Math.max(0.12, Math.min(1, pp.s * 1.15));
           // 三态透明度见 perspectiveCharAlpha：星团原版。
-          let a = perspectiveCharAlpha(MODE, cur, on, depthA, fade, emph,
-            perspectiveSungBlend(p.tMs, cell.end))
-            * blend.alphaScale;
+          const alphaRaw = perspectiveCharAlpha(MODE, cur, on, depthA, 1, emph,
+            perspectiveSungBlend(p.tMs, cell.end));
+          let a = alphaRaw * fade * blend.alphaScale;
+          // 潮汐粉碎阶段：下一句还没唱不碎；已碎满寿命
+          // 的字直接不入列（不画字形、不参与分离推挤）。
+          const phase: TideShatterPhase | DeepPowderPhase = MODE === 3 && slot !== 2
+            ? tideShatterPhase(p.tMs, cell.start, cell.end)
+            : MODE === 0
+              ? deepPowderPhase(p.tMs, cell.start, cell.end)
+              : { state: 'glyph' };
+          if (phase.state === 'gone' || phase.state === 'waiting') return;
           // 掠过镜头淡出按推远前 zRaw 算：已飞出字切成上
           // 一句被 zPush 推回相机前也不再跳出来（末字实报）。
           if (MODE === 0 && zRaw < -90) a *= Math.max(0, 1 - (-zRaw - 90) / 160);
@@ -789,7 +942,9 @@ export function drawPerspectiveScene(ctx: CanvasRenderingContext2D, W: number, H
             / (unitLen > 1 ? Math.sqrt(unitLen) : 1));
           const maxWordW = W * 0.44;
           if (widthEm * size > maxWordW) size = maxWordW / Math.max(0.1, widthEm);
-          if (size < 7 || a < 0.02) return;
+          // 星尘不吃句淡化：上一句退净后尾字星尘仍活满
+          // 寿命，a 被 fade 压没时 burst 字保留入列。
+          if (size < 7 || (a < 0.02 && phase.state !== 'burst' && phase.state !== 'gather')) return;
           const rotY = ry * (1 - motionEmph);
           const rotX = rx * (1 - motionEmph);
           const sx = perspectiveSquishX(MODE, rotY);
@@ -803,23 +958,48 @@ export function drawPerspectiveScene(ctx: CanvasRenderingContext2D, W: number, H
             halfH: size * sy * 0.58,
             weight: perspectiveSeparationWeight(slot, emph, blend.yFactor),
             size, alpha: a, accent, widthEm, edgeMargin, emph, blendY: blend.yFactor,
+            si, gi, phase, alphaRaw,
           });
         });
       });
 
+      // 潮汐间距保底（v5 字密）：softLimit 先行把字映射
+      // 进画面再分离——旧顺序分离后软限位把边缘字压堆
+      // 到同一条边上（模拟最差中心距 0.4 倍字号），先行
+      // 后中位中心距约 2.3 倍字号、任意两字不挨。已碎
+      // 星尘不参与分离（不推挤未唱字），位置沿用字形
+      // 最后一帧的分离位移不跳。只 mode 3，其他三版
+      // 顺序与参数原样。
+      const sepItems = MODE === 3 || MODE === 0
+        ? allItems.filter((it) => it.phase.state !== 'burst' && it.phase.state !== 'gather')
+        : allItems;
+      if (MODE === 0) {
+        // 细粉不参与分离推挤，位置沿用字形分离位移不跳。
+        for (const it of allItems) {
+          if (it.phase.state === 'burst' || it.phase.state === 'gather') {
+            const prev = dispState.get(it.dispKey);
+            if (prev) { it.x += prev.dx; it.y += prev.dy; }
+          }
+        }
+      }
+      if (MODE === 3) {
+        for (const it of allItems) {
+          it.x = softLimit(it.x, W / 2, W / 2 - it.halfW - it.edgeMargin);
+          it.y = softLimit(it.y, H / 2, H / 2 - it.halfH - it.edgeMargin);
+          it.originX = it.x;
+          it.originY = it.y;
+          if (it.phase.state === 'burst') {
+            const prev = dispState.get(it.dispKey);
+            if (prev) { it.x += prev.dx; it.y += prev.dy; }
+          }
+        }
+      }
       // 重叠分离：同深度层字盒推开，当前字不动。
-      const starMax = MODE === 1
-        ? perspectiveStarClusterLayout(Math.max(0, ...lines.map((pl) => pl?.cells.length ?? 0)))
-        : null;
-      resolvePerspectiveOverlaps(allItems, MODE === 1 ? {
-        // 星团防重叠：不看深度差全分离；长句字距保底
-        // pad 随缩后字号走、位移上限放宽，12 字内原版。
-        pad: Math.max(4, ref * 0.012, ref * 0.085 * (starMax?.fitScale ?? 1) * (starMax?.padFactor ?? 0)),
-        maxDisp: ref * (starMax?.maxDispFactor ?? 0.22),
-        // 迭代 60：三句同轨道密环上逐对推开收敛慢，
-        // 20 次时上/下句与当前句仍残留重叠（模拟实测
-        // worst 0.77）；60 次收敛到 0。早停（推量
-        // 亚像素）保帧成本，分离目标与样式不变。
+      resolvePerspectiveOverlaps(sepItems, MODE === 3 ? {
+        // pad 约 1.2 倍基准字号（模拟定版），位移上限
+        // 放宽到 0.36ref 把扎堆字真推开，迭代 60 收敛。
+        pad: Math.max(4, ref * 0.072),
+        maxDisp: ref * 0.36,
         iterations: 60,
         zThreshold: Number.POSITIVE_INFINITY,
       } : {
@@ -837,7 +1017,7 @@ export function drawPerspectiveScene(ctx: CanvasRenderingContext2D, W: number, H
       // 收敛到目标不抖。
       {
         const nowS = o.nowSec;
-        for (const it of allItems) {
+        for (const it of sepItems) {
           const prev = dispState.get(it.dispKey);
           const smoothed = perspectiveSmoothDisp(
             prev ?? null,
@@ -858,12 +1038,12 @@ export function drawPerspectiveScene(ctx: CanvasRenderingContext2D, W: number, H
       // 抢当前句可读性。压暗按重叠深度连续（压满到
       // 35%）且随分层进度渐入渐出：旧开关式瞬切，字进
       // 出重叠区、句切换压暗资格翻转时亮度跳一下。
-      const curItems = allItems.filter((it) => it.slot === 1);
+      const curItems = allItems.filter((it) => it.slot === 1 && it.phase.state !== 'burst' && it.phase.state !== 'gather');
       for (const it of allItems) {
-        if (it.slot === 1) continue;
+        if (it.slot === 1 || it.phase.state === 'burst' || it.phase.state === 'gather') continue;
         let press = 0;
         for (const c of curItems) {
-          if (!(MODE === 2 || MODE === 3 || Math.abs(c.z - it.z) <= 240)) continue;
+          if (!(MODE === 3 || Math.abs(c.z - it.z) <= 240)) continue;
           const ox = (c.halfW + it.halfW - Math.abs(c.x - it.x)) / Math.max(1, c.halfW + it.halfW);
           const oy = (c.halfH + it.halfH - Math.abs(c.y - it.y)) / Math.max(1, c.halfH + it.halfH);
           if (ox > 0 && oy > 0) press = Math.max(press, Math.min(ox, oy));
@@ -874,6 +1054,13 @@ export function drawPerspectiveScene(ctx: CanvasRenderingContext2D, W: number, H
       allItems.sort((a, b) => b.z - a.z); // 远先画，近遮挡远
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
+      // 潮汐同时碎字数 → 单字粒子数摊薄封顶（快速连唱）。
+      const tideActiveCells = MODE === 3
+        ? allItems.filter((it) => it.phase.state === 'burst').length : 0;
+      const tidePerCell = tideParticleCount(tideActiveCells);
+      const deepActiveCells = MODE === 0
+        ? allItems.filter((it) => it.phase.state === 'burst' || it.phase.state === 'gather').length : 0;
+      const deepPerCell = deepParticleCount(deepActiveCells);
       const safeTop = Math.max(0, o.safeTopPx ?? 0);
       const safeBottom = Math.max(0, o.safeBottomPx ?? 0);
       const safeLeft = Math.max(0, o.safeLeftPx ?? 0);
@@ -897,6 +1084,18 @@ export function drawPerspectiveScene(ctx: CanvasRenderingContext2D, W: number, H
         if (safeTop > 0 || safeBottom > 0) {
           drawY = perspectiveSafeLimit(it.y, safeTop + halfH + extraMargin, H - safeBottom - halfH - extraMargin);
         }
+        if (MODE === 3) {
+          // 潮汐已 softLimit 先行+分离保距，绘制只硬钳
+          // 进画面/保留区，再走软限位会把边缘字重新压堆。
+          // 剪切变换把字形斜出字盒：横向多留 0.08 字号、
+          // 纵向多留 0.12 字号，边缘字笔画不被裁。
+          const loX = safeLeft + halfW + size * 0.08 + extraMargin;
+          const hiX = W - safeRight - halfW - size * 0.08 - extraMargin;
+          const loY = safeTop + halfH + size * 0.12 + extraMargin;
+          const hiY = H - safeBottom - halfH - size * 0.12 - extraMargin;
+          drawX = hiX > loX ? Math.max(loX, Math.min(hiX, it.x)) : W / 2;
+          drawY = hiY > loY ? Math.max(loY, Math.min(hiY, it.y)) : H / 2;
+        }
         // 朝向压扁+剪切（原画 drawChar）；形变分量四版
         // 恒 0，当前字只高亮不转正不抖动。
         const motionEmph = perspectiveEmphasisMotion(MODE, it.emph);
@@ -905,7 +1104,7 @@ export function drawPerspectiveScene(ctx: CanvasRenderingContext2D, W: number, H
         const sx = perspectiveSquishX(MODE, rotY);
         const sy = Math.max(0.35, Math.abs(Math.cos(rotX)));
         // 暮光压扁保底后剪切同步减半，免字斜成细线。
-        const shear = MODE === 2 ? 0.5 : 1;
+        const shear = 1;
         ctx.save();
         ctx.translate(drawX, drawY);
         ctx.transform(sx, Math.sin(rotY) * 0.22 * shear, -Math.sin(rotY) * 0.10 * shear, sy, 0, 0);
@@ -916,9 +1115,162 @@ export function drawPerspectiveScene(ctx: CanvasRenderingContext2D, W: number, H
         if (spacing !== undefined) {
           (ctx as { letterSpacing?: string }).letterSpacing = `${spacingEm * size}px`;
         }
+        if (MODE === 0 && (it.phase.state === 'burst' || it.phase.state === 'gather')) {
+          // 深空细粉（space5）：飞入途中逐步凝字、出屏
+          // 碎粉飘出；粉字交叉淡化协调，细粒银白。
+          const samples = tideGlyphSamples(it.ch, it.widthEm, fontFamily);
+          const dustA = '#dfe7f2';
+          const dustB = '#ffffff';
+          const speedScale = size / 44;
+          const alphaBase = clamp(it.alphaRaw * 2.2, 0, 1);
+          const cPhase = it.phase as Extract<DeepPowderPhase, { state: 'burst' | 'gather' }>;
+          const isBurst = cPhase.state === 'burst';
+          const k = cPhase.k;
+          for (let pi = 0; pi < deepPerCell; pi++) {
+            const pp2 = deepParticleParams(it.si, it.gi, pi);
+            const pt = samples[Math.min(samples.length - 1,
+              Math.floor(pp2.pick * samples.length))];
+            const gx = pt.x * size; const gy = pt.y * size;
+            let px: number; let py: number; let fadeP: number;
+            let tx: number; let ty: number;
+            if (isBurst) {
+              const age = cPhase.state === 'burst' ? cPhase.ageSec : 0;
+              const damp = (1 - Math.exp(-2.2 * age)) / 2.2;
+              const vx = Math.cos(pp2.angle) * pp2.speed * speedScale;
+              const vy = Math.sin(pp2.angle) * pp2.speed * 0.8 * speedScale;
+              px = gx + vx * damp;
+              py = gy + vy * damp;
+              tx = px - vx * 0.02; ty = py - vy * 0.02;
+              fadeP = Math.sin(Math.min(1, k * 1.15) * Math.PI * 0.5) * (1 - k);
+            } else {
+              const e = 1 - Math.pow(1 - k, 3);
+              const ang = pp2.angle + pp2.spin * (1 - e);
+              const dist = pp2.dist * size * (1 - e);
+              px = gx + Math.cos(ang) * dist;
+              py = gy + Math.sin(ang) * dist * 0.8;
+              tx = gx + Math.cos(ang + 0.25 * Math.sign(pp2.spin)) * dist * 1.08;
+              ty = gy + Math.sin(ang + 0.25 * Math.sign(pp2.spin)) * dist * 0.86;
+              fadeP = Math.sin(clamp(k) * Math.PI * 0.85);
+            }
+            const aP = clamp(fadeP * fadeP * alphaBase * pp2.bright);
+            if (aP < 0.01) continue;
+            ctx.strokeStyle = pi % 3 ? dustA : dustB;
+            ctx.globalAlpha = aP * 0.5;
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(tx, ty);
+            ctx.lineTo(px, py);
+            ctx.stroke();
+            ctx.fillStyle = pi % 3 ? dustA : dustB;
+            ctx.globalAlpha = aP * 0.35;
+            ctx.beginPath();
+            ctx.arc(px, py, Math.max(0.5, pp2.sz * 1.9 * (size / 46)), 0, 7);
+            ctx.fill();
+            ctx.globalAlpha = aP;
+            ctx.beginPath();
+            ctx.arc(px, py, Math.max(0.35, pp2.sz * 0.8 * (size / 46)), 0, 7);
+            ctx.fill();
+          }
+          // 粉字交叉淡化：聚集后段字渐显粉渐退，爆散
+          // 前段字渐隐粉渐起，无突变。
+          const glyphK = isBurst ? 1 - smoothstep(k / 0.35) : smoothstep((k - 0.55) / 0.45);
+          if (glyphK > 0.01) {
+            ctx.globalAlpha = clamp(it.alpha * glyphK);
+            ctx.fillStyle = p.palette.body;
+            ctx.fillText(it.ch, 0, 0);
+          }
+          ctx.restore();
+          return;
+        }
+        if (MODE === 3 && it.phase.state === 'burst') {
+          // 星尘：字形采样点径向爆开，阻尼减速后被潮汐
+          // 横摇带走（+x 漂移），寿命内平方淡出。粒子在
+          // 字形同一压扁/剪切坐标系里画，爆开形状跟字
+          // 朝向走。颜色由高亮色向白混（自定义色跟随）。
+          const age = it.phase.ageSec;
+          const samples = tideGlyphSamples(it.ch, it.widthEm, fontFamily);
+          const dustA = blendHex(it.accent, '#ffffff', 0.45);
+          const dustB = blendHex(it.accent, '#ffffff', 0.8);
+          const speedScale = size / 44;
+          const alphaBase = clamp(it.alphaRaw * 2, 0, 1);
+          for (let k = 0; k < tidePerCell; k++) {
+            const pp2 = tideParticleParams(it.si, it.gi, k);
+            if (age >= pp2.life) continue;
+            const pt = samples[Math.min(samples.length - 1,
+              Math.floor(pp2.pick * samples.length))];
+            const damp = (1 - Math.exp(-2.6 * age)) / 2.6;
+            const vx = Math.cos(pp2.angle) * pp2.speed * speedScale;
+            const vy = Math.sin(pp2.angle) * pp2.speed * 0.82 * speedScale;
+            const px = pt.x * size + vx * damp + 26 * speedScale * age;
+            const py = pt.y * size + vy * damp
+              + Math.sin(age * 3 + pt.x * size) * 3 * age * speedScale;
+            const fadeP = 1 - age / pp2.life;
+            ctx.globalAlpha = clamp(fadeP * fadeP * alphaBase);
+            if (pp2.bright) {
+              // 亮星点：细十字芒+小亮核（v5 定版）。
+              const L = (2.2 + 3.2 * fadeP) * pp2.sz * (size / 46);
+              ctx.strokeStyle = '#f0fffc';
+              ctx.lineWidth = 1;
+              ctx.beginPath();
+              ctx.moveTo(px - L, py); ctx.lineTo(px + L, py);
+              ctx.moveTo(px, py - L); ctx.lineTo(px, py + L);
+              ctx.stroke();
+              ctx.fillStyle = '#ffffff';
+              ctx.beginPath();
+              ctx.arc(px, py, 1.6 * (size / 46), 0, 7);
+              ctx.fill();
+            } else {
+              ctx.fillStyle = k % 3 ? dustA : dustB;
+              if (age < 0.22) {
+                // 爆开瞬间短拖尾。
+                ctx.strokeStyle = ctx.fillStyle;
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                ctx.moveTo(px - vx * 0.014, py - vy * 0.014);
+                ctx.lineTo(px, py);
+                ctx.stroke();
+              }
+              const r = Math.max(0.4, pp2.sz * (0.5 + 0.5 * fadeP) * (size / 46));
+              ctx.beginPath();
+              ctx.arc(px, py, r, 0, 7);
+              ctx.fill();
+            }
+          }
+          ctx.restore();
+          return;
+        }
         ctx.globalAlpha = clamp(it.alpha);
         ctx.fillStyle = it.emph >= 1 ? it.accent : it.emph <= 0 ? p.palette.body : blendHex(p.palette.body, it.accent, it.emph);
-        ctx.fillText(it.ch, 0, 0);
+        if (MODE === 0 && it.emph > 0) {
+          // 高亮 A 银白渐变无点：上白下银灰蓝+柔光晕，
+          // 按强调交叉淡化，不闪不抖。
+          const grad = ctx.createLinearGradient(0, -size * 0.55, 0, size * 0.55);
+          grad.addColorStop(0, '#ffffff');
+          grad.addColorStop(0.55, '#e8eef7');
+          grad.addColorStop(1, '#9fb2cc');
+          ctx.save();
+          ctx.globalAlpha = clamp(it.alpha * it.emph);
+          ctx.shadowColor = 'rgba(210,225,245,0.55)';
+          ctx.shadowBlur = size * 0.16;
+          ctx.fillStyle = grad;
+          ctx.fillText(it.ch, 0, 0);
+          ctx.restore();
+          ctx.globalAlpha = clamp(it.alpha * (1 - it.emph));
+        }
+        if (MODE === 3 && it.phase.state === 'core') {
+          // 唱完前 90ms 亮成星核：字色向白提亮+中心小
+          // 亮核，随即整字碎开（v5 定版，无阴影无光圈）。
+          ctx.globalAlpha = clamp(Math.max(it.alpha, 0.55 + 0.45 * it.phase.k));
+          ctx.fillStyle = blendHex(it.accent, '#ffffff', it.phase.k);
+          ctx.fillText(it.ch, 0, 0);
+          ctx.globalAlpha = clamp(Math.max(it.alpha, 0.55 + 0.45 * it.phase.k)) * 0.8 * it.phase.k;
+          ctx.fillStyle = '#ebfffa';
+          ctx.beginPath();
+          ctx.arc(0, 0, (2 + 5 * it.phase.k) * (size / 46), 0, 7);
+          ctx.fill();
+        } else {
+          ctx.fillText(it.ch, 0, 0);
+        }
         ctx.restore();
       });
       ctx.globalAlpha = 1;

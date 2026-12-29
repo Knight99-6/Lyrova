@@ -28,7 +28,7 @@ func TestSearchSongsPageParamsAndParse(t *testing.T) {
 			{"SongName":"<em>晴天</em>","SingerName":"周杰伦","AlbumName":"叶惠美","AlbumID":"123",
 			 "Duration":269,"FileHash":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","SQFileHash":"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
 			 "HQFileHash":"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC","FileSize":4317292,"SQFileSize":31633244,
-			 "Image":"http://img/{size}.jpg","Privilege":0,"SingerID":3520,
+			 "Image":"http://img/{size}.jpg","Privilege":0,"SingerID":3520,"IsOriginal":1,
 			 "trans_param":{"ogg_320_hash":"DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD","ogg_128_hash":"EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE"}}
 		]}}`)
 	}))
@@ -48,6 +48,9 @@ func TestSearchSongsPageParamsAndParse(t *testing.T) {
 	song := res.Items[0]
 	if song.Name != "晴天" || song.Artist != "周杰伦" || song.Extra["artist_id"] != "3520" {
 		t.Fatalf("歌曲解析不对: %+v extra=%v", song, song.Extra)
+	}
+	if song.Extra["is_original"] != "1" {
+		t.Fatalf("原唱标识没透传 extra=%v", song.Extra)
 	}
 	if song.Cover != "http://img/240.jpg" {
 		t.Fatalf("封面尺寸没替换: %s", song.Cover)

@@ -26,10 +26,13 @@ function check(cond, msg) {
 }
 
 // 内置四套齐全且不可与自建撞 id。
-check(presets.FS_BUILTIN_PRESETS.length === 7, '内置预设七套（透视四版对应预设）');
-check(presets.FS_BUILTIN_PRESETS.map((p) => p.name).join(',') === '雨夜,深空掠影,星团环绕,暮光旋升,潮汐星尘,樱花季,素心', '内置预设名');
-check(presets.FS_BUILTIN_PRESETS.filter((p) => ['deepspace','starcluster','twilightrise','tidedust'].includes(p.layout)).length === 4, '透视四版各有对应预设');
+check(presets.FS_BUILTIN_PRESETS.length === 5, '内置预设五套（透视两版对应预设，星团/暮光已删）');
+check(presets.FS_BUILTIN_PRESETS.map((p) => p.name).join(',') === '雨夜,深空掠影,潮汐星尘,樱花季,素心', '内置预设名');
+check(presets.FS_BUILTIN_PRESETS.filter((p) => ['deepspace','tidedust'].includes(p.layout)).length === 2, '透视两版各有对应预设');
+check(presets.normalizeFsPreset({ id: 'old-4', name: '旧暮光', layout: 'twilightrise' })?.layout === 'minimal', '自建预设引用已删暮光旋升回退默认素心如简');
 check(presets.normalizeFsPreset({ id: 'old-1', name: '旧星河', layout: 'starriver' })?.layout === 'minimal', '自建预设引用已删星河落字回退默认');
+check(presets.normalizeFsPreset({ id: 'old-3', name: '旧星团', layout: 'starcluster' })?.layout === 'minimal', '自建预设引用已删星团环绕回退默认素心如简');
+check(presets.normalizeFsPreset({ id: 'old-2', name: '旧侧倾', layout: 'tilt' })?.layout === 'minimal', '自建预设引用已删侧倾时光回退默认素心如简');
 check(presets.FS_BUILTIN_PRESETS.every((p) => p.builtin), '内置标记');
 // 预设双色恒版式定版（captain 2026-12-15 定）：内置/自建/旧存档都纠正。
 check(presets.FS_BUILTIN_PRESETS.every((p) => p.body === fsl.FS_LAYOUT_DEFAULT_COLORS[p.layout].body
@@ -84,7 +87,8 @@ check(player.includes('fullscreen_presets'), '预设存设置');
 const server = readFileSync('sidecar/server.go', 'utf8');
 check(server.includes('/api/export-file') && !server.includes('/api/export-video'), '海报落盘路由保留、视频路由已删');
 check(server.includes('"fullscreen_presets"') && server.includes('"fullscreen_decor_density"')
-  && server.includes('"fullscreen_watermark"'), '设置白名单含预设/密度/水印');
+  && !server.includes('"fullscreen_watermark"'), '设置白名单含预设/密度、巨字水印已删（captain 定）');
+check(!fsx.includes('巨字水印') && !player.includes('fullscreenWatermark'), '巨字水印按钮入口与设置已删（captain 定）');
 
 if (failures) { console.error(`${failures} 项失败`); process.exit(1); }
 console.log('fs-presets 测试全过');

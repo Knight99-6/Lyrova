@@ -258,8 +258,9 @@ body {
   font-weight: 600;
 }
 .mini-lyric-active {
-  color: #ffffff;
-  background: color-mix(in srgb, var(--mini-accent, #7d8fd0) 45%, transparent);
+  /* 功能按钮去高亮（captain 2026-12-26）：中性白字加粗辨状态 */
+  color: #ffffff; font-weight: 700;
+  background: rgba(255,255,255,.16);
 }
 
 /* 迷你播放器同 530 语言：毛玻璃光晕+圆角封面+按钮光晕。

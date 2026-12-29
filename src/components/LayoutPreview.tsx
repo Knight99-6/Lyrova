@@ -34,40 +34,16 @@ export default function LayoutPreview({ layout }: { layout: FsLayout }) {
     : layout === 'rainpoem' ? '#0b1018'
     : layout === 'fallflower' ? '#1a0f18'
     : layout === 'deepspace' ? '#0a0e1e'
-    : layout === 'starcluster' ? '#0d1024'
-    : layout === 'twilightrise' ? '#1a1020'
     : layout === 'tidedust' ? '#08141c'
-    : layout === 'ambience' ? '#182228'
-    : layout === 'neonblinds' ? '#2c3a48'
     : layout === 'prism' ? '#0a0b16'
     : layout === 'shadowduet' ? '#0e1024'
+    : layout === 'heartglow' ? '#070709'
     : 'rgba(10,12,24,0.85)';
   switch (layout) {
-    case 'ambience': // 665 朦胧深邃：雾团+花影+小封面+右歌词
-      inner = (<>
-        <ellipse cx="30" cy="38" rx="34" ry="10" fill="#b8c8d0" opacity="0.18" />
-        <ellipse cx="74" cy="14" rx="30" ry="9" fill="#c8d4dc" opacity="0.15" />
-        <circle cx="82" cy="30" r="6" fill="#dcc8ce" opacity="0.35" />
-        <rect x="6" y="12" width="18" height="18" rx="3" fill={faint} />
-        <Chars pts={row(16, 5, 40)} body={body} accent={accent} size={8} />
-        <Chars pts={row(26, 5, 40)} body={body} accent={accent} size={8} />
-        <Chars pts={row(36, 4, 40)} body={body} accent={accent} size={8} />
-      </>);
-      break;
     case 'bigline': // 上下两行大字
       inner = (<>
         <Chars pts={row(20, 5, 16, 13)} body={body} accent={accent} size={12} />
         <Chars pts={row(36, 5, 16, 13)} body={body} accent={accent} size={12} />
-      </>);
-      break;
-    case 'petals': // 左封面 + 歌词 + 花瓣点
-      inner = (<>
-        <rect x="6" y="10" width="20" height="20" rx="3" fill={faint} />
-        <Chars pts={row(20, 5, 38)} body={body} accent={accent} size={8} />
-        <Chars pts={row(31, 5, 38)} body={body} accent={accent} size={8} />
-        {[[84, 8], [70, 38], [90, 26], [34, 40]].map(([x, y], i) => (
-          <ellipse key={i} cx={x} cy={y} rx="3" ry="4.4" fill="#f7a8c5" opacity="0.8" transform={`rotate(30 ${x} ${y})`} />
-        ))}
       </>);
       break;
     case 'vinyl': // 唱片圆 + 右歌词
@@ -118,20 +94,6 @@ export default function LayoutPreview({ layout }: { layout: FsLayout }) {
         <text x="18" y="36" fontSize="5" fill={faint}>01:18</text>
       </>);
       break;
-    case 'tilt': // 侧倾：左唱片 + 右歌词 32° 内嵌 + 最下行倒影
-      inner = (<>
-        <circle cx="15" cy="23" r="11" fill="none" stroke={faint} strokeWidth="4" />
-        <circle cx="15" cy="23" r="3.5" fill={accent} />
-        <g transform="translate(34 0) skewY(6) scale(0.82 1)">
-          <Chars pts={row(14, 5, 8, 11)} body={body} accent={accent} size={8} />
-          <Chars pts={row(26, 5, 8, 11)} body={body} accent={accent} size={10} />
-          <Chars pts={row(37, 5, 8, 11)} body={body} accent={accent} size={8} />
-        </g>
-        <g transform="translate(34 76) skewY(6) scale(0.82 -1)" opacity="0.3">
-          <Chars pts={row(37, 5, 8, 11)} body={body} accent={accent} size={8} />
-        </g>
-      </>);
-      break;
     case 'tiltmirror': // 镜面：左歌词 32° 内嵌 + 右方形封面 + 最下行倒影
       inner = (<>
         <g transform="translate(4 0) skewY(-6) scale(0.82 1)">
@@ -151,9 +113,16 @@ export default function LayoutPreview({ layout }: { layout: FsLayout }) {
         <text x="54" y="27" fontSize="16" textAnchor="middle" fill={accent}>星</text>
       </>);
       break;
-    case 'starletter': // 星轨折信：天文钟刻度环+轨道+巨字水印+沿轨字
+    case 'sakurarain': // 樱雨漫天：散布歌词 + 花瓣
       inner = (<>
-        <text x="48" y="38" fontSize="34" fontWeight="800" textAnchor="middle" fill={accent} opacity="0.2">夜</text>
+        <Chars pts={[[18, 16], [52, 30], [76, 14]]} body={body} accent={accent} size={7} />
+        <circle cx="30" cy="38" r="2.4" fill={accent} opacity=".8" />
+        <circle cx="66" cy="42" r="2" fill={accent} opacity=".6" />
+        <circle cx="86" cy="30" r="1.7" fill={accent} opacity=".7" />
+      </>);
+      break;
+    case 'starletter': // 星轨折信：天文钟刻度环+轨道+沿轨字
+      inner = (<>
         <circle cx="48" cy="23" r="19" fill="none" stroke={faint} strokeWidth="0.6" />
         {Array.from({ length: 24 }, (_, i) => {
           const a = (i / 24) * Math.PI * 2;
@@ -174,9 +143,8 @@ export default function LayoutPreview({ layout }: { layout: FsLayout }) {
         ))}
       </>);
       break;
-    case 'rainpoem': // 雨落成诗：雾气巨字+雨丝+玻璃水痕+错落凝字
+    case 'rainpoem': // 雨落成诗：雨丝+玻璃水痕+错落凝字
       inner = (<>
-        <text x="48" y="38" fontSize="34" fontWeight="700" textAnchor="middle" fill="#dce8ff" opacity="0.16">雨</text>
         {[8, 20, 33, 47, 60, 74, 87].map((x, i) => (
           <line key={x} x1={x} y1={i % 2 ? 6 : 0} x2={x - 4} y2={i % 2 ? 30 : 24} stroke="rgba(160,205,245,0.5)" strokeWidth="0.8" />
         ))}
@@ -200,34 +168,6 @@ export default function LayoutPreview({ layout }: { layout: FsLayout }) {
         <text x="83" y="34" fontSize="14" textAnchor="middle" fill={body} opacity="0.85">远</text>
       </>);
       break;
-    case 'starcluster': // 星团环绕：倾斜轨道环上字绕中心转
-      inner = (<>
-        <ellipse cx="48" cy="23" rx="36" ry="13" fill="none" stroke={accent} strokeOpacity="0.4" strokeWidth="0.7" transform="rotate(-8 48 23)" />
-        <Chars
-          pts={Array.from({ length: 8 }, (_, i) => {
-            const a = (i / 8) * Math.PI * 2;
-            return [48 + Math.cos(a) * 36, 23 + Math.sin(a) * 13 + 3] as [number, number];
-          })}
-          body={body} accent={accent} size={8.5}
-        />
-        <circle cx="48" cy="23" r="1.6" fill={accent} opacity="0.8" />
-      </>);
-      break;
-    case 'twilightrise': // 暮光旋升：螺旋柱上字旋转上升
-      inner = (<>
-        <Chars
-          pts={Array.from({ length: 7 }, (_, i) => {
-            const u = i / 6;
-            const a = u * Math.PI * 3.2;
-            return [48 + Math.cos(a) * (10 + u * 24), 40 - u * 30] as [number, number];
-          })}
-          body={body} accent={accent} size={8.5}
-        />
-        {[[14, 40], [84, 38], [76, 8]].map(([x, y], i) => (
-          <circle key={i} cx={x} cy={y} r="1" fill="#ffe3d9" opacity="0.55" />
-        ))}
-      </>);
-      break;
     case 'tidedust': // 潮汐星尘：三维散布远近大小错落漂浮
       inner = (<>
         {[[10, 8], [88, 12], [64, 40], [20, 38], [40, 6]].map(([x, y], i) => (
@@ -238,9 +178,8 @@ export default function LayoutPreview({ layout }: { layout: FsLayout }) {
         <text x="70" y="38" fontSize="11" textAnchor="middle" fill={body} opacity="0.85">汐</text>
       </>);
       break;
-    case 'fallflower': // 落花化蝶：巨字水印+散字大小错落+花瓣+小蝶
+    case 'fallflower': // 落花化蝶：散字大小错落+花瓣+小蝶
       inner = (<>
-        <text x="48" y="38" fontSize="34" fontWeight="700" textAnchor="middle" fill="#ffd7e6" opacity="0.15">花</text>
         <Chars pts={[[15, 17], [33, 33], [50, 15], [66, 34], [83, 20]]} body={body} accent={accent} size={10} />
         <g transform="translate(76 37)" fill="#ffb9d4" opacity="0.95">
           <ellipse cx="-4.4" cy="0" rx="4.8" ry="2.8" transform="rotate(-32)" />
@@ -252,17 +191,6 @@ export default function LayoutPreview({ layout }: { layout: FsLayout }) {
         ))}
       </>);
       break;
-    case 'neonblinds': // 窗棂流光：雨后玻璃水珠雨痕+粉白字
-      inner = (<>
-        {[[14, 8], [30, 30], [52, 12], [68, 34], [84, 16], [42, 38], [76, 6]].map(([x, y], i) => (
-          <ellipse key={i} cx={x} cy={y} rx="1.6" ry="2.2" fill="#c4d6e6" opacity="0.5" />
-        ))}
-        {[[22, 4], [60, 2], [88, 10]].map(([x, y], i) => (
-          <line key={`r${i}`} x1={x} y1={y} x2={x - 1} y2={y + 14} stroke="#121b25" strokeWidth="1.6" opacity="0.35" strokeLinecap="round" />
-        ))}
-        <Chars pts={row(27, 6, 20, 11)} body={body} accent={accent} size={10} />
-      </>);
-      break;
     case 'prism': // 七色归一：字散七色影+底部细光谱线（无实体棱镜）
       inner = (<>
         {['#f27070', '#ecd06a', '#6fd598', '#5cc4e8', '#b07fe0'].map((c, i) => (
@@ -272,6 +200,18 @@ export default function LayoutPreview({ layout }: { layout: FsLayout }) {
         ))}
         <Chars pts={row(24, 6, 20, 11)} body={body} accent={body} size={10} />
         <rect x="18" y="36" width="60" height="1" fill={accent} opacity="0.35" />
+      </>);
+      break;
+    case 'heartglow': // 心弦微光：中央大字+银白心电线+绯红呼吸线+半截倒影
+      inner = (<>
+        <Chars pts={row(13, 6, 20, 11)} body={faint} accent={faint} size={6} />
+        <Chars pts={row(24, 6, 20, 11)} body={body} accent={body} size={10} />
+        <polyline points="8,27 30,27 36,27 40,19 44,31 48,27 88,27" fill="none" stroke="rgba(245,242,245,0.75)" strokeWidth="0.8" />
+        <line x1="24" y1="31" x2="72" y2="31" stroke={accent} strokeWidth="1" opacity="0.8" />
+        <g transform="translate(0 62) scale(1 -1)" opacity="0.35">
+          <Chars pts={row(24, 6, 20, 11)} body={body} accent={body} size={10} />
+        </g>
+        <Chars pts={row(42, 6, 20, 11)} body={faint} accent={faint} size={6} />
       </>);
       break;
     case 'shadowduet': // 影随声至：正文上+影子下镜像+中线相遇光

@@ -69,7 +69,6 @@ check(sleepVolumeRatio(sleep, total * 0.4) === 1, '原睡眠中段不渐弱（�
   };
   const dimZ = zOf('.fs-bedtime-dim');
   check(dimZ !== null && dimZ > zOf('.fs-decor'), `睡前遮罩 z=${dimZ} 盖住装饰层 z=${zOf('.fs-decor')}，装饰一起渐暗`);
-  check(dimZ > zOf('.fs-petals'), '睡前遮罩盖住落樱粒子层');
   check(/\.fs-bedtime-dim\s*\{[^}]*pointer-events:\s*none/.test(css), '睡前遮罩不挡点击');
   check(/\.fullscreen \.fs-top[^{]*\{[^}]*z-index:\s*70/.test(css) && dimZ < 70, '顶栏控件在遮罩之上睡前仍可操作');
   const fsx = readFileSync('src/components/FullscreenPlayer.tsx', 'utf8');

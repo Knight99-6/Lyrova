@@ -4,9 +4,9 @@ import type { LyricLine } from '../../lib/lyrics';
 import type { FsLayout, FsSubFit } from '../../lib/fullscreenLayout';
 import { fsSubContainerStyle } from '../../lib/fullscreenLayout';
 
-// 透视空间四版（captain 2026-12-15 定，预览 554–557 为原画）：
-// 深空掠影（纵深飞掠）/星团环绕（轨道环绕）/暮光旋升
-// （螺旋上升）/潮汐星尘（景深漂浮）。真三维透视投影：
+// 透视空间两版（captain 2026-12-15 定，预览 554–557 为原画；
+// 暮光旋升 2026-12-27 captain 定删）：深空掠影（纵深飞掠）
+// /潮汐星尘（景深漂浮）。真三维透视投影：
 // 相机在原点看向 +z，f=H*1.15，远小近大、空气透视淡化、
 // 按深度排序近遮挡远；字带朝向，横向压扁+剪切模拟转身，
 // 唱到的字放大 1.35 倍、完全转正、点亮（无圈无光晕，
@@ -17,6 +17,11 @@ import { fsSubContainerStyle } from '../../lib/fullscreenLayout';
 // performance.now（暂停时歌词进度静止、空间照漂）。
 
 import { drawPerspectiveScene, perspectiveInterpolatedTimeMs } from '../../lib/perspective';
+// 深空星空照片：Pexels「Blue and White Starry Night Sky」
+// Felix Mittermeier，Pexels License 免费可商用无需署名，
+// https://www.pexels.com/photo/blue-and-white-starry-night-sky-4644812/
+import deepspaceStarryB64 from '../../assets/deepspace-starry.jpg.b64?raw';
+const deepspaceStarry = `data:image/jpeg;base64,${deepspaceStarryB64}`;
 export { perspectiveMode, perspectiveLineFade, perspectiveCharAlpha, perspectiveSquishX, softLimit } from '../../lib/perspective';
 export type { PerspectiveMode } from '../../lib/perspective';
 
@@ -28,11 +33,12 @@ export default function PerspectiveLayout(props: {
   lineIndex: number;
   tMs: number;
   palette: { accent: string; body: string; theme: string };
-  watermarkOpacity: number;
   sub?: ReactNode;
   subFit?: FsSubFit;
   onSeek?: () => void;
   nextColor?: string;
+  customBg?: boolean;
+  bgOpacity?: number; // 背景透明度 0–1（深空星空图跟滑杆）
 }) {
   const { sub, subFit, onSeek } = props;
 
@@ -48,6 +54,8 @@ export default function PerspectiveLayout(props: {
     if (!wrap || !canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
+    const starryImg = new Image();
+    starryImg.src = deepspaceStarry;
 
     const resize = () => {
       const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
@@ -88,6 +96,7 @@ export default function PerspectiveLayout(props: {
         layout: p.layout, prevLine: p.prevLine, line: p.line, nextLine: p.nextLine,
         lineIndex: p.lineIndex, tMs, nowSec: now / 1000,
         accent: p.palette.accent, body: p.palette.body, nextColor: p.nextColor,
+        customBg: p.customBg, bgOpacity: p.bgOpacity, starryImage: starryImg,
       });
     };
     raf = requestAnimationFrame(render);

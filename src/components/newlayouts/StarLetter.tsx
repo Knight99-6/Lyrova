@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import type { LyricLine } from '../../lib/lyrics';
-import { fsCharCells, fsEstimateTextWidthEm, fsLongestChar, fsSubContainerStyle } from '../../lib/fullscreenLayout';
+import { fsCharCells, fsEstimateTextWidthEm, fsSubContainerStyle } from '../../lib/fullscreenLayout';
 import type { FsSubFit } from '../../lib/fullscreenLayout';
 
 // 星轨折信（345 定型原画逐项移植，captain 2026-12-15
@@ -13,18 +13,15 @@ import type { FsSubFit } from '../../lib/fullscreenLayout';
 // 皮纸金/极光青/晚樱粉/琥珀金）在句尾 35% 柔和过渡；
 // 背景天文钟几何细线（折痕/星轨+巡航星点/气流线/回声
 // 同心圆）随当前幕改变局部亮度；65 颗星尘慢速公转呼吸；
-// 巨字水印随句苏醒（残影 0.025、苏醒 +0.075）。
 // 原画每句固定 4s，下面的锚点以句长 durSec 表达
 // （durSec=4 时与原画数值逐项相同）：退场淡出
 // [durSec+0.2, durSec+2.2]、退场散开自 durSec 起 2.2s、
 // 折痕收拢分母 durSec+0.2、丝带流速锚点 durSec*0.45、
-// 水印苏醒退潮 [durSec-0.6, durSec+1.0]、配色过渡句尾
+// 配色过渡句尾
 // 35%。进场 -2.2s、逐字点亮窗等绝对秒数锚点原样。
 // 背景透明：不画原画深色渐变底与暗角，叠自定义背景/
-// 透桌面；星云光晕/几何线/星尘/水印保留原画定版色与
-// 透明度，水印改 screen 混合融进背景、浓度随
-// watermarkOpacity 滑杆（默认 18 时与原画浓度相同），
-// 取字为每句唱得最久的字（原画为固定意象字）；字色
+// 透桌面；星云光晕/几何线/星尘保留原画定版色与
+// 透明度（巨字水印 2026-12-27 captain 定删）；字色
 // muted→暖白与月晕微光原样，palette 只作用于译文色，
 // nextColor 作用于下一句字色（合唱预告，同其他新版式）。
 // 歌词进度只跟 tMs（暂停时环境动画随之静止，同原画）。
@@ -43,16 +40,15 @@ const Ease = {
 
 type RGB = [number, number, number];
 
-// 原画四幕定版配色与水印位（逐项照抄）。
+// 原画四幕定版配色（逐项照抄，巨字水印位已删）。
 const VERSE_STYLE: {
-  wmPos: { x: number; y: number; size: number; baseRot: number };
   accent: RGB;
   muted: RGB;
 }[] = [
-  { wmPos: { x: -0.22, y: -0.05, size: 0.62, baseRot: -8 }, accent: [232, 195, 145], muted: [130, 138, 175] },
-  { wmPos: { x: 0.18, y: -0.04, size: 0.66, baseRot: 6 }, accent: [155, 225, 220], muted: [115, 155, 170] },
-  { wmPos: { x: -0.15, y: 0.08, size: 0.64, baseRot: -5 }, accent: [238, 178, 188], muted: [165, 130, 145] },
-  { wmPos: { x: 0.0, y: 0.0, size: 0.68, baseRot: 0 }, accent: [236, 206, 162], muted: [152, 138, 158] },
+  { accent: [232, 195, 145], muted: [130, 138, 175] },
+  { accent: [155, 225, 220], muted: [115, 155, 170] },
+  { accent: [238, 178, 188], muted: [165, 130, 145] },
+  { accent: [236, 206, 162], muted: [152, 138, 158] },
 ];
 
 // 自选高亮跟随（captain 2026-12-16 修）：accent 非定版
@@ -85,7 +81,6 @@ interface PreparedLine {
   mode: number; // 幕次 absIndex % 4
   startMs: number;
   durSec: number;
-  longest: string;
   chars: PreparedChar[];
   charCount: number;
   effEm: number; // 整句有效宽度 em（中文=字数，英文按词宽）
@@ -116,7 +111,6 @@ function prepareLine(line: LyricLine | undefined, absIndex: number): PreparedLin
     mode: ((absIndex % 4) + 4) % 4,
     startMs: line.start,
     durSec,
-    longest: fsLongestChar(line),
     chars,
     charCount: cells.length,
     effEm: Math.max(cells.length, chars.reduce((a, c) => a + c.widthEm, 0)),
@@ -138,7 +132,6 @@ export default function StarLetter(props: {
   lineIndex: number;
   tMs: number;
   palette: { accent: string; body: string; theme: string };
-  watermarkOpacity: number;
   sub?: ReactNode;
   subFit?: FsSubFit;
   onSeek?: () => void;
@@ -161,7 +154,6 @@ export default function StarLetter(props: {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const charElsRef = useRef(new Map<string, HTMLDivElement>());
-  const wmElsRef = useRef(new Map<number, HTMLDivElement>());
   const sizeRef = useRef({ W: 0, H: 0, minDim: 0, dpr: 1, fontScale: 1 });
   const fontScaleReadRef = useRef(0);
   // 原画星尘：65 颗，参数范围原样，Math.random 一次生成。
@@ -315,35 +307,10 @@ export default function StarLetter(props: {
       }
       ctx.restore();
 
-      // 4. 三句同台：水印 + 逐字（原画 computePathPose 逐项）。
+      // 4. 三句同台逐字（原画 computePathPose 逐项，巨字水印已删）。
       lines.forEach((pl, slotIdx) => {
         if (!pl) return;
         const rel = (p.tMs - pl.startMs) / 1000;
-        const style = VERSE_STYLE[pl.mode];
-
-        // 巨字水印（原画：位置/字号/转角按幕，苏醒包络
-        // smoothstep(-0.8,0.8)×退潮，残影 0.025、苏醒
-        // +0.075；取字改唱得最久的字，screen 混合，浓度
-        // 随滑杆、默认 18 时与原画相同）。
-        const wm = wmElsRef.current.get(pl.absIndex);
-        if (wm) {
-          if (!pl.longest) {
-            wm.style.display = 'none';
-          } else {
-            const wake = Ease.smoothstep(-0.8, 0.8, rel)
-              * (1 - Ease.smoothstep(pl.durSec - 0.6, pl.durSec + 1.0, rel));
-            const opacity = (0.025 + wake * 0.075) * (p.watermarkOpacity / 18);
-            const scale = 0.96 + wake * 0.08 + Math.sin(elapsed * 0.6 + pl.mode) * 0.015;
-            const rot = style.wmPos.baseRot + Math.sin(elapsed * 0.4 + pl.mode * 1.5) * 3;
-            const wx = style.wmPos.x * W;
-            const wy = style.wmPos.y * H;
-            wm.style.display = 'block';
-            wm.style.fontSize = `${(style.wmPos.size * minDim).toFixed(1)}px`;
-            wm.style.opacity = opacity.toFixed(3);
-            wm.style.color = `rgb(${accent[0]}, ${accent[1]}, ${accent[2]})`;
-            wm.style.transform = `translate3d(calc(-50% + ${wx.toFixed(1)}px), calc(-50% + ${wy.toFixed(1)}px), 0) scale(${scale.toFixed(4)}) rotate(${rot.toFixed(2)}deg)`;
-          }
-        }
 
         // 生命周期包络（原画：提前 2.2s 浮现入轨，唱完
         // 延留 2.2s 化作星尘淡出）。
@@ -481,17 +448,6 @@ export default function StarLetter(props: {
     };
   }, []);
 
-  const wmStyle: CSSProperties = {
-    position: 'absolute',
-    top: '50%',
-    left: '50%',
-    fontWeight: 700,
-    lineHeight: 1,
-    mixBlendMode: 'screen',
-    willChange: 'transform, opacity, color',
-    pointerEvents: 'none',
-    display: 'none',
-  };
   const charStyle: CSSProperties = {
     position: 'absolute',
     top: 0,
@@ -542,18 +498,6 @@ export default function StarLetter(props: {
           overflow: 'hidden',
         }}
       >
-        {slots.map((pl) => (pl ? (
-          <div
-            key={`wm-${pl.absIndex}`}
-            ref={(el) => {
-              if (el) wmElsRef.current.set(pl.absIndex, el);
-              else wmElsRef.current.delete(pl.absIndex);
-            }}
-            style={wmStyle}
-          >
-            {pl.longest}
-          </div>
-        ) : null))}
         {slots.map((pl) => (pl ? pl.chars.map((c, cIdx) => (
           <div
             key={`${pl.absIndex}:${cIdx}`}

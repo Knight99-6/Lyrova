@@ -1,19 +1,17 @@
 import { useEffect, useMemo, useRef } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import type { LyricLine } from '../../lib/lyrics';
-import { fsCharCells, fsEstimateTextWidthEm, fsLongestChar, fsSeededRandom, fsSubContainerStyle } from '../../lib/fullscreenLayout';
+import { fsCharCells, fsEstimateTextWidthEm, fsSeededRandom, fsSubContainerStyle } from '../../lib/fullscreenLayout';
 import type { FsSubFit } from '../../lib/fullscreenLayout';
 
 // 雨落成诗（356 定型原画逐项移植）。
 // 原画机制：每句所有字同台，rel = 当前时刻 - 句首（秒）；
 // 字在唱到前 0.85s 起从上方雨滴式坠入落点（outCubic），
 // 句尾前 0.15s 起逐字错开 0.06s 向下滑出（inQuad，1.3s）；
-// 上一句滑出、当前句坠入、下一句预坠入三者交叠，巨字水印
-// （唱得最久的字，blur 2px + screen 混合）句首前 0.6s 淡入、
-// 句尾后 0.7s 淡出并缓慢下漂；42 条雨丝与字后水痕在 canvas
+// 上一句滑出、当前句坠入、下一句预坠入三者交叠（巨字水印
+// 2026-12-27 captain 定删）；42 条雨丝与字后水痕在 canvas
 // 逐帧绘制。原画每句固定 4s，下面的锚点全部以句长 durSec
-// 表达（durSec=4 时与原画数值逐项相同）：水印淡出
-// [durSec-0.6, durSec+0.7]、下漂分母 durSec+1.3、字滑出起点
+// 表达（durSec=4 时与原画数值逐项相同）：字滑出起点
 // durSec-0.15+i*0.06。背景透明（不画原画深色底），叠自定义
 // 背景/透桌面；歌词进度只跟 tMs，雨丝用 performance.now
 // 继续（暂停时歌词静止、雨照下，与原画环境动画一致）。
@@ -45,7 +43,6 @@ interface PreparedLine {
   absIndex: number;
   startMs: number;
   durSec: number;
-  longest: string;
   chars: PreparedChar[];
   charCount: number;
   effEm: number; // 整句有效宽度 em（中文=字数，英文按词宽）
@@ -90,7 +87,6 @@ function prepareLine(line: LyricLine | undefined, absIndex: number): PreparedLin
     absIndex,
     startMs: line.start,
     durSec,
-    longest: fsLongestChar(line),
     chars,
     charCount: n,
     effEm: Math.max(n, chars.reduce((a, c) => a + c.widthEm, 0)),
@@ -112,7 +108,6 @@ export default function RainPoem(props: {
   lineIndex: number;
   tMs: number;
   palette: { accent: string; body: string; theme: string };
-  watermarkOpacity: number;
   sub?: ReactNode;
   subFit?: FsSubFit;
   onSeek?: () => void;
@@ -135,7 +130,6 @@ export default function RainPoem(props: {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const charElsRef = useRef(new Map<string, HTMLDivElement>());
-  const wmElsRef = useRef(new Map<number, HTMLDivElement>());
   const sizeRef = useRef({ W: 0, H: 0, minDim: 0, dpr: 1 });
   // 原画雨丝：42 条，参数范围原样，Math.random 一次生成。
   const rainRef = useRef<RainStreak[] | null>(null);
@@ -213,25 +207,7 @@ export default function RainPoem(props: {
           ? Math.min(1, (0.85 * 0.88 * W) / ((pl.effEm - 1) * 0.068 * minDim))
           : 1;
 
-        // 1. 玻璃雾气巨字水印（原画：minDim*0.68、#dce8ff、
-        // blur 2px、screen、浓度 fade*WATERMARK_OPACITY；
-        // 这里浓度换 watermarkOpacity/100，颜色保留定版色）。
-        const wm = wmElsRef.current.get(pl.absIndex);
-        if (wm) {
-          const fade = Ease.smoothstep(-0.6, 0.7, rel)
-            * (1 - Ease.smoothstep(pl.durSec - 0.6, pl.durSec + 0.7, rel));
-          if (fade <= 0.005 || !pl.longest) {
-            wm.style.display = 'none';
-          } else {
-            wm.style.display = 'block';
-            wm.style.fontSize = `${(minDim * 0.68).toFixed(0)}px`;
-            wm.style.opacity = (fade * (p.watermarkOpacity / 100)).toFixed(3);
-            const driftY = Ease.lerp(-18, 18, Ease.clamp((rel + 0.6) / (pl.durSec + 1.3)));
-            wm.style.transform = `translate3d(-50%, calc(-50% + ${driftY.toFixed(1)}px), 0)`;
-          }
-        }
-
-        // 2. 雨滴字轨迹（原画逐项）。颜色：正文/高亮对应
+        // 1. 雨滴字轨迹（原画逐项）。颜色：正文/高亮对应
         // palette.body/accent（下一句高亮优先 nextColor，
         // 合唱预告色），水痕/雨丝/辉光保留原画定版色。
         const accent = slotIdx === 2 && p.nextColor ? p.nextColor : p.palette.accent;
@@ -289,19 +265,6 @@ export default function RainPoem(props: {
     };
   }, []);
 
-  const wmStyle: CSSProperties = {
-    position: 'absolute',
-    top: '50%',
-    left: '50%',
-    fontWeight: 700,
-    lineHeight: 1,
-    color: '#dce8ff',
-    mixBlendMode: 'screen',
-    filter: 'blur(2px)',
-    willChange: 'transform, opacity',
-    pointerEvents: 'none',
-    display: 'none',
-  };
   const charStyle: CSSProperties = {
     position: 'absolute',
     top: 0,
@@ -352,18 +315,6 @@ export default function RainPoem(props: {
           overflow: 'hidden',
         }}
       >
-        {slots.map((pl) => (pl ? (
-          <div
-            key={`wm-${pl.absIndex}`}
-            ref={(el) => {
-              if (el) wmElsRef.current.set(pl.absIndex, el);
-              else wmElsRef.current.delete(pl.absIndex);
-            }}
-            style={wmStyle}
-          >
-            {pl.longest}
-          </div>
-        ) : null))}
         {slots.map((pl) => (pl ? pl.chars.map((c, cIdx) => (
           <div
             key={`${pl.absIndex}:${cIdx}`}
